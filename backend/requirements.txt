@@ -14,7 +14,7 @@ litellm>=1.52.0
 aiosqlite>=0.20.0
 
 # Phase 1d — Search
-duckduckgo-search>=6.0.0
+ddgs>=9.0.0
 
 # Phase 2 — Email (uncomment when starting Phase 2)
 # google-auth-oauthlib>=1.2.0

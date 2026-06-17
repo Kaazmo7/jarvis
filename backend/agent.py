@@ -138,6 +138,13 @@ async def chat(message: str, session_id: str) -> str:
                 "tool_call_id": tc.id,
                 "content": result,
             })
+    else:
+        # Loop exhausted without a final text reply. Forcing another completion
+        # risks the model hallucinating garbage from the tool-call-laden history,
+        # so fail cleanly instead.
+        reply = "I wasn't able to complete that — could you try rephrasing?"
+        await memory.save_message(session_id, "assistant", reply)
+        return reply
 
     reply = msg.content or ""
     await memory.save_message(session_id, "assistant", reply)

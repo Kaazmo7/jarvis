@@ -134,7 +134,7 @@ backend/
 
 - **Python backend** — community consensus for AI agents, best LiteLLM/tool ecosystem
 - **LiteLLM** — single interface for Claude, OpenAI, Gemini, Ollama. Swap provider via `LLM_PROVIDER` env var, nothing else changes
-- **Ollama + llama3.2:1b** — local, no account, tool calling supported, runs on CPU
+- **Ollama + llama3.1:8b** — local, no account. `llama3.2:1b` was tried first but its tool calling was unreliable (emitted tool calls as plain text, looped without ever producing a final answer); `llama3.1:8b` is the practical minimum for reliable tool use, still runs on CPU
 - **DuckDuckGo** not Tavily — fully open source, no API key, no account
 - **No Google Fonts** — removed from layout.tsx, system fonts only
 - **JWT from day one** — single-user for now, designed for multi-device later

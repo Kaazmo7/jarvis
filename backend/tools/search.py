@@ -1,9 +1,10 @@
-from duckduckgo_search import AsyncDDGS
+import asyncio
+
+from ddgs import DDGS
 
 
 async def web_search(query: str) -> str:
-    async with AsyncDDGS() as ddgs:
-        results = await ddgs.atext(query, max_results=5)
+    results = await asyncio.to_thread(DDGS().text, query, max_results=5)
     if not results:
         return "No results found."
     return "\n\n".join(

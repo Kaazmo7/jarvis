@@ -125,7 +125,10 @@ backend/
     __init__.py    TOOLS registry {name: callable}
     search.py      DuckDuckGo async search (no API key)
     computer.py    Placeholder — Phase 3
-    email/         Placeholder — Phase 2
+    email/
+      base.py      EmailProvider abstract base (list_inbox/read_email/draft/send)
+      gmail.py     GmailProvider — stdlib imaplib/smtplib, app password auth
+      __init__.py  Async tool wrappers + provider instantiation from config
 ```
 
 ---
@@ -139,7 +142,7 @@ backend/
 - **No Google Fonts** — removed from layout.tsx, system fonts only
 - **JWT from day one** — single-user for now, designed for multi-device later
 - **No OpenClaw** — had fundamental prompt injection flaws and deviant behavior
-- **Email not started** — will use IMAP/SMTP directly (no OAuth, no Google/Microsoft accounts)
+- **Email via IMAP/SMTP app passwords, not OAuth2** — OAuth2 isn't realistic for ProtonMail (no third-party OAuth for individual developers; Bridge is the only path) and is higher-maintenance for Gmail on a single-user personal project (unverified-app refresh tokens expire after 7 days). App passwords are stored in `.env` like other secrets, never the real account password.
 
 ---
 
@@ -163,10 +166,10 @@ Tool schemas (for the LLM) live in `backend/agent.py` in `_TOOLS`. The agent loo
 
 ---
 
-## What's Next (Phase 2 — Email)
+## Phase 2 — Email
 
-Plan: use direct IMAP/SMTP (not OAuth) so no Google/Microsoft account registration is needed. ProtonMail Bridge exposes IMAP locally. Gmail and Outlook also support IMAP with app passwords.
+Gmail is implemented via `GmailProvider` (`backend/tools/email/gmail.py`) using stdlib `imaplib`/`smtplib` with an app password — no extra dependencies. Drafts are held in-memory in the provider instance (not Gmail's actual Drafts folder) and keyed by a generated UUID; `send_email` looks the draft up by that id. Drafts don't survive a backend restart — acceptable for a single-user tool where draft → send happens in one session.
 
-Abstract base class pattern already stubbed in `backend/tools/email/__init__.py`. Each provider implements `list_inbox()`, `read_email()`, `draft()`, `send()`. Active provider set via config.
+Requires in `.env`: `GMAIL_EMAIL`, `GMAIL_APP_PASSWORD` (generate at https://myaccount.google.com/apppasswords, requires 2-Step Verification), and IMAP enabled in Gmail settings.
 
-Start with whichever email provider the user uses — ask before implementing.
+ProtonMail is not yet implemented — the user doesn't have ProtonMail Bridge installed (required, and only available on paid Proton plans). Revisit once Bridge is set up; it would plug into the same `EmailProvider` interface.

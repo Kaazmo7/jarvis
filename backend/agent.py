@@ -12,7 +12,9 @@ _BASE_SYSTEM_PROMPT = (
     "Be concise unless the user asks for depth. "
     "Call web_search when you need current information or the user asks you to look something up. "
     "When the user tells you something worth remembering, call save_fact. "
-    "When asked to forget something, call forget_fact."
+    "When asked to forget something, call forget_fact. "
+    "Use list_inbox and read_email to check email. To send an email, first call draft_email, "
+    "then call send_email with the returned draft id — never skip the draft step."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -62,6 +64,63 @@ _TOOLS = [
                     "key": {"type": "string", "description": "The fact key to delete"},
                 },
                 "required": ["key"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_inbox",
+            "description": "List recent emails in the inbox.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "Number of emails to list (default 10)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_email",
+            "description": "Read the full content of one email by its id (from list_inbox).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "email_id": {"type": "string", "description": "The email id from list_inbox"},
+                },
+                "required": ["email_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "draft_email",
+            "description": "Create an email draft. Does not send it — call send_email with the returned draft id to actually send.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "Recipient email address"},
+                    "subject": {"type": "string", "description": "Email subject"},
+                    "body": {"type": "string", "description": "Email body text"},
+                },
+                "required": ["to", "subject", "body"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_email",
+            "description": "Send a previously created draft by its draft id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "draft_id": {"type": "string", "description": "The draft id returned by draft_email"},
+                },
+                "required": ["draft_id"],
             },
         },
     },

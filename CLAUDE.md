@@ -63,7 +63,7 @@ backend/
 
 - All secrets in `.env` — never commit it (it's gitignored)
 - JWT auth required on every route except `/health` and `/auth/login`
-- Email must use OAuth2 — never store user passwords
+- Email auth via app passwords / Bridge passwords only — stored in `.env`, never the real account password, never logged or committed
 - Code execution (Phase 3): isolated subprocess with hard timeout
 - `CORS_ORIGINS` in `.env` — only add origins you control
 - Before exposing to the network: set a strong `JWT_SECRET` and `JARVIS_PASSWORD`

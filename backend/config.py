@@ -1,10 +1,15 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Resolved relative to this file, not cwd — .env lives in the project root,
+# but uvicorn is run from backend/, so a bare ".env" never matched.
+_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8")
 
     # Auth
     jarvis_username: str = "admin"
@@ -31,7 +36,9 @@ class Settings(BaseSettings):
     # Memory
     db_path: str = "jarvis.db"
 
-    # Tools — populated as phases are added
+    # Email (Phase 2)
+    gmail_email: str = ""
+    gmail_app_password: str = ""
 
 
 @lru_cache

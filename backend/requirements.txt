@@ -16,7 +16,4 @@ aiosqlite>=0.20.0
 # Phase 1d — Search
 ddgs>=9.0.0
 
-# Phase 2 — Email (uncomment when starting Phase 2)
-# google-auth-oauthlib>=1.2.0
-# google-api-python-client>=2.150.0
-# msal>=1.31.0
+# Phase 2 — Email: uses stdlib imaplib/smtplib only, no extra dependencies

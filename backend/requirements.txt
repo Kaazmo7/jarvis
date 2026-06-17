@@ -1,0 +1,22 @@
+# Phase 1a — Core API + Auth
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic-settings>=2.6.0
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+slowapi>=0.1.9
+python-multipart>=0.0.12
+
+# Phase 1b — LLM (uncomment when starting Phase 1b)
+# litellm>=1.52.0
+
+# Phase 1c — Memory (uncomment when starting Phase 1c)
+# chromadb>=0.5.0
+
+# Phase 1d — Search (uncomment when starting Phase 1d)
+# tavily-python>=0.3.0
+
+# Phase 2 — Email (uncomment when starting Phase 2)
+# google-auth-oauthlib>=1.2.0
+# google-api-python-client>=2.150.0
+# msal>=1.31.0

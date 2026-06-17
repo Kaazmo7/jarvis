@@ -10,6 +10,8 @@ _BASE_SYSTEM_PROMPT = (
     "You are Jarvis, a personal AI assistant. You are direct, efficient, and capable. "
     "You help with research, communication, computer tasks, and remembering things about your user. "
     "Be concise unless the user asks for depth. "
+    "Do not call any tool unless the user's message actually requires one — for greetings, "
+    "opinions, or anything you can answer directly, just reply with text. "
     "Call web_search when you need current information or the user asks you to look something up. "
     "When the user tells you something worth remembering, call save_fact. "
     "When asked to forget something, call forget_fact. "
@@ -143,16 +145,21 @@ def _resolve_model(settings: Settings) -> str:
 
 
 async def _run_tool(name: str, args: dict) -> str:
-    if name == "save_fact":
-        await memory.save_fact(args["key"], args["value"])
-        return f"Saved: {args['key']} = {args['value']}"
-    if name == "forget_fact":
-        await memory.forget_fact(args["key"])
-        return f"Forgotten: {args['key']}"
-    from tools import TOOLS
-    if name in TOOLS:
-        return await TOOLS[name](**args)
-    return f"Unknown tool: {name}"
+    try:
+        if name == "save_fact":
+            await memory.save_fact(args["key"], args["value"])
+            return f"Saved: {args['key']} = {args['value']}"
+        if name == "forget_fact":
+            await memory.forget_fact(args["key"])
+            return f"Forgotten: {args['key']}"
+        from tools import TOOLS
+        if name in TOOLS:
+            return await TOOLS[name](**args)
+        return f"Unknown tool: {name}"
+    except Exception as e:
+        # Feed the failure back to the model as a tool result rather than
+        # crashing the request — a bad argument shouldn't 502 the whole chat.
+        return f"Error calling {name}: {e}"
 
 
 async def _build_system_prompt() -> str:

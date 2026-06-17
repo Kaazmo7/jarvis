@@ -1,13 +1,17 @@
+import json
 import os
 
 import litellm
 
+import memory
 from config import Settings, get_settings
 
-SYSTEM_PROMPT = (
+_BASE_SYSTEM_PROMPT = (
     "You are Jarvis, a personal AI assistant. You are direct, efficient, and capable. "
     "You help with research, communication, computer tasks, and remembering things about your user. "
-    "Be concise unless the user asks for depth."
+    "Be concise unless the user asks for depth. "
+    "When the user tells you something worth remembering, call save_fact. "
+    "When asked to forget something, call forget_fact."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -16,9 +20,40 @@ _PROVIDER_MODELS: dict[str, str] = {
     "gemini": "gemini/gemini-1.5-pro",
 }
 
+_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "save_fact",
+            "description": "Persist a fact about the user for future conversations.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "Short snake_case identifier, e.g. 'user_name'"},
+                    "value": {"type": "string", "description": "The value to remember"},
+                },
+                "required": ["key", "value"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_fact",
+            "description": "Remove a previously saved fact.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "The fact key to delete"},
+                },
+                "required": ["key"],
+            },
+        },
+    },
+]
+
 
 def setup_llm(settings: Settings) -> None:
-    """Push API keys into the environment so LiteLLM picks them up automatically."""
     if settings.anthropic_api_key:
         os.environ["ANTHROPIC_API_KEY"] = settings.anthropic_api_key
     if settings.openai_api_key:
@@ -33,20 +68,59 @@ def _resolve_model(settings: Settings) -> str:
     return _PROVIDER_MODELS.get(settings.llm_provider, "claude-sonnet-4-6")
 
 
-async def chat(message: str, history: list[dict] | None = None) -> str:
+async def _run_tool(name: str, args: dict) -> str:
+    if name == "save_fact":
+        await memory.save_fact(args["key"], args["value"])
+        return f"Saved: {args['key']} = {args['value']}"
+    if name == "forget_fact":
+        await memory.forget_fact(args["key"])
+        return f"Forgotten: {args['key']}"
+    return f"Unknown tool: {name}"
+
+
+async def _build_system_prompt() -> str:
+    facts = await memory.get_facts()
+    if not facts:
+        return _BASE_SYSTEM_PROMPT
+    facts_block = "\n".join(f"- {k}: {v}" for k, v in facts.items())
+    return f"{_BASE_SYSTEM_PROMPT}\n\nWhat you know about the user:\n{facts_block}"
+
+
+async def chat(message: str, session_id: str) -> str:
     settings = get_settings()
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    if history:
-        messages.extend(history)
-    messages.append({"role": "user", "content": message})
+    system = await _build_system_prompt()
+    history = await memory.get_history(session_id)
+
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message}]
+    await memory.save_message(session_id, "user", message)
 
     kwargs: dict = {
         "model": _resolve_model(settings),
         "messages": messages,
+        "tools": _TOOLS,
+        "tool_choice": "auto",
     }
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
 
-    response = await litellm.acompletion(**kwargs)
-    return response.choices[0].message.content
+    # Tool call loop — max 3 rounds to handle chained calls
+    for _ in range(3):
+        response = await litellm.acompletion(**kwargs)
+        msg = response.choices[0].message
+
+        if not msg.tool_calls:
+            break
+
+        kwargs["messages"].append(msg)
+        for tc in msg.tool_calls:
+            result = await _run_tool(tc.function.name, json.loads(tc.function.arguments))
+            kwargs["messages"].append({
+                "role": "tool",
+                "tool_call_id": tc.id,
+                "content": result,
+            })
+
+    reply = msg.content or ""
+    await memory.save_message(session_id, "assistant", reply)
+    return reply

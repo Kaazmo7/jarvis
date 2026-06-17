@@ -10,8 +10,8 @@ python-multipart>=0.0.12
 # Phase 1b — LLM
 litellm>=1.52.0
 
-# Phase 1c — Memory (uncomment when starting Phase 1c)
-# chromadb>=0.5.0
+# Phase 1c — Memory
+aiosqlite>=0.20.0
 
 # Phase 1d — Search (uncomment when starting Phase 1d)
 # tavily-python>=0.3.0

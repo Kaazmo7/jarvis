@@ -1,3 +1,4 @@
+import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -9,6 +10,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 import agent
+import memory
 from agent import setup_llm
 from auth import get_current_user, router as auth_router
 from config import get_settings
@@ -19,6 +21,7 @@ limiter = Limiter(key_func=get_remote_address)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_llm(get_settings())
+    await memory.init_db()
     yield
 
 
@@ -41,11 +44,12 @@ app.include_router(auth_router)
 
 class ChatRequest(BaseModel):
     message: str
-    history: list[dict] | None = None
+    session_id: str | None = None  # omit to start a new session
 
 
 class ChatResponse(BaseModel):
     response: str
+    session_id: str  # always returned so the client can continue the session
 
 
 @app.get("/health")
@@ -65,8 +69,9 @@ async def chat(
     body: ChatRequest,
     username: Annotated[str, Depends(get_current_user)],
 ):
+    session_id = body.session_id or str(uuid.uuid4())
     try:
-        response = await agent.chat(body.message, body.history)
-        return ChatResponse(response=response)
+        response = await agent.chat(body.message, session_id)
+        return ChatResponse(response=response, session_id=session_id)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

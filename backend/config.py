@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     debug: bool = False
     cors_origins: list[str] = ["http://localhost:3000"]
 
+    # Memory
+    db_path: str = "jarvis.db"
+
     # Tools — populated as phases are added
     tavily_api_key: str = ""
 

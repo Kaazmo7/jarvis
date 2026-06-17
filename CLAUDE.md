@@ -51,8 +51,8 @@ backend/
 |---|---|---|
 | 1a | Repo + structure + config + auth | Done |
 | 1b | `/chat` endpoint — LLM responds via LiteLLM | Done |
-| 1c | Memory — SQLite facts + history | Next |
-| 1d | Web search tool (Tavily) | Pending |
+| 1c | Memory — SQLite facts + history | Done |
+| 1d | Web search tool (Tavily) | Next |
 | 1e | Next.js chat UI | Pending |
 | 2 | Email (Gmail → Outlook → ProtonMail) | Later |
 | 3 | Computer control | Later |

@@ -10,6 +10,7 @@ _BASE_SYSTEM_PROMPT = (
     "You are Jarvis, a personal AI assistant. You are direct, efficient, and capable. "
     "You help with research, communication, computer tasks, and remembering things about your user. "
     "Be concise unless the user asks for depth. "
+    "Call web_search when you need current information or the user asks you to look something up. "
     "When the user tells you something worth remembering, call save_fact. "
     "When asked to forget something, call forget_fact."
 )
@@ -21,6 +22,20 @@ _PROVIDER_MODELS: dict[str, str] = {
 }
 
 _TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web for current information, news, or facts.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "The search query"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -75,6 +90,9 @@ async def _run_tool(name: str, args: dict) -> str:
     if name == "forget_fact":
         await memory.forget_fact(args["key"])
         return f"Forgotten: {args['key']}"
+    from tools import TOOLS
+    if name in TOOLS:
+        return await TOOLS[name](**args)
     return f"Unknown tool: {name}"
 
 

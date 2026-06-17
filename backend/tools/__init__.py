@@ -1,7 +1,9 @@
 from typing import Callable
 
-# Maps tool name → callable
-# Register tools here as phases are added:
-#   from tools.search import web_search
-#   TOOLS["web_search"] = web_search
-TOOLS: dict[str, Callable] = {}
+from tools.search import web_search
+
+# Maps tool name → async callable.
+# Add new tools here as phases are implemented.
+TOOLS: dict[str, Callable] = {
+    "web_search": web_search,
+}

@@ -13,8 +13,8 @@ litellm>=1.52.0
 # Phase 1c — Memory
 aiosqlite>=0.20.0
 
-# Phase 1d — Search (uncomment when starting Phase 1d)
-# tavily-python>=0.3.0
+# Phase 1d — Search
+tavily-python>=0.3.0
 
 # Phase 2 — Email (uncomment when starting Phase 2)
 # google-auth-oauthlib>=1.2.0

@@ -13,18 +13,18 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ---
 
-## Current Status — Phase 1 Complete
+## Current Status — Phase 1 verified end-to-end, Phase 2 Gmail done
 
-All of Phase 1 is built and committed. The app has never been run end-to-end yet because Ollama was on Windows while the backend was in WSL2. This session exists to fix that and get it working.
+Phase 1 was built but never run end-to-end (Ollama was on Windows while the backend was in WSL2). This session got it running on Windows, found and fixed several real bugs along the way (see commit history), then built Gmail email tools for Phase 2.
 
 | Phase | What | Status |
 |---|---|---|
 | 1a | Repo + structure + config + JWT auth | Done |
 | 1b | `/chat` endpoint — LiteLLM multi-provider | Done |
-| 1c | SQLite memory — facts + conversation history | Done |
-| 1d | Web search — DuckDuckGo (no API key needed) | Done |
+| 1c | SQLite memory — facts + conversation history | Done, verified end-to-end |
+| 1d | Web search — DuckDuckGo (no API key needed) | Done, verified end-to-end |
 | 1e | Next.js chat UI — login + chat interface | Done |
-| 2 | Email (open source / IMAP approach, no OAuth accounts) | Next |
+| 2 | Email — Gmail done (IMAP/SMTP, app password); ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control | Later |
 | 4 | Voice (Whisper + local TTS) | Later |
 | 5 | Remote access (Tailscale) | Later |

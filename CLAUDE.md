@@ -54,7 +54,7 @@ backend/
 | 1c | Memory — SQLite facts + history | Done |
 | 1d | Web search tool (DuckDuckGo) | Done |
 | 1e | Next.js chat UI | Done |
-| 2 | Email (Gmail → Outlook → ProtonMail) | Later |
+| 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control | Later |
 | 4 | Voice (Whisper STT + ElevenLabs TTS) | Later |
 | 5 | Remote access (Tailscale or Caddy + domain) | Later |
@@ -83,9 +83,10 @@ LiteLLM maps `LLM_PROVIDER` to the right model automatically:
 
 ## Email provider pattern (Phase 2)
 
-Abstract base class in `tools/email/__init__.py`. Each provider implements:
+Abstract base class `EmailProvider` in `tools/email/base.py`. Each provider implements:
 `list_inbox()`, `read_email()`, `draft()`, `send()`.
-Active provider selected via config — agent never touches provider-specific code.
+`tools/email/gmail.py` is the Gmail implementation (stdlib imaplib/smtplib, app password auth).
+`tools/email/__init__.py` builds the active provider from config and exposes async tool wrappers — agent never touches provider-specific code.
 
 ---
 

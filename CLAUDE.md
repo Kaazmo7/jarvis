@@ -8,7 +8,7 @@ Jarvis is a personal AI agent — agentic (takes real actions), persistent memor
 
 ## Stack
 
-- **Backend:** FastAPI + Python 3.12, LiteLLM (multi-provider LLM abstraction), SQLite + ChromaDB (memory)
+- **Backend:** FastAPI + Python 3.12, LiteLLM (multi-provider LLM abstraction), SQLite (memory — facts + conversation history, no vector store)
 - **Frontend:** Next.js (App Router), TypeScript — initialized in Phase 1e
 - **Auth:** JWT (Bearer tokens), single-user via `.env` credentials
 - **LLM:** LiteLLM abstraction — swap provider by changing `LLM_PROVIDER` in `.env`
@@ -40,9 +40,9 @@ backend/
 ├── memory.py     # SQLite facts + conversation history (Phase 1c)
 └── tools/
     ├── __init__.py   # TOOLS registry dict — register tools here
-    ├── search.py     # Tavily web search (Phase 1d)
+    ├── search.py     # DuckDuckGo web search via ddgs package (Phase 1d)
     ├── computer.py   # App/file control (Phase 3)
-    └── email/        # Email provider abstraction (Phase 2)
+    └── email/        # Email provider abstraction — Gmail implemented (Phase 2)
 ```
 
 ## Build phases

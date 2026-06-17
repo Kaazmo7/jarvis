@@ -1,0 +1,172 @@
+# Jarvis — Handoff Doc
+
+Read this to get fully up to speed. This was written at the end of a WSL Claude Code session to hand off to a Windows Claude Code session.
+
+---
+
+## What Jarvis Is
+
+A personal AI agent — not a chatbot. It takes real actions (web search, memory, eventually email and computer control), remembers the user across sessions, and will eventually be accessible from any device. Inspired by Iron Man's Jarvis/Friday.
+
+**Repo:** https://github.com/Kaazmo7/jarvis (private)
+**Local path:** `C:\Users\dudle\Projects\jarvis`
+
+---
+
+## Current Status — Phase 1 Complete
+
+All of Phase 1 is built and committed. The app has never been run end-to-end yet because Ollama was on Windows while the backend was in WSL2. This session exists to fix that and get it working.
+
+| Phase | What | Status |
+|---|---|---|
+| 1a | Repo + structure + config + JWT auth | Done |
+| 1b | `/chat` endpoint — LiteLLM multi-provider | Done |
+| 1c | SQLite memory — facts + conversation history | Done |
+| 1d | Web search — DuckDuckGo (no API key needed) | Done |
+| 1e | Next.js chat UI — login + chat interface | Done |
+| 2 | Email (open source / IMAP approach, no OAuth accounts) | Next |
+| 3 | Computer control | Later |
+| 4 | Voice (Whisper + local TTS) | Later |
+| 5 | Remote access (Tailscale) | Later |
+
+---
+
+## Get It Running Right Now
+
+### Prerequisites on Windows
+- Python 3.12+ installed
+- Node.js installed
+- Ollama installed and running with `OLLAMA_HOST=0.0.0.0`
+- `llama3.2:1b` pulled: `ollama pull llama3.2:1b`
+
+### 1. Backend
+
+```powershell
+cd C:\Users\dudle\Projects\jarvis\backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Create `.env` in the **project root** (`C:\Users\dudle\Projects\jarvis\.env`):
+```
+JARVIS_USERNAME=admin
+JARVIS_PASSWORD=changeme
+JWT_SECRET=replace-with-long-random-string
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=60
+REFRESH_TOKEN_EXPIRE_DAYS=30
+
+LLM_PROVIDER=ollama
+ANTHROPIC_API_KEY=
+OPENAI_API_KEY=
+GOOGLE_API_KEY=
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=llama3.2:1b
+
+APP_HOST=0.0.0.0
+APP_PORT=8000
+DEBUG=false
+CORS_ORIGINS=http://localhost:3000
+```
+
+Generate a real JWT secret: `python -c "import secrets; print(secrets.token_hex(32))"`
+
+Then run:
+```powershell
+uvicorn main:app --reload
+```
+
+Backend runs at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
+
+### 2. Frontend
+
+```powershell
+cd C:\Users\dudle\Projects\jarvis\frontend
+npm install
+cp env.local.sample .env.local
+npm run dev
+```
+
+`.env.local` just needs:
+```
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+Frontend runs at `http://localhost:3000`.
+
+### 3. Test It
+
+1. Open `http://localhost:3000`
+2. Log in with `admin` / `changeme`
+3. Say "Remember that my name is Matthew" — Jarvis should save it
+4. Say "What is my name?" — Jarvis should recall it from memory
+5. Say "Search for the latest AI news" — Jarvis should call DuckDuckGo and summarize
+
+---
+
+## Architecture
+
+```
+frontend/          Next.js 16, TypeScript, Tailwind v4
+  app/
+    page.tsx       Chat interface (JWT-protected, session-aware)
+    login/page.tsx Login form
+  lib/
+    api.ts         fetch wrappers for /auth/login and /chat
+
+backend/
+  main.py          FastAPI app — CORS, rate limiting, /health /me /chat
+  config.py        All env vars (pydantic-settings) — single source of truth
+  auth.py          JWT login + get_current_user dependency
+  agent.py         LiteLLM calls, tool loop, system prompt with injected facts
+  memory.py        aiosqlite — conversations + facts tables
+  tools/
+    __init__.py    TOOLS registry {name: callable}
+    search.py      DuckDuckGo async search (no API key)
+    computer.py    Placeholder — Phase 3
+    email/         Placeholder — Phase 2
+```
+
+---
+
+## Key Decisions (don't relitigate these)
+
+- **Python backend** — community consensus for AI agents, best LiteLLM/tool ecosystem
+- **LiteLLM** — single interface for Claude, OpenAI, Gemini, Ollama. Swap provider via `LLM_PROVIDER` env var, nothing else changes
+- **Ollama + llama3.2:1b** — local, no account, tool calling supported, runs on CPU
+- **DuckDuckGo** not Tavily — fully open source, no API key, no account
+- **No Google Fonts** — removed from layout.tsx, system fonts only
+- **JWT from day one** — single-user for now, designed for multi-device later
+- **No OpenClaw** — had fundamental prompt injection flaws and deviant behavior
+- **Email not started** — will use IMAP/SMTP directly (no OAuth, no Google/Microsoft accounts)
+
+---
+
+## User Preferences
+
+- **Fully open source** — no accounts, no paid APIs, no external service sign-ups
+- **Simple over clever** — minimum code that solves the problem
+- **Commit per feature** — no co-authored-by signatures on commits
+- **Security first** — the platform is meant to be exposed to the internet eventually
+
+---
+
+## How the Tool System Works
+
+Tools are registered in `backend/tools/__init__.py`:
+```python
+TOOLS = { "web_search": web_search }
+```
+
+Tool schemas (for the LLM) live in `backend/agent.py` in `_TOOLS`. The agent loops up to 3 times to handle chained tool calls. Memory tools (`save_fact`, `forget_fact`) are handled directly in `_run_tool`; everything else dispatches through the registry. Adding a new tool = add file in `tools/`, register in `__init__.py`, add schema to `_TOOLS` in `agent.py`.
+
+---
+
+## What's Next (Phase 2 — Email)
+
+Plan: use direct IMAP/SMTP (not OAuth) so no Google/Microsoft account registration is needed. ProtonMail Bridge exposes IMAP locally. Gmail and Outlook also support IMAP with app passwords.
+
+Abstract base class pattern already stubbed in `backend/tools/email/__init__.py`. Each provider implements `list_inbox()`, `read_email()`, `draft()`, `send()`. Active provider set via config.
+
+Start with whichever email provider the user uses — ask before implementing.

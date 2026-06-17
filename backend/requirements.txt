@@ -7,8 +7,8 @@ passlib[bcrypt]>=1.7.4
 slowapi>=0.1.9
 python-multipart>=0.0.12
 
-# Phase 1b — LLM (uncomment when starting Phase 1b)
-# litellm>=1.52.0
+# Phase 1b — LLM
+litellm>=1.52.0
 
 # Phase 1c — Memory (uncomment when starting Phase 1c)
 # chromadb>=0.5.0

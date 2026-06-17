@@ -33,10 +33,10 @@ Generate a JWT secret: `openssl rand -hex 32`
 
 ```
 backend/
-├── main.py       # FastAPI app, CORS, rate limiting, routers
+├── main.py       # FastAPI app, CORS, rate limiting, /chat endpoint
 ├── config.py     # All env vars loaded here — single source of truth
 ├── auth.py       # JWT login (/auth/login) + get_current_user dependency
-├── agent.py      # LiteLLM calls + tool routing (Phase 1b)
+├── agent.py      # LiteLLM calls + tool routing
 ├── memory.py     # SQLite facts + conversation history (Phase 1c)
 └── tools/
     ├── __init__.py   # TOOLS registry dict — register tools here
@@ -50,8 +50,8 @@ backend/
 | Phase | What | Status |
 |---|---|---|
 | 1a | Repo + structure + config + auth | Done |
-| 1b | `/chat` endpoint — LLM responds via LiteLLM | Next |
-| 1c | Memory — SQLite facts + history | Pending |
+| 1b | `/chat` endpoint — LLM responds via LiteLLM | Done |
+| 1c | Memory — SQLite facts + history | Next |
 | 1d | Web search tool (Tavily) | Pending |
 | 1e | Next.js chat UI | Pending |
 | 2 | Email (Gmail → Outlook → ProtonMail) | Later |
@@ -70,7 +70,7 @@ backend/
 
 ## LLM provider switching
 
-LiteLLM maps `LLM_PROVIDER` to the right SDK automatically:
+LiteLLM maps `LLM_PROVIDER` to the right model automatically:
 
 | `LLM_PROVIDER` | Model used | Key needed |
 |---|---|---|
@@ -79,8 +79,58 @@ LiteLLM maps `LLM_PROVIDER` to the right SDK automatically:
 | `gemini` | gemini-1.5-pro | `GOOGLE_API_KEY` |
 | `ollama` | value of `OLLAMA_MODEL` | none (local) |
 
+`setup_llm()` in `agent.py` is called at app startup and pushes API keys into the environment so LiteLLM picks them up automatically.
+
 ## Email provider pattern (Phase 2)
 
 Abstract base class in `tools/email/__init__.py`. Each provider implements:
 `list_inbox()`, `read_email()`, `draft()`, `send()`.
 Active provider selected via config — agent never touches provider-specific code.
+
+---
+
+## Behavioral guidelines
+
+These apply across all work in this repo. They bias toward caution over speed — use judgment on trivial tasks.
+
+### Think before coding
+
+- State assumptions explicitly before implementing. If uncertain, ask.
+- If multiple interpretations exist, present them — don't pick silently.
+- If a simpler approach exists, say so and push back.
+- If something is unclear, stop, name what's confusing, and ask.
+
+### Simplicity first
+
+- Minimum code that solves the problem. Nothing speculative.
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+### Surgical changes
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it — don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that **your** changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+Every changed line should trace directly to the user's request.
+
+### Git discipline
+
+Each feature or meaningful change gets its own commit before moving on. Commit messages describe what changed and why. No co-authored-by signatures on commits.
+
+### Goal-driven execution
+
+Transform tasks into verifiable goals before starting:
+- "Add validation" → write tests for invalid inputs, then make them pass.
+- "Fix the bug" → write a test that reproduces it, then make it pass.
+
+For multi-step tasks, state a brief plan with a verification step for each stage. Clarifying questions come before implementation, not after mistakes.

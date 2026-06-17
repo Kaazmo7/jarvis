@@ -32,7 +32,6 @@ class Settings(BaseSettings):
     db_path: str = "jarvis.db"
 
     # Tools — populated as phases are added
-    tavily_api_key: str = ""
 
 
 @lru_cache

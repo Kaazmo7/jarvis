@@ -1,14 +1,12 @@
-from tavily import AsyncTavilyClient
-
-from config import get_settings
+from duckduckgo_search import AsyncDDGS
 
 
 async def web_search(query: str) -> str:
-    client = AsyncTavilyClient(api_key=get_settings().tavily_api_key)
-    results = await client.search(query, max_results=5)
-    if not results.get("results"):
+    async with AsyncDDGS() as ddgs:
+        results = await ddgs.atext(query, max_results=5)
+    if not results:
         return "No results found."
     return "\n\n".join(
-        f"{r['title']}\n{r['content']}\nSource: {r['url']}"
-        for r in results["results"]
+        f"{r['title']}\n{r['body']}\nSource: {r['href']}"
+        for r in results
     )

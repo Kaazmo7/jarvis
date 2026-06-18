@@ -274,9 +274,26 @@ Original goal: reach Jarvis from a phone over Tailscale, not just `localhost`. B
 
 The user's longer-term vision: Jarvis should run continuously in the background (like a desktop app, e.g. Claude Desktop) and eventually be reachable from a phone, not something you manually start in a terminal. Discussed but **not yet built or scheduled** — recorded here so it isn't lost:
 - The existing backend/frontend split already supports this; nothing built so far needs to be reworked for it.
-- Recommended approach when this is picked up: backend as an auto-starting service/scheduled task (instead of manual `uvicorn`), frontend wrapped as an installable PWA (reuses the existing Next.js UI, near-zero extra code) rather than jumping straight to Electron/Tauri, and Phase 5 (Tailscale) for secure phone access pointed at the same PWA.
+- Recommended approach when this is picked up: backend as an auto-starting service/scheduled task (instead of manual `uvicorn`), frontend wrapped as an installable PWA (reuses the existing Next.js UI, near-zero extra code) rather than jumping straight to Electron/Tauri, and Phase 5 (remote access, paused — see above) for secure phone access pointed at the same PWA.
 - Explicitly **not** the same thing as "always-listening voice" (see Key Decisions) — always-listening needs this background-service foundation, but building the foundation doesn't imply always-listening should follow automatically; that's a separate decision.
 - Sequencing decision so far: the user chose to do Phase 4 (push-to-talk voice) before any of this, rather than building the background-service foundation first.
+
+This is now formalized into Phases 6–10 below — this section stays as the narrative "why," the table in `CLAUDE.md` and the breakdown below are the concrete "what."
+
+---
+
+## Phases 6–10 (planned, not yet started)
+
+Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Sequencing is a first pass — easy to reorder, nothing's been started:
+
+- **Phase 6 — Background service.** Backend auto-starts (Windows service or scheduled task) instead of manual `uvicorn`. The foundation Phases 9 and 10 both need (a reminder or wake-word listener is useless if the backend only runs while you happen to have a terminal open).
+- **Phase 7 — Memory & personality upgrade.** Two related but separable pieces:
+  - *Memory*: today's `memory.py` has flat key-value `facts` (semantic memory) and raw last-20-message history per session with no cross-session summarization (episodic memory, unbounded, never compressed). The natural low-risk upgrade is **conversation summarization** — periodically compress old turns into a standing summary (stored as a fact or a new small table), so Jarvis can recall "what we discussed last week" without reaching for embeddings/a vector store. **Open question, not decided:** the project's existing stack note explicitly says "no vector store" — richer *semantic* recall (e.g. "what did I say about X three weeks ago" via similarity search) is the textbook use case for one. Don't add a vector store unilaterally; if summarization alone doesn't satisfy what the user wants from "better memory," surface that trade-off explicitly before reaching for one.
+  - *Personality*: `agent.py`'s `_BASE_SYSTEM_PROMPT` already has a minimal persona ("direct, efficient, capable") — this phase means actually fleshing that out (tone, voice, maybe Iron-Man-Jarvis-flavored quirks) rather than inventing a new mechanism. Mechanically this is still just system-prompt content; no new architecture needed.
+  - User explicitly flagged uncertainty here ("may need to research how this is accomplished") — light research already done (CoALA-style memory typing: episodic/semantic/procedural; persona-via-system-prompt is the standard lightweight approach vs. fine-tuning). Revisit this research more deeply when this phase actually starts.
+- **Phase 8 — PWA wrapper.** Installable app-like UI on top of the existing Next.js frontend (manifest + service worker), not a rewrite. Builds on Phase 6 in spirit (the "feels like a real app" cluster) but isn't strictly blocked by it.
+- **Phase 9 — Proactive reminders/scheduling.** Jarvis notifies unprompted (e.g. "remind me at 3pm") instead of only responding to messages. Needs Phase 6 — a reminder can't fire if nothing's running to fire it. Likely needs a notification delivery mechanism too (browser push via the Phase 8 PWA is the natural fit, but not decided).
+- **Phase 10 — Always-listening voice.** Wake-word + continuous capture instead of push-to-talk. Already documented in Key Decisions as needing the background-service foundation (Phase 6) first — last in sequence on purpose.
 
 ---
 
@@ -293,8 +310,9 @@ The user's longer-term vision: Jarvis should run continuously in the background 
 
 ## What's Next
 
+- **Phase 6 (background service)** is the natural next pick — nothing else is started, and Phases 9/10 both depend on it. Not started yet; this is a suggestion, not a commitment — confirm with the user before beginning.
+- **Phase 7 (memory & personality)** has no hard dependency on Phase 6 and could be done in any order — flagged the vector-store question above, raise it explicitly before implementing if conversation summarization alone doesn't seem like enough.
+- **Phases 8–10** (PWA, proactive reminders, always-listening voice) — see breakdown above for dependencies.
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).
-- **Background-service / any-device direction**: see "Future Direction" section above — not started, no firm plan yet, just a recorded discussion to pick up later.
-- **Always-listening voice**: explicitly deferred, needs the background-service foundation first (see above).

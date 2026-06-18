@@ -59,6 +59,11 @@ backend/
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
 | 5 | Remote access | Paused — approach being reconsidered, see below |
+| 6 | Background service — backend auto-starts, no manual terminal | Later |
+| 7 | Memory & personality upgrade — conversation summarization, defined persona | Later |
+| 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Later |
+| 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Later |
+| 10 | Always-listening voice — wake-word, continuous capture | Later |
 
 ## Security rules
 

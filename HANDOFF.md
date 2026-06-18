@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) has all the code/config done and verified on this PC, but Tailscale itself is not yet installed — that's a manual step for the user.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place.
 
 | Phase | What | Status |
 |---|---|---|
@@ -28,7 +28,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 2 | Email — Gmail done and verified (real send tested); ProtonMail pending Bridge | In progress |
 | 3 | Computer control — run_code/run_shell/read_file/write_file/list_dir/open_app, with approval gating on risky ones | Done, verified end-to-end incl. real browser click-through |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done, verified end-to-end incl. real browser click-through |
-| 5 | Remote access via Tailscale | Code/config done; Tailscale install + phone test pending (user-driven) |
+| 5 | Remote access | Paused — user wants an easier setup story than manual Tailscale before continuing |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -60,7 +60,7 @@ This was diagnosed thoroughly this session:
 ```powershell
 cd C:\Users\dudle\Projects\jarvis\backend
 .venv\Scripts\activate   # venv already exists; if not: python -m venv .venv && pip install -r requirements.txt
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+uvicorn main:app --reload
 ```
 
 Backend runs at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
@@ -108,14 +108,15 @@ frontend/          Next.js 16, TypeScript, Tailwind v4
     login/page.tsx Login form
   lib/
     api.ts         fetch wrappers for /auth/login and /chat. apiBase() derives
-                    the backend origin from window.location (Phase 5) instead
-                    of a fixed localhost URL, so it works from other devices.
+                    the backend origin from window.location instead of a fixed
+                    localhost URL (kept from the paused Phase 5 attempt —
+                    harmless for pure localhost use too).
 
 backend/
   main.py          FastAPI app — CORS, rate limiting, /health /me /chat.
-                    Run with --host 0.0.0.0 (Phase 5) so it's reachable
-                    off this machine. lifespan() warns on startup if
-                    JWT_SECRET/JARVIS_PASSWORD are still defaults.
+                    Runs localhost-only again (--host 0.0.0.0 was reverted
+                    when Phase 5 paused). lifespan() still warns on startup
+                    if JWT_SECRET/JARVIS_PASSWORD are still defaults.
   config.py        All env vars (pydantic-settings). .env path resolved from
                     __file__, not cwd — see Bugs Fixed.
   auth.py          JWT login + get_current_user dependency
@@ -153,8 +154,9 @@ backend/
 - **No sandbox/path restriction on Phase 3 tools, approval gating instead** — the user explicitly wants unrestricted file/shell/app access ("literally anything"), so the safety mechanism is a Claude-Code-style approve/deny prompt on execute/mutate tools rather than confining them to a safe directory or container. Re-litigate only if the user wants to revisit the trade-off, not by unilaterally adding a sandbox later.
 - **Piper, not ElevenLabs, for TTS** — the roadmap originally said ElevenLabs, but that needs a paid account/API key, conflicting with the "fully open source" preference. Switched to local Piper (MIT-licensed, no account) once this was flagged and confirmed with the user. `faster-whisper` for STT was already open-source-compatible and didn't need to change.
 - **Voice is push-to-talk, not always-listening** — the user asked directly whether Phase 4 would lead to an always-listening background assistant. Answer: no, not yet — that needs a fundamentally different architecture (continuous capture + wake-word engine, realistically tied to the background-service/desktop-app direction discussed below, not something a browser tab does well). Push-to-talk now was a deliberate, explicit sequencing choice, not an oversight — don't "upgrade" it to always-listening without that conversation happening first.
-- **`CORS_ORIGINS` stays an explicit allowlist, not a wildcard, even though this app's auth is Bearer-token (not cookie-based) and CORS isn't really load-bearing for its security model.** Considered relaxing it when planning Phase 5 since the Tailscale address isn't known until install time, but that would contradict the existing documented decision ("only add origins you control") without a strong enough reason — the one-line manual `.env` edit once the address is known is a small, already-anticipated cost (`.env.sample` already has a comment for it). Don't relax this without the user explicitly revisiting the trade-off.
-- **Didn't wire up `app_host`/`app_port`/`debug` in `config.py`** — these settings exist but were never actually read by anything (uvicorn is launched via a plain CLI command, no `if __name__ == "__main__"` entrypoint). Phase 5 needed `--host 0.0.0.0` to actually take effect, so the documented run command was changed instead of adding a new entrypoint that reads these settings — simplest fix matching how the project is already run. These three settings remain pre-existing dead config; mentioned here so future-you doesn't assume changing `APP_HOST` in `.env` does anything (it doesn't).
+- **`CORS_ORIGINS` stays an explicit allowlist, not a wildcard, even though this app's auth is Bearer-token (not cookie-based) and CORS isn't really load-bearing for its security model.** Considered relaxing it when planning Phase 5 since a remote address isn't known until that's set up, but that would contradict the existing documented decision ("only add origins you control") without a strong enough reason. Don't relax this without the user explicitly revisiting the trade-off.
+- **`app_host`/`app_port`/`debug` in `config.py` remain dead config** — these settings exist but nothing reads them (uvicorn is launched via a plain CLI command, no `if __name__ == "__main__"` entrypoint). Surfaced during Phase 5 (briefly worked around with an explicit `--host 0.0.0.0` flag, since reverted along with the rest of that attempt — see Phase 5 section). Mentioned here so future-you doesn't assume changing `APP_HOST` in `.env` does anything (it doesn't).
+- **Phase 5 (remote access) paused mid-build** — the user wants a single-person tool but found Tailscale's setup ceremony heavier than expected and asked to drop the phone-connection goal for now while the approach gets reconsidered. The backend's `--host 0.0.0.0` bind was reverted back to localhost-only as a result (no reason to widen exposure with nothing using it); the harmless pieces (dynamic frontend API base, weak-secret startup warning) were kept. See the Phase 5 section for the open question (Tailscale vs. tunnel-service trade-off) — don't resume building either direction without the user picking one first.
 
 ---
 
@@ -252,18 +254,19 @@ This creates `backend/voice_models/en_US-lessac-medium.onnx` (+ `.onnx.json`), g
 
 ---
 
-## Phase 5 — Remote Access via Tailscale
+## Phase 5 — Remote Access (started, then paused)
 
-Goal: reach Jarvis from a phone over Tailscale, not just `localhost`. Three real gaps found and fixed, plus one pre-existing security gap this phase makes load-bearing:
+Original goal: reach Jarvis from a phone over Tailscale, not just `localhost`. Built and verified the supporting code/config, then the user explicitly said to forget about the phone-connection part for now — Tailscale's per-device setup (install app, log into a linked account, repeat on each device) felt like more manual ceremony than it should for a single-person tool, and the user wants to reconsider the approach (e.g. a tunnel-based URL instead, or just better-automated Tailscale) before committing further. Recorded here so the next session has the full context instead of re-deriving it.
 
-1. **Backend was only reachable on `127.0.0.1`.** `config.py` already had `app_host`/`app_port` fields, but nothing passed them to uvicorn — confirmed by grep, zero other references. Fixed by changing the documented run command to `uvicorn main:app --reload --host 0.0.0.0 --port 8000` (see Key Decisions for why this wasn't wired as a new entrypoint instead). Verified: `netstat -ano | grep :8000` shows `0.0.0.0:8000` after restarting with the new command, vs `127.0.0.1:8000` before.
-2. **Frontend already binds `0.0.0.0` by default** — confirmed via research, `next dev` changed this in a recent version specifically for container/network dev workflows. No change needed.
-3. **Frontend's API base URL was a fixed build-time constant** (`${API}` = `NEXT_PUBLIC_API_URL ?? "http://localhost:8000"`). From a phone hitting the Tailscale address, that constant still pointed at `localhost:8000` — meaningless on a different device. Fixed in `frontend/lib/api.ts`: replaced the module-level `const API` with a function `apiBase()` that derives the origin from `window.location.protocol`/`window.location.hostname` (port 8000) at call time, falling back to `NEXT_PUBLIC_API_URL` if explicitly set, or `localhost:8000` if `window` doesn't exist yet (SSR pre-render pass). Computed lazily inside each function rather than at module scope specifically to avoid a `window is not defined` crash during Next's server-side pre-render of client components.
-4. **`JWT_SECRET`/`JARVIS_PASSWORD` are still the literal dev defaults right now** (`.env` has `JARVIS_PASSWORD=changeme`). `CLAUDE.md` already had a rule for this ("before exposing to the network, set real values") but nothing enforced it. Added a check in `main.py`'s `lifespan()` — `_warn_if_using_default_secrets()` — that prints a loud warning (not a hard failure, so plain local dev still works) if either still matches its `config.py` class default. Verified directly: fires for the current `.env` (still has the default password), silent when fed fake strong values.
+**What was built and verified, then partially reverted:**
+1. Backend binding to `0.0.0.0` (confirmed via `netstat`, confirmed reachable on the LAN IP) — **reverted** back to localhost-only (`uvicorn main:app --reload`, no `--host`/`--port` flags) once the phone-access goal was dropped. No reason to widen LAN exposure with nothing using it.
+2. Frontend already binds `0.0.0.0` by default (`next dev`, confirmed via research) — not a change, nothing to revert.
+3. Frontend's API base URL (`frontend/lib/api.ts`) — was a fixed `localhost:8000` constant, now a function `apiBase()` deriving the origin from `window.location` at call time, falling back to `NEXT_PUBLIC_API_URL` if set. **Kept** — harmless for pure-localhost use, and the real `.env.local` had `NEXT_PUBLIC_API_URL` hardcoded (which would've silently overridden this), so that's commented out now too.
+4. `main.py`'s startup warning if `JWT_SECRET`/`JARVIS_PASSWORD` are still `config.py` defaults (`.env` currently has `JARVIS_PASSWORD=changeme`) — **kept**, good practice independent of remote access.
 
-**What's still manual (can't be done from here):** installing Tailscale on this PC and the phone, logging into the same tailnet, noting the assigned MagicDNS name/IP (`tailscale ip -4`), and adding that address (with port 3000) to `CORS_ORIGINS` in `.env`. Windows Firewall may also prompt to allow the app through on first remote connection, or need a manual inbound rule for ports 3000/8000 — not verified, since Tailscale isn't installed yet as of this session.
+**Open question for next time (not decided, don't assume an answer):** the user pushed back on Tailscale specifically as "super extra to set up" relative to "a linked account." Worth noting: Tailscale's actual per-device cost *is* "install + log into a linked account" — the genuinely manual part was the leftover plumbing I built around it (running `tailscale ip -4`, hand-pasting the result into `CORS_ORIGINS`). Discussed an alternative — a tunnel service (e.g. Cloudflare Tunnel) giving one stable URL with zero client-side app needed — but that trades Tailscale's private-mesh isolation (only logged-in devices can reach the machine at all) for "JWT password is the only gate, reachable by anyone with the URL." No decision made; this trade-off needs to be revisited explicitly with the user before building either direction further.
 
-**Still dev servers, not production.** Both `next dev` and `uvicorn --reload` are fine for personal remote access over a private tailnet, but this phase didn't include a production build — a deliberate scope cut, not an oversight; revisit only if it actually becomes a problem (slowness, dev-only warnings showing up on the phone, etc).
+**Still true regardless of which approach is eventually chosen:** both `next dev` and `uvicorn --reload` are dev servers, not hardened for production — fine for personal use, but a separate future consideration either way.
 
 ---
 
@@ -290,7 +293,7 @@ The user's longer-term vision: Jarvis should run continuously in the background 
 
 ## What's Next
 
-- **Phase 5 follow-up (immediate)**: install Tailscale on this PC + the phone, log into the same tailnet, get the assigned address, add it to `CORS_ORIGINS` in `.env`, set real `JWT_SECRET`/`JARVIS_PASSWORD` values, and do a real phone test. All manual/user-driven — pick this back up once Tailscale is actually installed.
+- **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).
 - **Background-service / any-device direction**: see "Future Direction" section above — not started, no firm plan yet, just a recorded discussion to pick up later.

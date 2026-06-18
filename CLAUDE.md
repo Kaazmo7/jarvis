@@ -22,7 +22,7 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp ../.env.sample ../.env        # then fill in values
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+uvicorn main:app --reload
 ```
 
 Backend runs at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
@@ -58,7 +58,7 @@ backend/
 | 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
-| 5 | Remote access via Tailscale | In progress — code/config done, Tailscale install pending |
+| 5 | Remote access | Paused — approach being reconsidered, see below |
 
 ## Security rules
 
@@ -101,11 +101,9 @@ cd backend
 python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
 ```
 
-## Remote access (Phase 5)
+## Remote access (Phase 5 — paused)
 
-Backend now runs with `--host 0.0.0.0` so it's reachable from other devices on the same network/tailnet (it previously only bound `127.0.0.1`, ignoring the unused `app_host`/`app_port` settings in `config.py` — those remain unused; the run command was changed instead of wiring a new entrypoint). `next dev` already binds `0.0.0.0` by default, no change needed there. The frontend's API base URL (`frontend/lib/api.ts`, `apiBase()`) now derives from `window.location` instead of a fixed `localhost:8000`, so the same build works whether loaded from `localhost:3000` or a Tailscale address — `NEXT_PUBLIC_API_URL` still overrides if set.
-
-`main.py`'s startup `lifespan()` now prints a warning if `JWT_SECRET`/`JARVIS_PASSWORD` are still the `config.py` defaults — load-bearing now that the backend binds to all interfaces, not just a nice-to-have. Set real values in `.env` before relying on remote access. Add the Tailscale address to `CORS_ORIGINS` once known (see `.env.sample`'s comment).
+Backend run command is back to plain `uvicorn main:app --reload` (localhost-only) — the `--host 0.0.0.0` change from the Tailscale attempt was reverted since nothing uses it right now and there's no reason to widen LAN exposure for no benefit. The frontend's API base URL (`frontend/lib/api.ts`, `apiBase()`) still derives from `window.location` instead of a fixed `localhost:8000`, and `main.py`'s startup warning for default `JWT_SECRET`/`JARVIS_PASSWORD` still fires — both kept since they're harmless/beneficial regardless of remote-access plans. The remote-access approach itself (Tailscale vs. a tunnel service vs. something else) is being reconsidered — see `HANDOFF.md` for the discussion. Don't re-add `--host 0.0.0.0` without that decision being made first.
 
 ---
 

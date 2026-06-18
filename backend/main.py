@@ -2,8 +2,9 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -11,6 +12,7 @@ from slowapi.util import get_remote_address
 
 import agent
 import memory
+import voice
 from agent import setup_llm
 from auth import get_current_user, router as auth_router
 from config import get_settings
@@ -50,6 +52,10 @@ class ChatRequest(BaseModel):
 class ApproveRequest(BaseModel):
     approval_id: str
     approved: bool
+
+
+class SpeakRequest(BaseModel):
+    text: str
 
 
 class ChatResponse(BaseModel):
@@ -106,5 +112,33 @@ async def approve(
         return _to_response(result)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.post("/voice/transcribe")
+@limiter.limit("30/minute")
+async def voice_transcribe(
+    request: Request,
+    file: UploadFile,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    try:
+        text = await voice.transcribe(await file.read())
+        return {"text": text}
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.post("/voice/speak")
+@limiter.limit("30/minute")
+async def voice_speak(
+    request: Request,
+    body: SpeakRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    try:
+        audio = await voice.synthesize(body.text)
+        return Response(content=audio, media_type="audio/wav")
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

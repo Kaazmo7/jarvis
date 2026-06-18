@@ -50,3 +50,26 @@ export async function approveAction(
 ): Promise<ChatResponse> {
   return postJson("/chat/approve", { approval_id: approvalId, approved }, token);
 }
+
+export async function transcribeAudio(blob: Blob, token: string): Promise<string> {
+  const form = new FormData();
+  form.append("file", blob, "recording.webm");
+  const res = await fetch(`${API}/voice/transcribe`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!res.ok) throw new Error("Transcription failed");
+  const { text } = await res.json();
+  return text;
+}
+
+export async function synthesizeSpeech(text: string, token: string): Promise<Blob> {
+  const res = await fetch(`${API}/voice/speak`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error("Speech synthesis failed");
+  return res.blob();
+}

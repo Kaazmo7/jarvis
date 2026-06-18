@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { approveAction, ChatResponse, sendMessage } from "@/lib/api";
+import { approveAction, ChatResponse, sendMessage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 
 type Message = { role: "user" | "jarvis"; text: string };
 type PendingApproval = { id: string; description: string };
@@ -14,8 +14,11 @@ export default function ChatPage() {
   const [token, setToken] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [recording, setRecording] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
   const router = useRouter();
 
   useEffect(() => {
@@ -78,6 +81,63 @@ export default function ChatPage() {
     }
   }
 
+  async function handleMicClick() {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      chunksRef.current = [];
+
+      recorder.ondataavailable = (e) => chunksRef.current.push(e.data);
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        if (!token) return;
+
+        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        setLoading(true);
+        try {
+          const text = await transcribeAudio(blob, token);
+          setInput(text);
+        } catch {
+          setMessages((prev) => [
+            ...prev,
+            { role: "jarvis", text: "Error transcribing audio — is the backend running?" },
+          ]);
+        } finally {
+          setLoading(false);
+          inputRef.current?.focus();
+        }
+      };
+
+      recorder.start();
+      setRecording(true);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Couldn't access the microphone." },
+      ]);
+    }
+  }
+
+  async function handleSpeak(text: string) {
+    if (!token) return;
+    try {
+      const blob = await synthesizeSpeech(text, token);
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+    } catch {
+      setMessages((prev) => [...prev, { role: "jarvis", text: "Error generating speech." }]);
+    }
+  }
+
   if (!token) return null;
 
   return (
@@ -99,7 +159,7 @@ export default function ChatPage() {
           <p className="text-center text-gray-600 text-sm mt-20">How can I help?</p>
         )}
         {messages.map((msg, i) => (
-          <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+          <div key={i} className={`flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
             <div
               className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
                 msg.role === "user"
@@ -109,6 +169,14 @@ export default function ChatPage() {
             >
               {msg.text}
             </div>
+            {msg.role === "jarvis" && (
+              <button
+                onClick={() => handleSpeak(msg.text)}
+                className="text-xs text-gray-500 hover:text-gray-300 transition-colors cursor-pointer shrink-0 pb-1.5"
+              >
+                play
+              </button>
+            )}
           </div>
         ))}
         {loading && (
@@ -155,10 +223,20 @@ export default function ChatPage() {
           ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Message Jarvis..."
+          placeholder={recording ? "Listening..." : "Message Jarvis..."}
           disabled={loading || !!pendingApproval}
           className="flex-1 bg-gray-800 rounded-xl px-4 py-2.5 text-sm text-gray-100 outline-none focus:ring-1 focus:ring-blue-500 placeholder-gray-500 disabled:opacity-50"
         />
+        <button
+          type="button"
+          onClick={handleMicClick}
+          disabled={loading || !!pendingApproval}
+          className={`rounded-xl px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 ${
+            recording ? "bg-red-600 hover:bg-red-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-200"
+          }`}
+        >
+          {recording ? "Stop" : "Mic"}
+        </button>
         <button
           type="submit"
           disabled={loading || !!pendingApproval || !input.trim()}

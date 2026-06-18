@@ -328,8 +328,8 @@ This is now formalized into Phases 8–10 below (Phase 6 and Phase 7 have both g
 
 Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Phase 6 (originally scoped as "background service via scheduled task") was redirected mid-session to "a real installable desktop app" instead, and Phase 7 (memory & personality) is also now done — see their dedicated sections. Sequencing below is a first pass — easy to reorder, nothing's been started:
 
-- **Phase 8 — PWA wrapper.** Installable app-like UI on top of the existing Next.js frontend (manifest + service worker), not a rewrite. Builds on Phase 6 in spirit (the "feels like a real app" cluster) but isn't strictly blocked by it.
-- **Phase 9 — Proactive reminders/scheduling.** Jarvis notifies unprompted (e.g. "remind me at 3pm") instead of only responding to messages. Needs Phase 6 — a reminder can't fire if nothing's running to fire it. Likely needs a notification delivery mechanism too (browser push via the Phase 8 PWA is the natural fit, but not decided).
+- **Phase 8 — PWA wrapper. Deferred (decided this session).** Originally scoped before Phase 6 existed, when "installable, app-like UI" was still a gap. Now that Phase 6 delivers an actual installed Electron app, that benefit is redundant on this same machine — a PWA's only genuinely new value would be installing on a *phone*, which needs Phase 5 (remote access, paused) resolved first; a phone can't usefully install something pointing at `localhost`. Don't build this before Phase 5 is resolved.
+- **Phase 9 — Proactive reminders/scheduling.** Jarvis notifies unprompted (e.g. "remind me at 3pm") instead of only responding to messages. Needs Phase 6 (done) — a reminder can't fire if nothing's running to fire it. Notification delivery no longer needs to wait on Phase 8/browser push — Phase 6's Electron app can use native OS notifications directly (Electron's `Notification` module) instead. Worth confirming with the user before assuming that's the path.
 - **Phase 10 — Always-listening voice.** Wake-word + continuous capture instead of push-to-talk. Already documented in Key Decisions as needing the background-service foundation (Phase 6) first — last in sequence on purpose.
 
 ---
@@ -348,9 +348,9 @@ Added in response to the user explicitly asking to extend the roadmap once the o
 ## What's Next
 
 - **Phase 6 (desktop app) and Phase 7 (memory & personality) are both done** — see their dedicated sections above.
-- **Phase 8 (PWA wrapper)** is the natural next pick now — nothing else is started. Not started yet; this is a suggestion, not a commitment — confirm with the user before beginning.
+- **Phase 8 (PWA wrapper) is deferred** (decided this session) — redundant with Phase 6 now; revisit only once Phase 5 (remote access) is resolved, since phone installability is the only remaining genuine value it'd add.
 - Revisit the vector-store question if conversation summarization (Phase 7) turns out not to be enough — not decided that it will fall short, so don't add one preemptively.
-- **Phases 8–10** (PWA, proactive reminders, always-listening voice) — see breakdown above for dependencies.
+- **Phase 9 (proactive reminders) and Phase 10 (always-listening voice)** — both still open, see breakdown above for dependencies. Phase 9 no longer needs Phase 8 for notification delivery (Electron's native notifications cover that).
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).

@@ -61,7 +61,7 @@ backend/
 | 5 | Remote access | Paused — approach being reconsidered, see below |
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
 | 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
-| 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Later |
+| 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Deferred — redundant with Phase 6 now, see below |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Later |
 | 10 | Always-listening voice — wake-word, continuous capture | Later |
 
@@ -128,6 +128,10 @@ Single continuous session — `main.py` defaults `session_id` to a fixed `DEFAUL
 Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.get_history`'s most-recent-20 window, `_maybe_summarize()` folds them into a short standing summary (`summary` table in `memory.py`, tracked via a `last_summarized_id` cursor so the same messages never get re-summarized) via a plain completion call with no `tools` — sidesteps the local-model tool-calling flakiness in the Known Issue below. The summary is replayed in the system prompt alongside facts (`_build_system_prompt`), so the prompt sent to the model stays bounded no matter how long the conversation runs — only the raw DB log keeps growing.
 
 `memory.export_memory_md()` writes `backend/memory.md` (gitignored) — an auto-regenerated, human-readable dump of current facts + the rolling summary, called every time the system prompt is built. SQLite stays the actual source of truth; this is purely a window into it, not something Jarvis reads back.
+
+## PWA wrapper (Phase 8 — deferred)
+
+Originally scoped as "installable app-like UI on the existing Next.js frontend," conceived before a real desktop app existed. Now that Phase 6 delivers an actual installed Electron app, a PWA's main benefit (installable, app-like, no browser tab) is redundant on this same machine. The genuinely new value a PWA would add — installing on a *phone* — is blocked on Phase 5 (remote access, paused): a phone can't usefully install something pointing at `localhost`. Revisit once Phase 5 is resolved, not before.
 
 ---
 

@@ -97,6 +97,12 @@ async def me(username: Annotated[str, Depends(get_current_user)]):
     return {"username": username}
 
 
+@app.get("/reminders/due")
+@limiter.limit("30/minute")
+async def reminders_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
+    return await memory.get_due_reminders()
+
+
 @app.post("/chat", response_model=ChatResponse)
 @limiter.limit("30/minute")
 async def chat(

@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { approveAction, ChatResponse, sendMessage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { approveAction, ChatResponse, getDueReminders, sendMessage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+
+const REMINDER_POLL_MS = 30000;
 
 type Message = { role: "user" | "jarvis"; text: string };
 type PendingApproval = { id: string; description: string };
@@ -30,6 +32,30 @@ export default function ChatPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (!token) return;
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+
+    async function pollReminders() {
+      try {
+        const due = await getDueReminders(token!);
+        for (const reminder of due) {
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification("Jarvis", { body: reminder.message });
+          }
+          setMessages((prev) => [...prev, { role: "jarvis", text: reminder.message }]);
+        }
+      } catch {
+        // Silently skip — a failed poll just means we'll catch up next interval.
+      }
+    }
+
+    const interval = setInterval(pollReminders, REMINDER_POLL_MS);
+    return () => clearInterval(interval);
+  }, [token]);
 
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);

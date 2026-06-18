@@ -83,3 +83,14 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
   if (!res.ok) throw new Error("Speech synthesis failed");
   return res.blob();
 }
+
+export type DueReminder = { id: number; message: string; fire_at: string };
+
+export async function getDueReminders(token: string): Promise<DueReminder[]> {
+  const res = await fetch(`${apiBase()}/reminders/due`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to fetch reminders");
+  return res.json();
+}

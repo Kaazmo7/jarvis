@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 import aiosqlite
@@ -35,6 +36,14 @@ async def init_db() -> None:
                 content             TEXT NOT NULL DEFAULT '',
                 last_summarized_id  INTEGER NOT NULL DEFAULT 0,
                 updated_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS reminders (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                message     TEXT NOT NULL,
+                fire_at     TIMESTAMP NOT NULL,
+                delivered   BOOLEAN NOT NULL DEFAULT 0,
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
         await db.commit()
@@ -148,3 +157,50 @@ async def export_memory_md(session_id: str) -> None:
         lines.append("(none yet)")
     lines += ["", "## Conversation Summary", summary or "(none yet)"]
     _MEMORY_MD_PATH.write_text("\n".join(lines), encoding="utf-8")
+
+
+async def create_reminder(message: str, fire_at: str) -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO reminders (message, fire_at) VALUES (?, ?)", (message, fire_at)
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_reminders() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, message, fire_at FROM reminders WHERE delivered = 0 ORDER BY fire_at"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r["id"], "message": r["message"], "fire_at": r["fire_at"]} for r in rows]
+
+
+async def cancel_reminder(reminder_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def get_due_reminders() -> list[dict]:
+    # Compare against a Python-computed timestamp in the same local, ISO format
+    # the model is told to produce (agent.py's system prompt) — SQLite's
+    # CURRENT_TIMESTAMP is UTC and space-separated, not lexicographically
+    # comparable to that format.
+    now = datetime.now().isoformat()
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, message, fire_at FROM reminders WHERE delivered = 0 AND fire_at <= ?", (now,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        due = [{"id": r["id"], "message": r["message"], "fire_at": r["fire_at"]} for r in rows]
+        if due:
+            ids = [r["id"] for r in due]
+            placeholders = ",".join("?" * len(ids))
+            await db.execute(f"UPDATE reminders SET delivered = 1 WHERE id IN ({placeholders})", ids)
+            await db.commit()
+    return due

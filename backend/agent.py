@@ -2,6 +2,7 @@ import json
 import os
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import litellm
 
@@ -30,7 +31,12 @@ _BASE_SYSTEM_PROMPT = (
     "overwrite a file, run_code to execute a Python or PowerShell snippet, run_shell to run a "
     "shell command, and open_app to launch an application. The user will be asked to approve "
     "write_file, run_code, run_shell, and open_app before they execute — this happens "
-    "automatically, just call the tool normally."
+    "automatically, just call the tool normally. "
+    "When asked to be reminded of something, call create_reminder with the message and an "
+    "absolute fire_at timestamp (ISO 8601) resolved from the current date/time given below — "
+    "the user may say things like 'in 30 minutes' or 'tomorrow at 9am', so compute the real "
+    "timestamp yourself. Use list_reminders to check upcoming reminders and cancel_reminder to "
+    "remove one."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -229,6 +235,43 @@ _TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_reminder",
+            "description": "Schedule a reminder to notify the user at a specific future time.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "What to remind the user of"},
+                    "fire_at": {"type": "string", "description": "Absolute ISO 8601 timestamp to fire at"},
+                },
+                "required": ["message", "fire_at"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_reminders",
+            "description": "List upcoming reminders that haven't fired yet.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_reminder",
+            "description": "Cancel a previously scheduled reminder by its id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reminder_id": {"type": "integer", "description": "The reminder id"},
+                },
+                "required": ["reminder_id"],
+            },
+        },
+    },
 ]
 
 
@@ -299,6 +342,17 @@ async def _run_tool(name: str, args: dict) -> str:
         if name == "forget_fact":
             await memory.forget_fact(args["key"])
             return f"Forgotten: {args['key']}"
+        if name == "create_reminder":
+            reminder_id = await memory.create_reminder(args["message"], args["fire_at"])
+            return f"Reminder {reminder_id} scheduled for {args['fire_at']}: {args['message']}"
+        if name == "list_reminders":
+            reminders = await memory.list_reminders()
+            if not reminders:
+                return "No upcoming reminders."
+            return "\n".join(f"#{r['id']} at {r['fire_at']}: {r['message']}" for r in reminders)
+        if name == "cancel_reminder":
+            cancelled = await memory.cancel_reminder(args["reminder_id"])
+            return f"Cancelled reminder {args['reminder_id']}." if cancelled else f"No reminder with id {args['reminder_id']}."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)
@@ -340,7 +394,7 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
 async def _build_system_prompt(session_id: str) -> str:
     facts = await memory.get_facts()
     summary = await memory.get_summary(session_id)
-    parts = [_BASE_SYSTEM_PROMPT]
+    parts = [_BASE_SYSTEM_PROMPT, f"Current date and time: {datetime.now().isoformat()}"]
     if facts:
         parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
     if summary:

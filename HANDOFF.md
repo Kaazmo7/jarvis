@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification.
 
 | Phase | What | Status |
 |---|---|---|
@@ -31,6 +31,8 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 5 | Remote access | Paused — user wants an easier setup story than manual Tailscale before continuing |
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done, verified end-to-end incl. installing and launching the real built installer |
 | 7 | Memory summarization, memory.md export, JARVIS personality | Done, verified end-to-end |
+| 8 | PWA wrapper | Deferred — redundant with Phase 6, see `CLAUDE.md` |
+| 9 | Proactive reminders/scheduling | Done — storage/delivery verified directly; browser notification not visually confirmed, see below |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -324,13 +326,34 @@ This is now formalized into Phases 8–10 below (Phase 6 and Phase 7 have both g
 
 ---
 
-## Phases 8–10 (planned, not yet started)
+## Phase 8 — PWA Wrapper (Deferred)
 
-Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Phase 6 (originally scoped as "background service via scheduled task") was redirected mid-session to "a real installable desktop app" instead, and Phase 7 (memory & personality) is also now done — see their dedicated sections. Sequencing below is a first pass — easy to reorder, nothing's been started:
+Decided before any implementation started: a PWA's main benefit (installable, app-like UI) is now redundant with Phase 6's real Electron installer on this same machine. The only genuinely new value a PWA would add — installing on a *phone* — needs Phase 5 (remote access, paused) resolved first, since a phone can't usefully install something pointing at `localhost`. Recorded in `CLAUDE.md`; revisit only once Phase 5 is decided.
 
-- **Phase 8 — PWA wrapper. Deferred (decided this session).** Originally scoped before Phase 6 existed, when "installable, app-like UI" was still a gap. Now that Phase 6 delivers an actual installed Electron app, that benefit is redundant on this same machine — a PWA's only genuinely new value would be installing on a *phone*, which needs Phase 5 (remote access, paused) resolved first; a phone can't usefully install something pointing at `localhost`. Don't build this before Phase 5 is resolved.
-- **Phase 9 — Proactive reminders/scheduling.** Jarvis notifies unprompted (e.g. "remind me at 3pm") instead of only responding to messages. Needs Phase 6 (done) — a reminder can't fire if nothing's running to fire it. Notification delivery no longer needs to wait on Phase 8/browser push — Phase 6's Electron app can use native OS notifications directly (Electron's `Notification` module) instead. Worth confirming with the user before assuming that's the path.
-- **Phase 10 — Always-listening voice.** Wake-word + continuous capture instead of push-to-talk. Already documented in Key Decisions as needing the background-service foundation (Phase 6) first — last in sequence on purpose.
+---
+
+## Phase 9 — Proactive Reminders/Scheduling
+
+**Delivery design:** rejected a backend timer loop, WebSocket, or Electron-main-process/IPC approach in favor of the simplest option — the frontend (`page.tsx`) polls `GET /reminders/due` every 30s and fires a standard Web Notification (`Notification` API) for whatever's returned. This works in both a plain browser tab (dev) and Electron's renderer (Chromium-based) with zero Electron-specific code, since Phase 8 was deferred and the renderer keeps running as long as the app isn't fully quit (even minimized). `memory.get_due_reminders()` marks rows delivered in the same call that returns them — no separate ack endpoint, accepted as fine for a personal tool (a crash between fetch and notification just means a missed reminder, not a real failure mode worth guarding against).
+
+**Creation design:** three new agent tools — `create_reminder`, `list_reminders`, `cancel_reminder` — handled inline in `agent.py`'s `_run_tool`, same tier as `save_fact`/`forget_fact` (not approval-gated, matches the existing pattern for `memory.py`-backed tools rather than adding a new `tools/` module).
+
+- `memory.py`: new `reminders` table (`id, message, fire_at, delivered, created_at`, no `session_id` — reminders aren't session-scoped, consistent with Phase 7's single-relationship model). New functions `create_reminder`, `list_reminders`, `cancel_reminder`, `get_due_reminders`.
+- `agent.py`: three new tool schemas; `_build_system_prompt` now includes `f"Current date and time: {datetime.now().isoformat()}"` so the model can resolve relative phrasing ("in 30 minutes," "tomorrow at 9am") into an absolute timestamp itself.
+- `main.py`: `GET /reminders/due`, same auth/rate-limit pattern as every other endpoint.
+- `frontend/lib/api.ts` / `page.tsx`: `getDueReminders` wrapper + a 30s-interval `useEffect` that requests `Notification` permission once and fires a notification + appends a chat message for each due reminder.
+
+**Real bug caught before testing:** the first draft of `get_due_reminders()` compared `fire_at <= CURRENT_TIMESTAMP` in SQL. SQLite's `CURRENT_TIMESTAMP` is UTC and space-separated (`2026-06-18 16:00:00`); the model is told to produce local-time, `T`-separated ISO strings (`2026-06-18T16:00:00`). Lexicographic string comparison between those two formats is wrong (`' '` sorts before `'T'`), so reminders would have compared incorrectly — and the timezone itself would also be wrong (UTC vs. local). Fixed by computing the "now" comparison value in Python (`datetime.now().isoformat()`) in the exact same format the model produces, never touching SQLite's `CURRENT_TIMESTAMP` for this.
+
+**Verification:** a direct script test (bypassing the model) confirmed create → due-detection → non-redelivery → cancel → list all behave correctly. Re-verified the same sequence against the real running backend over HTTP (`curl` against `/reminders/due` with a real JWT), including confirming a delivered reminder isn't returned twice. **Not independently confirmed:** the actual browser-side `Notification` firing — an attempt to drive this with simulated mouse/keyboard input hit the same Windows foreground-window-stealing issue documented in Phase 6 (clicks landed on the wrong window instead of the browser's login form), so this was abandoned rather than risk further stray input. The frontend code type-checks cleanly and follows the same `useEffect`/polling conventions already used elsewhere in `page.tsx`; confidence in it is based on code review, not a visual browser confirmation. If you want to confirm it yourself: both dev servers were left running (`localhost:3000` / `:8000`), just log in and wait for a scheduled reminder.
+
+---
+
+## Phase 10 (planned, not yet started)
+
+Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Phases 6, 7, and 9 are done and Phase 8 deferred — see their dedicated sections above.
+
+- **Phase 10 — Always-listening voice.** Wake-word + continuous capture instead of push-to-talk. Already documented in Key Decisions as needing the background-service foundation (Phase 6, done) first.
 
 ---
 
@@ -347,10 +370,10 @@ Added in response to the user explicitly asking to extend the roadmap once the o
 
 ## What's Next
 
-- **Phase 6 (desktop app) and Phase 7 (memory & personality) are both done** — see their dedicated sections above.
-- **Phase 8 (PWA wrapper) is deferred** (decided this session) — redundant with Phase 6 now; revisit only once Phase 5 (remote access) is resolved, since phone installability is the only remaining genuine value it'd add.
+- **Phases 6, 7, and 9 are done; Phase 8 is deferred** — see their dedicated sections above.
+- Recommended: have a real browser session confirm the Phase 9 notification actually fires — the storage/delivery mechanism is verified via direct HTTP calls, but the on-screen `Notification` firing wasn't visually confirmed (see Phase 9 section for why).
 - Revisit the vector-store question if conversation summarization (Phase 7) turns out not to be enough — not decided that it will fall short, so don't add one preemptively.
-- **Phase 9 (proactive reminders) and Phase 10 (always-listening voice)** — both still open, see breakdown above for dependencies. Phase 9 no longer needs Phase 8 for notification delivery (Electron's native notifications cover that).
+- **Phase 10 (always-listening voice)** — still open, see breakdown above. Bigger architectural lift than Phase 9 (wake-word engine, continuous capture).
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
-- Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).
+- Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 16-tool set (was 7 before Phase 3, 13 before Phase 9).

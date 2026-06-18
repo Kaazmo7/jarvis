@@ -62,7 +62,7 @@ backend/
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
 | 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Deferred — redundant with Phase 6 now, see below |
-| 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Later |
+| 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
 | 10 | Always-listening voice — wake-word, continuous capture | Later |
 
 ## Security rules
@@ -132,6 +132,12 @@ Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.ge
 ## PWA wrapper (Phase 8 — deferred)
 
 Originally scoped as "installable app-like UI on the existing Next.js frontend," conceived before a real desktop app existed. Now that Phase 6 delivers an actual installed Electron app, a PWA's main benefit (installable, app-like, no browser tab) is redundant on this same machine. The genuinely new value a PWA would add — installing on a *phone* — is blocked on Phase 5 (remote access, paused): a phone can't usefully install something pointing at `localhost`. Revisit once Phase 5 is resolved, not before.
+
+## Proactive reminders (Phase 9)
+
+No backend timer loop, no WebSocket, no Electron IPC bridge — the frontend (`frontend/app/page.tsx`) polls `GET /reminders/due` every 30s and fires a standard Web Notification for whatever comes back; this works in both a normal browser tab and Electron's renderer (Chromium-based) with zero Electron-specific code. `memory.get_due_reminders()` marks rows `delivered = 1` in the same call that returns them — no separate ack round-trip. This only works while the app process is running (even minimized), not after it's fully quit — an accepted limitation rather than building an OS-level always-on service.
+
+Reminders are created via three new agent tools — `create_reminder`, `list_reminders`, `cancel_reminder` — handled inline in `agent.py`'s `_run_tool`, the same tier as `save_fact`/`forget_fact` (not approval-gated; nothing here mutates the host). `_build_system_prompt` now includes the current date/time so the model can resolve relative phrasing ("in 30 minutes," "tomorrow at 9am") into an absolute ISO timestamp itself — and `memory.get_due_reminders()`'s due-check compares against a Python-computed `datetime.now().isoformat()`, not SQLite's `CURRENT_TIMESTAMP` (UTC, space-separated — not lexicographically comparable to the model's local, T-separated ISO strings).
 
 ---
 

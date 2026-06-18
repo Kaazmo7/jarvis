@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too.
 
 | Phase | What | Status |
 |---|---|---|
@@ -26,8 +26,8 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 1d | Web search — DuckDuckGo (no API key needed) | Done, verified end-to-end |
 | 1e | Next.js chat UI — login + chat interface | Done |
 | 2 | Email — Gmail done and verified (real send tested); ProtonMail pending Bridge | In progress |
-| 3 | Computer control — run_code/run_shell/read_file/write_file/list_dir/open_app, with approval gating on risky ones | Done, verified end-to-end |
-| 4 | Voice (Whisper + local TTS) | Later |
+| 3 | Computer control — run_code/run_shell/read_file/write_file/list_dir/open_app, with approval gating on risky ones | Done, verified end-to-end incl. real browser click-through |
+| 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done, verified end-to-end incl. real browser click-through |
 | 5 | Remote access (Tailscale) | Later |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
@@ -117,6 +117,7 @@ backend/
   agent.py         LiteLLM calls, tool loop (3 rounds, fails clean on
                     exhaustion), system prompt with injected facts
   memory.py        aiosqlite — conversations + facts tables
+  voice.py         Local Whisper STT + Piper TTS (Phase 4)
   tools/
     __init__.py    TOOLS registry {name: callable}
     search.py      DuckDuckGo search via `ddgs` package (not duckduckgo_search
@@ -145,6 +146,8 @@ backend/
 - **Tool failures degrade, don't crash** — `_run_tool` in `agent.py` catches all exceptions and feeds the error back to the model as a tool result, rather than 502ing the whole request
 - **Loop exhaustion fails clean, doesn't retry** — if the model never produces text within 3 tool-call rounds, `agent.py` returns a fixed apologetic message immediately rather than forcing another completion (an earlier attempt at the latter caused the model to hallucinate fake conversation turns from the tool-call-laden history)
 - **No sandbox/path restriction on Phase 3 tools, approval gating instead** — the user explicitly wants unrestricted file/shell/app access ("literally anything"), so the safety mechanism is a Claude-Code-style approve/deny prompt on execute/mutate tools rather than confining them to a safe directory or container. Re-litigate only if the user wants to revisit the trade-off, not by unilaterally adding a sandbox later.
+- **Piper, not ElevenLabs, for TTS** — the roadmap originally said ElevenLabs, but that needs a paid account/API key, conflicting with the "fully open source" preference. Switched to local Piper (MIT-licensed, no account) once this was flagged and confirmed with the user. `faster-whisper` for STT was already open-source-compatible and didn't need to change.
+- **Voice is push-to-talk, not always-listening** — the user asked directly whether Phase 4 would lead to an always-listening background assistant. Answer: no, not yet — that needs a fundamentally different architecture (continuous capture + wake-word engine, realistically tied to the background-service/desktop-app direction discussed below, not something a browser tab does well). Push-to-talk now was a deliberate, explicit sequencing choice, not an oversight — don't "upgrade" it to always-listening without that conversation happening first.
 
 ---
 
@@ -216,7 +219,39 @@ No path/sandbox restriction was requested — these tools operate on any absolut
 1. Direct tool tests bypassing the LLM (per the established "Direct tool testing" convention below): `run_code`, `run_shell`, `write_file`/`read_file` round-trip, `list_dir`, `open_app("notepad")` (confirmed the real process appeared in `tasklist`), and the 30s timeout actually firing.
 2. A monkeypatched unit test of the approval state machine itself (faked `litellm.acompletion` so it doesn't depend on whatever model is configured): safe + risky calls mixed in one round, approval executing the tool, denial blocking it (confirmed the file was never created).
 3. Full end-to-end test against the real running backend (`ollama`/`llama3.1:8b`) via raw HTTP calls mirroring exactly what the frontend does: asked Jarvis to run a shell command, got back `approval_id` + description with nothing executed yet, approved it, got the real output back. The model then (per the existing Known Issue below) chained a second, hallucinated `write_file` call on a nonexistent path — the system correctly paused on that one too rather than ever auto-running it. Denied it; the model looped back to asking to run the shell command again (model flakiness, not a bug in the approval logic) — denied that too, which correctly exhausted the round budget and fell through to the existing clean-failure message.
-4. Frontend: `npx tsc --noEmit` passes with no errors. The approve/deny card and input-disable-while-pending logic in `page.tsx` were not exercised in a real browser (no browser automation tool available this session) — only via the same HTTP calls the frontend makes, plus reading the component code. **Worth a manual click-through before relying on it.**
+4. Frontend: `npx tsc --noEmit` passes with no errors. **Update from a later session: the real browser click-through happened.** Approving a queued shell command worked correctly end-to-end; the model then chained a second, unapproved risky call which correctly paused again rather than auto-running (matches the test above) — confirms the UI path matches the HTTP-level behavior already verified.
+
+---
+
+## Phase 4 — Voice (Local Whisper STT + Local Piper TTS)
+
+`backend/voice.py`: `faster-whisper` (`base` model, CPU, `int8` compute type) for STT, `piper-tts` (`en_US-lessac-medium` voice) for TTS. Both fully local, no account — replacing the originally-planned ElevenLabs TTS, which conflicted with the "fully open source" preference (see Key Decisions). Exposed as two authenticated endpoints, **not** agent tools: `POST /voice/transcribe` (multipart audio → `{"text": ...}`) and `POST /voice/speak` (`{"text": ...}` → raw WAV bytes). Keeping voice off the agent's tool list matters — that list is already at 13 tools and causing the documented model-flakiness Known Issue; voice is UI input/output, the model never needs to invoke it.
+
+**Setup (manual, one-time, not code):**
+```
+cd backend
+pip install -r requirements.txt   # adds faster-whisper, piper-tts
+python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
+```
+This creates `backend/voice_models/en_US-lessac-medium.onnx` (+ `.onnx.json`), gitignored. `faster-whisper` downloads its own model from Hugging Face on first use (cached under `~/.cache/huggingface`) — no separate step needed, but the first `/voice/transcribe` call after a fresh install will be slower while it downloads.
+
+**No system `ffmpeg` needed.** `faster-whisper` ships with `av` (PyAV), which bundles its own ffmpeg libraries. Verified directly: real `webm/opus` audio (the format the browser's `MediaRecorder` actually produces) decodes and transcribes correctly with no `ffmpeg` on PATH.
+
+**Frontend (`page.tsx`):** a **Mic** button next to the input uses `getUserMedia` + `MediaRecorder` — click to start, click again (now labeled **Stop**) to stop, which posts the recorded blob to `/voice/transcribe` and fills the input box (does **not** auto-send — same "review before acting" reasoning as the Phase 3 approval gating, just applied to STT-accuracy risk instead of destructive-action risk). Each Jarvis reply bubble has a small **play** link that calls `/voice/speak` and plays the returned WAV via a plain `new Audio(url).play()` — on demand, no auto-play.
+
+**Bug found and fixed during manual testing:** `transcribeAudio`/`synthesizeSpeech` in `api.ts` didn't handle a `401` the way `postJson` (used by `/chat`) does — instead of clearing the stale token and redirecting to `/login`, they just threw a generic error, so an expired token surfaced as a confusing "Error transcribing audio" / "Error generating speech" instead of bouncing back to the login screen. Fixed by extracting `handleUnauthorized(res)` and calling it in all three request functions.
+
+**Verified end-to-end in the real browser:** recorded real speech, got an accurate transcription into the input box (not auto-sent), sent it, and played a reply back through Piper. (One send during testing hit the pre-existing "I wasn't able to complete that" Known Issue — unrelated to voice, same local-model flakiness as always. A `bootstrap-autofill-overlay.js` console error during login is a browser extension issue, not part of this app.)
+
+---
+
+## Future Direction — Background Service / Any-Device Access
+
+The user's longer-term vision: Jarvis should run continuously in the background (like a desktop app, e.g. Claude Desktop) and eventually be reachable from a phone, not something you manually start in a terminal. Discussed but **not yet built or scheduled** — recorded here so it isn't lost:
+- The existing backend/frontend split already supports this; nothing built so far needs to be reworked for it.
+- Recommended approach when this is picked up: backend as an auto-starting service/scheduled task (instead of manual `uvicorn`), frontend wrapped as an installable PWA (reuses the existing Next.js UI, near-zero extra code) rather than jumping straight to Electron/Tauri, and Phase 5 (Tailscale) for secure phone access pointed at the same PWA.
+- Explicitly **not** the same thing as "always-listening voice" (see Key Decisions) — always-listening needs this background-service foundation, but building the foundation doesn't imply always-listening should follow automatically; that's a separate decision.
+- Sequencing decision so far: the user chose to do Phase 4 (push-to-talk voice) before any of this, rather than building the background-service foundation first.
 
 ---
 
@@ -234,6 +269,6 @@ No path/sandbox restriction was requested — these tools operate on any absolut
 ## What's Next
 
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
-- **Phase 3 follow-up**: a real browser click-through of the approve/deny UI in `page.tsx` — this session verified the mechanism via direct HTTP calls (matching what the frontend sends) and `tsc --noEmit`, but no browser automation tool was available to actually click the buttons.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).
-- **Phase 4**: Voice (Whisper STT + ElevenLabs TTS).
+- **Background-service / any-device direction**: see "Future Direction" section above — not started, no firm plan yet, just a recorded discussion to pick up later.
+- **Always-listening voice**: explicitly deferred, needs the background-service foundation first (see above).

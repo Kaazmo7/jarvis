@@ -38,6 +38,7 @@ backend/
 ├── auth.py       # JWT login (/auth/login) + get_current_user dependency
 ├── agent.py      # LiteLLM calls + tool routing
 ├── memory.py     # SQLite facts + conversation history (Phase 1c)
+├── voice.py      # Local Whisper STT + Piper TTS (Phase 4)
 └── tools/
     ├── __init__.py   # TOOLS registry dict — register tools here
     ├── search.py     # DuckDuckGo web search via ddgs package (Phase 1d)
@@ -56,7 +57,7 @@ backend/
 | 1e | Next.js chat UI | Done |
 | 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
-| 4 | Voice (Whisper STT + ElevenLabs TTS) | Later |
+| 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
 | 5 | Remote access (Tailscale or Caddy + domain) | Later |
 
 ## Security rules
@@ -91,6 +92,14 @@ Abstract base class `EmailProvider` in `tools/email/base.py`. Each provider impl
 ## Approval gating (Phase 3)
 
 `run_code`, `run_shell`, `write_file`, and `open_app` execute/mutate the host, so they pause for explicit user approval before running (like Claude Code's permission prompts) — `read_file`/`list_dir` are read-only and auto-run. `agent.py`'s tool-call loop is a resumable state machine (`_ChatState`, `_PendingApproval`, in-memory like the Gmail draft store) so a `/chat` request can pause mid-round on a risky call and resume from `POST /chat/approve`.
+
+## Voice (Phase 4)
+
+`backend/voice.py` wraps `faster-whisper` (STT, `base` model) and `piper-tts` (TTS, `en_US-lessac-medium` voice) — both run fully locally, no account or API key, replacing the originally-planned ElevenLabs TTS which would have needed one. Exposed via `POST /voice/transcribe` (multipart audio → text) and `POST /voice/speak` (text → WAV bytes), not as agent tools — voice is UI-level input/output, not something the model decides to invoke. Push-to-talk only: the frontend mic button fills the chat input rather than auto-sending, and replies are read aloud on demand via a "play" link rather than auto-playing. The Piper voice model (`backend/voice_models/`, gitignored) is a one-time manual download, same convention as `ollama pull`:
+```
+cd backend
+python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
+```
 
 ---
 

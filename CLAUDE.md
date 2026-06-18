@@ -63,7 +63,8 @@ backend/
 | 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Deferred — redundant with Phase 6 now, see below |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
-| 10 | Always-listening voice — wake-word, continuous capture | Later |
+| 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
+| 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
 
 ## Security rules
 
@@ -138,6 +139,24 @@ Originally scoped as "installable app-like UI on the existing Next.js frontend,"
 No backend timer loop, no WebSocket, no Electron IPC bridge — the frontend (`frontend/app/page.tsx`) polls `GET /reminders/due` every 30s and fires a standard Web Notification for whatever comes back; this works in both a normal browser tab and Electron's renderer (Chromium-based) with zero Electron-specific code. `memory.get_due_reminders()` marks rows `delivered = 1` in the same call that returns them — no separate ack round-trip. This only works while the app process is running (even minimized), not after it's fully quit — an accepted limitation rather than building an OS-level always-on service.
 
 Reminders are created via three new agent tools — `create_reminder`, `list_reminders`, `cancel_reminder` — handled inline in `agent.py`'s `_run_tool`, the same tier as `save_fact`/`forget_fact` (not approval-gated; nothing here mutates the host). `_build_system_prompt` now includes the current date/time so the model can resolve relative phrasing ("in 30 minutes," "tomorrow at 9am") into an absolute ISO timestamp itself — and `memory.get_due_reminders()`'s due-check compares against a Python-computed `datetime.now().isoformat()`, not SQLite's `CURRENT_TIMESTAMP` (UTC, space-separated — not lexicographically comparable to the model's local, T-separated ISO strings).
+
+## Always-listening voice (Phase 10)
+
+Wake-word engine is `openwakeword` (Apache 2.0, fully local, no account) rather than Picovoice Porcupine — chosen specifically to preserve the no-account precedent Phase 4 set (Piper over ElevenLabs). It ships a pretrained **"hey jarvis"** model; a bare "Jarvis" wake word would need custom training from scratch and is deferred to Phase 11. Because openwakeword is Python-only, mic audio streams continuously from the browser to the backend over a WebSocket the whole time always-listening is on — the user explicitly confirmed this is fine, since the actual requirement is "only respond when addressed," not "audio never leaves the renderer."
+
+One-time model download (same convention as Piper's `piper.download_voices` step):
+```
+cd backend
+python -c "from openwakeword.utils import download_models; download_models(['hey_jarvis'], target_directory='voice_models')"
+```
+
+`backend/voice.py`: `_wakeword()` (same `@lru_cache` pattern as `_whisper()`/`_piper()`) loads the ONNX model via `inference_framework="onnx"` — `tflite` is the library's default but no tflite runtime is installed, so this must be explicit. `predict_wakeword()`/`reset_wakeword()` wrap it; `transcribe_pcm()` feeds raw 16-bit PCM straight to the existing whisper model as a normalized float32 array, skipping the temp-file round-trip the webm-blob push-to-talk path needs.
+
+`backend/main.py`'s `GET /voice/listen` WebSocket runs a small per-connection state machine (`listening` → `awake` → `processing` → back to `listening`), entirely in-memory: feeds incoming 16kHz mono int16 PCM frames into the wake-word model while `listening`; once detected, buffers audio and watches for ~1.2s of RMS-energy silence (or an 8s safety cap) to know the command is finished, then runs `transcribe_pcm()` and sends the result back over the socket — or silently returns to `listening` if the transcript is empty, guarding against false wake-word triggers on background noise. Auth comes from a `?token=` query param (browsers can't set custom headers on a WebSocket handshake) verified via `auth.verify_token()`, extracted out of `get_current_user` for exactly this reuse.
+
+`frontend/public/pcm-worklet.js` is an `AudioWorkletProcessor` that buffers the browser's mic samples into the 1280-sample (80ms) frames openwakeword expects before posting them to the main thread; `page.tsx` converts each frame to int16 and sends it over the WebSocket as a binary frame, requesting the `AudioContext` at 16kHz directly so the browser/OS handles resampling. A new "Always Listen" toggle sits next to the existing push-to-talk Mic button — this is an added mode, not a replacement. On a `transcript` message, the frontend feeds it through the same `sendUserMessage()` path the typed/push-to-talk input already uses, and — only for this wake-word-triggered path — auto-plays Jarvis's reply via the existing TTS flow, since hands-free is the entire point; typed/push-to-talk replies stay manual-play as Phase 4 established.
+
+**Real-world tuning expected.** Backend constants (`WAKEWORD_THRESHOLD` in `voice.py`, `_SILENCE_RMS_THRESHOLD`/`_SILENCE_FRAMES_TO_STOP`/`_MAX_COMMAND_FRAMES` in `main.py`) were set from synthetic-speech testing (openwakeword's pretrained models are themselves trained mostly on synthetic TTS data, not large real-voice datasets) and have no echo cancellation — Jarvis's own spoken replies near the listening mic could plausibly confuse detection. Don't be surprised if these need adjusting after real use.
 
 ---
 

@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below).
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow.
 
 | Phase | What | Status |
 |---|---|---|
@@ -26,7 +26,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 1d | Web search — DuckDuckGo (no API key needed) | Done, verified end-to-end |
 | 1e | Next.js chat UI — login + chat interface | Done |
 | 2 | Email — Gmail done and verified (real send tested); ProtonMail pending Bridge | In progress |
-| 3 | Computer control | Later |
+| 3 | Computer control — run_code/run_shell/read_file/write_file/list_dir/open_app, with approval gating on risky ones | Done, verified end-to-end |
 | 4 | Voice (Whisper + local TTS) | Later |
 | 5 | Remote access (Tailscale) | Later |
 
@@ -144,6 +144,7 @@ backend/
 - **Email via IMAP/SMTP app passwords, not OAuth2** — OAuth2 isn't realistic for ProtonMail (no third-party OAuth for individual developers; Bridge is the only path) and is higher-maintenance for Gmail on a single-user project (unverified-app refresh tokens expire after 7 days). App passwords stored in `.env` like other secrets, never the real account password. (`CLAUDE.md`'s security rule was updated to reflect this — it used to say "must use OAuth2".)
 - **Tool failures degrade, don't crash** — `_run_tool` in `agent.py` catches all exceptions and feeds the error back to the model as a tool result, rather than 502ing the whole request
 - **Loop exhaustion fails clean, doesn't retry** — if the model never produces text within 3 tool-call rounds, `agent.py` returns a fixed apologetic message immediately rather than forcing another completion (an earlier attempt at the latter caused the model to hallucinate fake conversation turns from the tool-call-laden history)
+- **No sandbox/path restriction on Phase 3 tools, approval gating instead** — the user explicitly wants unrestricted file/shell/app access ("literally anything"), so the safety mechanism is a Claude-Code-style approve/deny prompt on execute/mutate tools rather than confining them to a safe directory or container. Re-litigate only if the user wants to revisit the trade-off, not by unilaterally adding a sandbox later.
 
 ---
 
@@ -167,10 +168,16 @@ TOOLS = {
     "read_email": read_email,
     "draft_email": draft_email,
     "send_email": send_email,
+    "run_code": run_code,
+    "run_shell": run_shell,
+    "read_file": read_file,
+    "write_file": write_file,
+    "list_dir": list_dir,
+    "open_app": open_app,
 }
 ```
 
-Tool schemas (for the LLM) live in `backend/agent.py` in `_TOOLS`. The agent loops up to 3 times to handle chained tool calls; if it exhausts all 3 without producing text, it fails clean (see Key Decisions). Memory tools (`save_fact`, `forget_fact`) are handled directly in `_run_tool`; everything else dispatches through the `TOOLS` registry. `_run_tool` catches exceptions from any tool call and returns them as an error string rather than crashing.
+Tool schemas (for the LLM) live in `backend/agent.py` in `_TOOLS`. The agent loops up to 3 times to handle chained tool calls; if it exhausts all 3 without producing text, it fails clean (see Key Decisions). Memory tools (`save_fact`, `forget_fact`) are handled directly in `_run_tool`; everything else dispatches through the `TOOLS` registry. `_run_tool` catches exceptions from any tool call and returns them as an error string rather than crashing. Tools in `_APPROVAL_REQUIRED` (`run_code`, `run_shell`, `write_file`, `open_app`) don't go through `_run_tool` immediately — see Phase 3 below for the approval pause/resume mechanism.
 
 Adding a new tool = add file in `tools/`, register in `__init__.py`, add schema to `_TOOLS` in `agent.py`. Be aware: adding more tools makes the small local model worse at deciding when to call them (see Known Issue) — this isn't a reason to avoid adding tools, just something to expect.
 
@@ -188,6 +195,31 @@ ProtonMail is not implemented — the user doesn't have ProtonMail Bridge instal
 
 ---
 
+## Phase 3 — Computer Control + Approval Gating
+
+Six tools in `backend/tools/computer.py`: `run_code` (python/powershell via `subprocess.run`, no `shell=True`), `run_shell` (`cmd /c <command>`), `read_file`, `write_file`, `list_dir`, `open_app` (`cmd /c start "" <name>`, fire-and-forget `Popen`). `run_code`/`run_shell` enforce a 30s hard timeout (`TIMEOUT_SECONDS` in `computer.py`) — verified directly by running a 35s `Start-Sleep` and confirming it's killed at 30s.
+
+No path/sandbox restriction was requested — these tools operate on any absolute path, same as a real shell would. The safety valve instead is **approval gating**: `run_code`, `run_shell`, `write_file`, and `open_app` (the execute/mutate tools) pause before running and require an explicit approve/deny from the user, mirroring Claude Code's permission-prompt model. `read_file`/`list_dir` are read-only and auto-run, same risk tier as `list_inbox`/`read_email`.
+
+**Why this exists:** the project is meant to be exposed to the internet eventually behind a single shared password (see Security rules in `CLAUDE.md`). Unrestricted shell/code execution with no confirmation step would mean a compromised password = full machine access with no friction. This was a deliberate trade-off discussion with the user, not an assumption.
+
+**How it works:** `agent.py`'s tool-call loop was refactored from a single `for _ in range(3)` loop into a resumable state machine:
+- `_ChatState` — holds the session id, the in-flight `litellm` kwargs (mutated in place as tool results are appended), and a round counter.
+- `_process_tool_calls(state, tool_calls)` — runs queued tool calls one at a time; safe ones execute immediately, the first risky one stops processing and returns a `ChatResult` carrying an `ApprovalRequest` (uuid + human description from `_describe_action`).
+- `_PENDING: dict[str, _PendingApproval]` — module-level in-memory store (same pattern as the Gmail in-memory draft store) holding the paused state, the specific tool call, and any other tool calls still queued in that round.
+- `resolve_approval(approval_id, approved)` — pops the pending entry, runs (or synthesizes a denial result for) the tool, appends the result, and resumes processing — which may hit another risky call in the same round (pauses again) or fall through to `_run_rounds` to let the model continue.
+- `main.py` exposes this via `POST /chat/approve` (`{approval_id, approved}`), returning the same `ChatResponse` shape `/chat` does — which itself gained two optional fields (`approval_id`, `approval_description`) so the frontend can tell a normal reply apart from a pending approval.
+
+**Known limitation (accepted):** `_PENDING` is in-memory only — a backend restart or a page refresh mid-approval loses the pending prompt with no recovery path. Same trade-off already accepted for Gmail drafts; revisit only if it becomes a real problem.
+
+**Verified this session:**
+1. Direct tool tests bypassing the LLM (per the established "Direct tool testing" convention below): `run_code`, `run_shell`, `write_file`/`read_file` round-trip, `list_dir`, `open_app("notepad")` (confirmed the real process appeared in `tasklist`), and the 30s timeout actually firing.
+2. A monkeypatched unit test of the approval state machine itself (faked `litellm.acompletion` so it doesn't depend on whatever model is configured): safe + risky calls mixed in one round, approval executing the tool, denial blocking it (confirmed the file was never created).
+3. Full end-to-end test against the real running backend (`ollama`/`llama3.1:8b`) via raw HTTP calls mirroring exactly what the frontend does: asked Jarvis to run a shell command, got back `approval_id` + description with nothing executed yet, approved it, got the real output back. The model then (per the existing Known Issue below) chained a second, hallucinated `write_file` call on a nonexistent path — the system correctly paused on that one too rather than ever auto-running it. Denied it; the model looped back to asking to run the shell command again (model flakiness, not a bug in the approval logic) — denied that too, which correctly exhausted the round budget and fell through to the existing clean-failure message.
+4. Frontend: `npx tsc --noEmit` passes with no errors. The approve/deny card and input-disable-while-pending logic in `page.tsx` were not exercised in a real browser (no browser automation tool available this session) — only via the same HTTP calls the frontend makes, plus reading the component code. **Worth a manual click-through before relying on it.**
+
+---
+
 ## Bugs Fixed This Session (context for "why does the code look like this")
 
 1. **`CORS_ORIGINS` needed JSON-list format.** `cors_origins: list[str]` in `config.py` is parsed by pydantic-settings as JSON from the env var — a bare `http://localhost:3000` crashes on startup. Must be `["http://localhost:3000"]`.
@@ -202,5 +234,6 @@ ProtonMail is not implemented — the user doesn't have ProtonMail Bridge instal
 ## What's Next
 
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
-- **Phase 3**: Computer control — isolated subprocess with hard timeout (see Security rules in `CLAUDE.md`).
-- Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 7-tool set.
+- **Phase 3 follow-up**: a real browser click-through of the approve/deny UI in `page.tsx` — this session verified the mechanism via direct HTTP calls (matching what the frontend sends) and `tsc --noEmit`, but no browser automation tool was available to actually click the buttons.
+- Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).
+- **Phase 4**: Voice (Whisper STT + ElevenLabs TTS).

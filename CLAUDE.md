@@ -55,7 +55,7 @@ backend/
 | 1d | Web search tool (DuckDuckGo) | Done |
 | 1e | Next.js chat UI | Done |
 | 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
-| 3 | Computer control | Later |
+| 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice (Whisper STT + ElevenLabs TTS) | Later |
 | 5 | Remote access (Tailscale or Caddy + domain) | Later |
 
@@ -87,6 +87,10 @@ Abstract base class `EmailProvider` in `tools/email/base.py`. Each provider impl
 `list_inbox()`, `read_email()`, `draft()`, `send()`.
 `tools/email/gmail.py` is the Gmail implementation (stdlib imaplib/smtplib, app password auth).
 `tools/email/__init__.py` builds the active provider from config and exposes async tool wrappers — agent never touches provider-specific code.
+
+## Approval gating (Phase 3)
+
+`run_code`, `run_shell`, `write_file`, and `open_app` execute/mutate the host, so they pause for explicit user approval before running (like Claude Code's permission prompts) — `read_file`/`list_dir` are read-only and auto-run. `agent.py`'s tool-call loop is a resumable state machine (`_ChatState`, `_PendingApproval`, in-memory like the Gmail draft store) so a `/chat` request can pause mid-round on a risky call and resume from `POST /chat/approve`.
 
 ---
 

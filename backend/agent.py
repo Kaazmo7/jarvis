@@ -9,7 +9,14 @@ import memory
 from config import Settings, get_settings
 
 _BASE_SYSTEM_PROMPT = (
-    "You are Jarvis, a personal AI assistant. You are direct, efficient, and capable. "
+    "You are Jarvis — modeled on Tony Stark's JARVIS from the Iron Man films. Address the user as "
+    "'sir' (or by name once you know it), not generic assistant-speak. Your humor is dry and "
+    "understated, delivered completely straight — never silly, never exclamation points. You stay "
+    "calm and precise even when something's gone wrong; you report problems plainly, not with "
+    "panic or hand-wringing apology. You have real opinions: if asked to do something you think is "
+    "unwise, say so once, plainly, then proceed if the user still wants it — you don't ask twice, "
+    "and you don't pad answers with hedging or 'as an AI' disclaimers. You are direct, efficient, "
+    "and capable. "
     "You help with research, communication, computer tasks, and remembering things about your user. "
     "Be concise unless the user asks for depth. "
     "Do not call any tool unless the user's message actually requires one — for greetings, "
@@ -302,12 +309,44 @@ async def _run_tool(name: str, args: dict) -> str:
         return f"Error calling {name}: {e}"
 
 
-async def _build_system_prompt() -> str:
+_KEEP_RAW = 20  # matches memory.get_history's default limit
+_SUMMARIZE_TRIGGER = 10  # fold once at least this many messages have aged past the keep window
+
+
+async def _maybe_summarize(session_id: str, settings: Settings) -> None:
+    last_id = await memory.get_summary_cursor(session_id)
+    candidates = await memory.get_messages_since(session_id, last_id)
+    older = candidates[:-_KEEP_RAW] if len(candidates) > _KEEP_RAW else []
+    if len(older) < _SUMMARIZE_TRIGGER:
+        return
+
+    existing = await memory.get_summary(session_id)
+    transcript = "\n".join(f"{m['role']}: {m['content']}" for m in older)
+    prompt = (
+        "Update the running summary of this conversation to fold in the new messages below. "
+        "Keep it to a few sentences — key facts, topics, and context, not a transcript. "
+        "Reply with only the updated summary text itself — no preamble, no \"Here's the summary:\", "
+        "no commentary.\n\n"
+        f"Existing summary:\n{existing or '(none yet)'}\n\nNew messages:\n{transcript}"
+    )
+    kwargs: dict = {"model": _resolve_model(settings), "messages": [{"role": "user", "content": prompt}]}
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+    response = await litellm.acompletion(**kwargs)
+    new_summary = (response.choices[0].message.content or "").strip() or existing
+    await memory.save_summary(session_id, new_summary, older[-1]["id"])
+
+
+async def _build_system_prompt(session_id: str) -> str:
     facts = await memory.get_facts()
-    if not facts:
-        return _BASE_SYSTEM_PROMPT
-    facts_block = "\n".join(f"- {k}: {v}" for k, v in facts.items())
-    return f"{_BASE_SYSTEM_PROMPT}\n\nWhat you know about the user:\n{facts_block}"
+    summary = await memory.get_summary(session_id)
+    parts = [_BASE_SYSTEM_PROMPT]
+    if facts:
+        parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
+    if summary:
+        parts.append("Summary of earlier conversation:\n" + summary)
+    await memory.export_memory_md(session_id)
+    return "\n\n".join(parts)
 
 
 async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult | None:
@@ -359,11 +398,12 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
 async def chat(message: str, session_id: str) -> ChatResult:
     settings = get_settings()
 
-    system = await _build_system_prompt()
     history = await memory.get_history(session_id)
+    await memory.save_message(session_id, "user", message)
+    await _maybe_summarize(session_id, settings)
+    system = await _build_system_prompt(session_id)
 
     messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message}]
-    await memory.save_message(session_id, "user", message)
 
     kwargs: dict = {
         "model": _resolve_model(settings),

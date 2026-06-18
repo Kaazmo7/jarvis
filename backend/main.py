@@ -1,4 +1,3 @@
-import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -18,6 +17,10 @@ from auth import get_current_user, router as auth_router
 from config import Settings, get_settings
 
 limiter = Limiter(key_func=get_remote_address)
+
+# Single-user app, no conversation-list UI — one continuous session rather than
+# a fresh uuid per page load (which made history/summarization meaningless).
+DEFAULT_SESSION_ID = "main"
 
 
 def _warn_if_using_default_secrets(settings: Settings) -> None:
@@ -101,7 +104,7 @@ async def chat(
     body: ChatRequest,
     username: Annotated[str, Depends(get_current_user)],
 ):
-    session_id = body.session_id or str(uuid.uuid4())
+    session_id = body.session_id or DEFAULT_SESSION_ID
     try:
         result = await agent.chat(body.message, session_id)
         return _to_response(result)

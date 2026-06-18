@@ -19,6 +19,7 @@ build/
 *.db
 *.sqlite3
 backend/voice_models/
+backend/memory.md
 *.spec
 
 # Node / Next.js

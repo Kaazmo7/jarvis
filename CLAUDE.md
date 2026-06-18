@@ -60,7 +60,7 @@ backend/
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
 | 5 | Remote access | Paused — approach being reconsidered, see below |
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
-| 7 | Memory & personality upgrade — conversation summarization, defined persona | Later |
+| 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Later |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Later |
 | 10 | Always-listening voice — wake-word, continuous capture | Later |
@@ -120,6 +120,14 @@ A real installable Windows desktop app — double-click an installer, get a Star
 - `desktop/main.js` is the Electron entrypoint: spawns the backend (dev: `python run_packaged.py`; packaged: the bundled `jarvis-backend.exe` from `extraResources`), serves `frontend/out/` via a small built-in static HTTP server, waits on `/health` before creating the window (not a guessed timeout), and loads the frontend via **`http://localhost:3000`, not `127.0.0.1:3000`** — the backend's `CORS_ORIGINS` allowlist is origin-exact, and the two are different origins to the browser even on the same machine.
 - `desktop/package.json`'s `build` config drives `electron-builder` (NSIS target) to produce a real Windows installer, bundling the Stage 1 backend exe and Stage 2 static export as `extraResources`. Building the installer needs Windows Developer Mode enabled once on the machine — `electron-builder` needs symlink permission to extract an unused macOS code-signing helper package even for a plain unsigned Windows build.
 - Voice models (`backend/voice_models/`) are not bundled into the installer — first run still needs the existing one-time `piper.download_voices` step, same as in dev.
+
+## Memory & personality (Phase 7)
+
+Single continuous session — `main.py` defaults `session_id` to a fixed `DEFAULT_SESSION_ID = "main"` instead of a random uuid (the frontend never persisted `session_id` across reloads, so every page load silently started a fresh, history-less session before this). No multi-conversation UI exists, so one ongoing relationship matches what's actually there.
+
+Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.get_history`'s most-recent-20 window, `_maybe_summarize()` folds them into a short standing summary (`summary` table in `memory.py`, tracked via a `last_summarized_id` cursor so the same messages never get re-summarized) via a plain completion call with no `tools` — sidesteps the local-model tool-calling flakiness in the Known Issue below. The summary is replayed in the system prompt alongside facts (`_build_system_prompt`), so the prompt sent to the model stays bounded no matter how long the conversation runs — only the raw DB log keeps growing.
+
+`memory.export_memory_md()` writes `backend/memory.md` (gitignored) — an auto-regenerated, human-readable dump of current facts + the rolling summary, called every time the system prompt is built. SQLite stays the actual source of truth; this is purely a window into it, not something Jarvis reads back.
 
 ---
 

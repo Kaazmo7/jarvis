@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified.
 
 | Phase | What | Status |
 |---|---|---|
@@ -30,6 +30,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done, verified end-to-end incl. real browser click-through |
 | 5 | Remote access | Paused — user wants an easier setup story than manual Tailscale before continuing |
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done, verified end-to-end incl. installing and launching the real built installer |
+| 7 | Memory summarization, memory.md export, JARVIS personality | Done, verified end-to-end |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -295,6 +296,23 @@ Originally scoped as "background service via scheduled task" (auto-start backend
 
 ---
 
+## Phase 7 — Memory Summarization + Personality
+
+**Memory:** decided to try conversation summarization before reaching for a vector store (the "no vector store" stack note was found to have never been deliberately reconsidered, just never revisited — reopened the question, chose to try the simpler approach first). Implementation needed one prerequisite fix first: `sessionId` in `page.tsx` is plain React state, never persisted to `localStorage`, so every page reload silently started a brand-new session — `get_history(session_id)` only ever saw messages from the current tab's lifetime, making any summarization meaningless. Raised this with the user along with the fix: collapse to a single continuous session (no per-tab/device separation — there's no "new chat" or conversation-list UI anyway). User's immediate, good pushback: wouldn't one continuous session bloat context forever? No — that's exactly what summarization prevents, and is why the two pieces were tackled together.
+
+- `main.py`: `session_id = body.session_id or DEFAULT_SESSION_ID` (`"main"`) instead of a random uuid. No frontend changes needed — it already just relays back whatever `session_id` the backend returns.
+- `memory.py`: new `summary` table (`session_id, content, last_summarized_id, updated_at`). New functions `get_summary`, `get_summary_cursor`, `save_summary`, `get_messages_since(session_id, after_id)`.
+- `agent.py`: `_maybe_summarize(session_id, settings)` — once 10+ messages have aged past the most-recent-20 raw-history window (`_KEEP_RAW`/`_SUMMARIZE_TRIGGER`), folds them into the existing summary via a plain completion call (no `tools` kwarg — sidesteps the tool-calling Known Issue below entirely). Cursor-tracked so the same messages never get re-summarized. Called in `chat()` right after saving the user's message, before building the system prompt, so a freshly-updated summary is reflected in the same request that triggered it. `_build_system_prompt` now takes `session_id` and includes the summary alongside facts.
+- **Verified directly** (same "bypass the flaky model" convention used elsewhere): a throwaway script seeded realistic fake conversation turns, confirmed summarization doesn't trigger too early, does trigger at the right threshold, doesn't double-summarize on a repeat call with no new aged-out messages, and that `get_history` stays unaffected (still last 20 raw). First attempt with meaningless placeholder text (`"message 0"`, `"message 1"`, ...) produced a useless summary ("there are no new messages") — not a bug, just garbage-in-garbage-out; re-tested with realistic content and got an accurate, coherent summary. Also found the model added an unwanted "Here's the updated summary:" preamble that would've leaked into the system prompt — fixed by explicitly instructing the summarization prompt to reply with only the summary text, no preamble.
+
+**`memory.md` export:** a new ask mid-session — an auto-generated, human-readable `backend/memory.md` (gitignored) showing current facts + the rolling summary, written by `memory.export_memory_md(session_id)` every time the system prompt is built. SQLite stays the real source of truth; explicitly **not** meant to be hand-edited or parsed back in — confirmed this scope with the user before building (the alternative — markdown as the actual source of truth — was considered and rejected as more fragile for no real benefit here).
+
+**Flagged, not fixed:** `memory.py`'s `_db_path()` (and the new `_MEMORY_MD_PATH`) use the same `Path(__file__).parent`-relative pattern that broke under PyInstaller in Phase 6 (fixed there in `config.py`/`voice.py`, not here — out of scope, Phase 7 doesn't touch the packaged desktop app). Revisit if the packaged app ever needs Phase 7 features.
+
+**Personality:** `_BASE_SYSTEM_PROMPT`'s opening lines (previously "direct, efficient, capable") replaced with a more concrete JARVIS persona — drafted from specific recognizable traits (formal "sir" address, dry understated wit delivered straight, calm/precise even when reporting problems, voices disagreement once then complies rather than re-litigating) rather than vague adjectives or verbatim movie quotes (deliberately avoided embedding literal film dialogue — risk of the model parroting specific lines out of context). User reviewed the exact drafted text before it went in and approved as-is. Verified directly against the running model via a raw completion call with no tools (bypassing the tool-calling flakiness): produced "I am functioning within normal parameters, sir." for a greeting, and a dry, in-character pushback ("That's a rather... drastic approach, sir.") when asked about something unwise.
+
+---
+
 ## Future Direction — Background Service / Any-Device Access
 
 The user's longer-term vision: Jarvis should run continuously in the background (like a desktop app, e.g. Claude Desktop) and eventually be reachable from a phone, not something you manually start in a terminal. The desktop-app half of this is now **built** (Phase 6, above — Electron + a real Windows installer, not just a PWA or scheduled task, per the user's explicit "make it an exe like a real application" redirect). The phone-reachability half is still open:
@@ -302,19 +320,14 @@ The user's longer-term vision: Jarvis should run continuously in the background 
 - Explicitly **not** the same thing as "always-listening voice" (see Key Decisions) — always-listening needs this background-service foundation, but building the foundation doesn't imply always-listening should follow automatically; that's a separate decision.
 - Sequencing decision so far: the user chose to do Phase 4 (push-to-talk voice) before any of this, rather than building the background-service foundation first.
 
-This is now formalized into Phases 7–10 below (Phase 6 graduated from "planned" to "done") — this section stays as the narrative "why," the table in `CLAUDE.md` and the breakdown below are the concrete "what."
+This is now formalized into Phases 8–10 below (Phase 6 and Phase 7 have both graduated from "planned" to "done") — this section stays as the narrative "why," the table in `CLAUDE.md` and the breakdown below are the concrete "what."
 
 ---
 
-## Phases 7–10 (planned, not yet started)
+## Phases 8–10 (planned, not yet started)
 
-Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Phase 6 (originally scoped as "background service via scheduled task") was redirected mid-session to "a real installable desktop app" instead, and is now done — see the dedicated Phase 6 section below. Sequencing below is a first pass — easy to reorder, nothing's been started:
+Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Phase 6 (originally scoped as "background service via scheduled task") was redirected mid-session to "a real installable desktop app" instead, and Phase 7 (memory & personality) is also now done — see their dedicated sections. Sequencing below is a first pass — easy to reorder, nothing's been started:
 
-- **Phase 7 — Memory & personality upgrade.** Two related but separable pieces:
-  - *Memory*: today's `memory.py` has flat key-value `facts` (semantic memory) and raw last-20-message history per session with no cross-session summarization (episodic memory, unbounded, never compressed). **Decided (this session): try conversation summarization first** — periodically compress old turns into a standing summary, so Jarvis can recall "what we discussed last week" without reaching for embeddings/a vector store. The "no vector store" stack note was found to have never been deliberately reconsidered (just never revisited, not a re-affirmed decision) — discussed reopening it given Phase 7's actual goal (semantic recall over time), including local-only options that wouldn't add new infrastructure (`sqlite-vec`, or local embeddings + cosine similarity in the same `jarvis.db`). Explicitly chose to try summarization first and only reach for a vector store if that genuinely falls short — not decided that it *will* fall short, so don't add one preemptively.
-  - **Found during this discussion, relevant to how summarization must work:** `sessionId` in `page.tsx` is plain React state, not persisted to `localStorage` — every page reload starts a brand-new session id, so `get_history(session_id)` only ever sees messages from the current tab's lifetime. The `facts` table is the *only* thing that currently survives a reload. This means session-scoped summarization would be pointless (the summary would be orphaned the moment the tab reloads) — summarization needs to either work globally (not tied to the ephemeral per-tab session id) or `sessionId` itself needs to start persisting client-side first. Resolve this explicitly when Phase 7 implementation actually starts; don't assume per-session scoping.
-  - *Personality*: `agent.py`'s `_BASE_SYSTEM_PROMPT` already has a minimal persona ("direct, efficient, capable") — this phase means actually fleshing that out (tone, voice, maybe Iron-Man-Jarvis-flavored quirks) rather than inventing a new mechanism. Mechanically this is still just system-prompt content; no new architecture needed.
-  - User explicitly flagged uncertainty here ("may need to research how this is accomplished") — light research already done (CoALA-style memory typing: episodic/semantic/procedural; persona-via-system-prompt is the standard lightweight approach vs. fine-tuning). Revisit this research more deeply when this phase actually starts.
 - **Phase 8 — PWA wrapper.** Installable app-like UI on top of the existing Next.js frontend (manifest + service worker), not a rewrite. Builds on Phase 6 in spirit (the "feels like a real app" cluster) but isn't strictly blocked by it.
 - **Phase 9 — Proactive reminders/scheduling.** Jarvis notifies unprompted (e.g. "remind me at 3pm") instead of only responding to messages. Needs Phase 6 — a reminder can't fire if nothing's running to fire it. Likely needs a notification delivery mechanism too (browser push via the Phase 8 PWA is the natural fit, but not decided).
 - **Phase 10 — Always-listening voice.** Wake-word + continuous capture instead of push-to-talk. Already documented in Key Decisions as needing the background-service foundation (Phase 6) first — last in sequence on purpose.
@@ -334,8 +347,9 @@ Added in response to the user explicitly asking to extend the roadmap once the o
 
 ## What's Next
 
-- **Phase 6 (desktop app) is done** — see the dedicated section above.
-- **Phase 7 (memory & personality)** is the natural next pick now — nothing else is started. Not started yet; this is a suggestion, not a commitment — confirm with the user before beginning. Flagged the vector-store question above, raise it explicitly before implementing if conversation summarization alone doesn't seem like enough.
+- **Phase 6 (desktop app) and Phase 7 (memory & personality) are both done** — see their dedicated sections above.
+- **Phase 8 (PWA wrapper)** is the natural next pick now — nothing else is started. Not started yet; this is a suggestion, not a commitment — confirm with the user before beginning.
+- Revisit the vector-store question if conversation summarization (Phase 7) turns out not to be enough — not decided that it will fall short, so don't add one preemptively.
 - **Phases 8–10** (PWA, proactive reminders, always-listening voice) — see breakdown above for dependencies.
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.

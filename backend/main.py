@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, status
+import numpy as np
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -13,10 +14,16 @@ import agent
 import memory
 import voice
 from agent import setup_llm
-from auth import get_current_user, router as auth_router
+from auth import get_current_user, router as auth_router, verify_token
 from config import Settings, get_settings
 
 limiter = Limiter(key_func=get_remote_address)
+
+# Phase 10 — always-listening voice tuning. Likely needs real-world adjustment
+# once tested with a live mic (see HANDOFF.md).
+_SILENCE_RMS_THRESHOLD = 500  # int16 RMS energy below this counts as silence
+_SILENCE_FRAMES_TO_STOP = 15  # ~1.2s of silence (at 80ms/frame) ends a command
+_MAX_COMMAND_FRAMES = 100  # ~8s safety cap so a stuck command can't buffer forever
 
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).
@@ -160,3 +167,55 @@ async def voice_speak(
         return Response(content=audio, media_type="audio/wav")
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.websocket("/voice/listen")
+async def voice_listen(websocket: WebSocket):
+    settings = get_settings()
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    try:
+        verify_token(token, settings)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+
+    await websocket.accept()
+    state = "listening"
+    command_buffer = bytearray()
+    silence_frames = 0
+    command_frames = 0
+    await websocket.send_json({"type": "state", "value": "listening"})
+
+    try:
+        while True:
+            chunk = await websocket.receive_bytes()
+            samples = np.frombuffer(chunk, dtype=np.int16)
+            if len(samples) == 0:
+                continue
+
+            if state == "listening":
+                if voice.predict_wakeword(samples) > voice.WAKEWORD_THRESHOLD:
+                    state = "awake"
+                    command_buffer = bytearray()
+                    silence_frames = 0
+                    command_frames = 0
+                    await websocket.send_json({"type": "state", "value": "awake"})
+            else:
+                command_buffer += chunk
+                command_frames += 1
+                rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
+                silence_frames = silence_frames + 1 if rms < _SILENCE_RMS_THRESHOLD else 0
+
+                if silence_frames >= _SILENCE_FRAMES_TO_STOP or command_frames >= _MAX_COMMAND_FRAMES:
+                    await websocket.send_json({"type": "state", "value": "processing"})
+                    text = await voice.transcribe_pcm(bytes(command_buffer))
+                    if text.strip():
+                        await websocket.send_json({"type": "transcript", "text": text})
+                    voice.reset_wakeword()
+                    state = "listening"
+                    await websocket.send_json({"type": "state", "value": "listening"})
+    except WebSocketDisconnect:
+        pass

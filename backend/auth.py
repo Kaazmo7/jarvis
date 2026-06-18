@@ -33,10 +33,7 @@ def create_access_token(settings: Settings) -> str:
     )
 
 
-async def get_current_user(
-    token: Annotated[str, Depends(oauth2_scheme)],
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> str:
+def verify_token(token: str, settings: Settings) -> str:
     exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired token",
@@ -50,6 +47,13 @@ async def get_current_user(
         return username
     except JWTError:
         raise exc
+
+
+async def get_current_user(
+    token: Annotated[str, Depends(oauth2_scheme)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> str:
+    return verify_token(token, settings)
 
 
 @router.post("/login", response_model=Token)

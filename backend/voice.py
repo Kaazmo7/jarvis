@@ -5,7 +5,9 @@ import wave
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 from faster_whisper import WhisperModel
+from openwakeword.model import Model as WakewordModel
 from piper import PiperVoice
 
 # When frozen (PyInstaller), __file__ resolves into the temp/_internal bundle
@@ -15,6 +17,18 @@ if getattr(sys, "frozen", False):
 else:
     _VOICE_MODELS_DIR = Path(__file__).parent / "voice_models"
 _PIPER_MODEL_PATH = _VOICE_MODELS_DIR / "en_US-lessac-medium.onnx"
+_WAKEWORD_MODEL_PATH = _VOICE_MODELS_DIR / "hey_jarvis_v0.1.onnx"
+_MELSPEC_MODEL_PATH = _VOICE_MODELS_DIR / "melspectrogram.onnx"
+_EMBEDDING_MODEL_PATH = _VOICE_MODELS_DIR / "embedding_model.onnx"
+
+# Only "hey_jarvis" exists as a pretrained model — a bare "Jarvis" wake word
+# would need custom training, deferred to a future phase.
+WAKEWORD_NAME = "hey_jarvis_v0.1"
+# Tuned against a "hey jarviss"-ish near-miss phrase scoring ~0.5 in testing,
+# vs. ~0.99 for the real phrase — comfortably above the near-miss, below the hit.
+WAKEWORD_THRESHOLD = 0.6
+SAMPLE_RATE = 16000
+FRAME_SAMPLES = 1280  # 80ms at 16kHz — openWakeWord's recommended chunk size
 
 
 @lru_cache
@@ -25,6 +39,24 @@ def _whisper() -> WhisperModel:
 @lru_cache
 def _piper() -> PiperVoice:
     return PiperVoice.load(str(_PIPER_MODEL_PATH))
+
+
+@lru_cache
+def _wakeword() -> WakewordModel:
+    return WakewordModel(
+        wakeword_models=[str(_WAKEWORD_MODEL_PATH)],
+        inference_framework="onnx",
+        melspec_model_path=str(_MELSPEC_MODEL_PATH),
+        embedding_model_path=str(_EMBEDDING_MODEL_PATH),
+    )
+
+
+def predict_wakeword(frame: np.ndarray) -> float:
+    return _wakeword().predict(frame)[WAKEWORD_NAME]
+
+
+def reset_wakeword() -> None:
+    _wakeword().reset()
 
 
 def _transcribe_sync(audio_bytes: bytes) -> str:
@@ -49,8 +81,18 @@ def _synthesize_sync(text: str) -> bytes:
         Path(path).unlink(missing_ok=True)
 
 
+def _transcribe_pcm_sync(pcm_bytes: bytes) -> str:
+    samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    segments, _ = _whisper().transcribe(samples)
+    return " ".join(s.text.strip() for s in segments).strip()
+
+
 async def transcribe(audio_bytes: bytes) -> str:
     return await asyncio.to_thread(_transcribe_sync, audio_bytes)
+
+
+async def transcribe_pcm(pcm_bytes: bytes) -> str:
+    return await asyncio.to_thread(_transcribe_pcm_sync, pcm_bytes)
 
 
 async def synthesize(text: str) -> bytes:

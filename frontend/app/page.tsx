@@ -2,12 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { approveAction, ChatResponse, getDueReminders, sendMessage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, getDueReminders, sendMessage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 
 const REMINDER_POLL_MS = 30000;
 
 type Message = { role: "user" | "jarvis"; text: string };
 type PendingApproval = { id: string; description: string };
+type VoiceState = "idle" | "listening" | "awake" | "processing" | "disconnected";
+
+const VOICE_STATE_LABEL: Record<VoiceState, string> = {
+  idle: "",
+  listening: "Listening for \"hey jarvis\"...",
+  awake: "Listening...",
+  processing: "Thinking...",
+  disconnected: "Disconnected",
+};
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -17,10 +26,16 @@ export default function ChatPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [recording, setRecording] = useState(false);
+  const [alwaysListening, setAlwaysListening] = useState(false);
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const handleWakeTranscriptRef = useRef<(text: string) => void>(() => {});
   const router = useRouter();
 
   useEffect(() => {
@@ -66,17 +81,17 @@ export default function ChatPage() {
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
-    if (!text || !token || loading || pendingApproval) return;
-
-    setInput("");
+  async function sendUserMessage(text: string, autoSpeak = false) {
+    if (!token) return;
     setMessages((prev) => [...prev, { role: "user", text }]);
     setLoading(true);
 
     try {
-      handleChatResponse(await sendMessage(text, sessionId, token));
+      const res = await sendMessage(text, sessionId, token);
+      handleChatResponse(res);
+      if (autoSpeak && !res.approval_id && res.response) {
+        handleSpeak(res.response);
+      }
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -87,6 +102,24 @@ export default function ChatPage() {
       inputRef.current?.focus();
     }
   }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || !token || loading || pendingApproval) return;
+
+    setInput("");
+    await sendUserMessage(text);
+  }
+
+  function handleWakeTranscript(text: string) {
+    if (!text.trim() || !token || loading || pendingApproval) return;
+    sendUserMessage(text.trim(), true);
+  }
+
+  useEffect(() => {
+    handleWakeTranscriptRef.current = handleWakeTranscript;
+  });
 
   async function handleApproval(approved: boolean) {
     if (!token || !pendingApproval) return;
@@ -164,6 +197,75 @@ export default function ChatPage() {
     }
   }
 
+  function stopAlwaysListening() {
+    wsRef.current?.close();
+    wsRef.current = null;
+    audioContextRef.current?.close();
+    audioContextRef.current = null;
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+    setAlwaysListening(false);
+    setVoiceState("idle");
+  }
+
+  async function startAlwaysListening() {
+    if (!token) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+
+      const audioContext = new AudioContext({ sampleRate: 16000 });
+      audioContextRef.current = audioContext;
+      await audioContext.audioWorklet.addModule("/pcm-worklet.js");
+
+      const wsUrl = `${apiBase().replace(/^http/, "ws")}/voice/listen?token=${token}`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "state") {
+          setVoiceState(msg.value);
+        } else if (msg.type === "transcript") {
+          handleWakeTranscriptRef.current(msg.text);
+        }
+      };
+      ws.onclose = () => stopAlwaysListening();
+      ws.onerror = () => stopAlwaysListening();
+
+      const source = audioContext.createMediaStreamSource(stream);
+      const workletNode = new AudioWorkletNode(audioContext, "pcm-worklet");
+      workletNode.port.onmessage = (e: MessageEvent<Float32Array>) => {
+        const float32 = e.data;
+        const int16 = new Int16Array(float32.length);
+        for (let i = 0; i < float32.length; i++) {
+          const s = Math.max(-1, Math.min(1, float32[i]));
+          int16[i] = s < 0 ? s * 32768 : s * 32767;
+        }
+        if (ws.readyState === WebSocket.OPEN) ws.send(int16.buffer);
+      };
+      source.connect(workletNode);
+
+      setAlwaysListening(true);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Couldn't start always-listening mode." },
+      ]);
+      stopAlwaysListening();
+    }
+  }
+
+  function handleToggleAlwaysListening() {
+    if (alwaysListening) {
+      stopAlwaysListening();
+    } else {
+      startAlwaysListening();
+    }
+  }
+
+  useEffect(() => stopAlwaysListening, []);
+
   if (!token) return null;
 
   return (
@@ -240,6 +342,13 @@ export default function ChatPage() {
         <div ref={bottomRef} />
       </div>
 
+      {/* Always-listening status */}
+      {alwaysListening && (
+        <div className="px-4 py-1.5 text-xs text-gray-500 border-t border-gray-800 shrink-0">
+          {VOICE_STATE_LABEL[voiceState]}
+        </div>
+      )}
+
       {/* Input */}
       <form
         onSubmit={handleSubmit}
@@ -262,6 +371,15 @@ export default function ChatPage() {
           }`}
         >
           {recording ? "Stop" : "Mic"}
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleAlwaysListening}
+          className={`rounded-xl px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+            alwaysListening ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-200"
+          }`}
+        >
+          {alwaysListening ? "Stop Listening" : "Always Listen"}
         </button>
         <button
           type="submit"

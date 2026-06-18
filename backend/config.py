@@ -1,3 +1,4 @@
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -5,7 +6,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Resolved relative to this file, not cwd — .env lives in the project root,
 # but uvicorn is run from backend/, so a bare ".env" never matched.
-_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+# When frozen (PyInstaller), __file__ resolves into the temp/_internal bundle
+# dir instead, so fall back to this machine's fixed install path.
+if getattr(sys, "frozen", False):
+    _ENV_FILE = Path(r"C:\Users\dudle\Projects\jarvis\.env")
+else:
+    _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 class Settings(BaseSettings):

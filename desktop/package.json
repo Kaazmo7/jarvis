@@ -10,5 +10,20 @@
   "devDependencies": {
     "electron": "^33.0.0",
     "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.jarvis.desktop",
+    "productName": "Jarvis",
+    "files": ["main.js", "package.json"],
+    "extraResources": [
+      { "from": "../backend/dist/jarvis-backend.exe", "to": "jarvis-backend.exe" },
+      { "from": "../frontend/out", "to": "out" }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "directories": {
+      "output": "dist"
+    }
   }
 }

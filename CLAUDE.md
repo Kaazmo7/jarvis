@@ -59,7 +59,7 @@ backend/
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
 | 5 | Remote access | Paused — approach being reconsidered, see below |
-| 6 | Background service — backend auto-starts, no manual terminal | Later |
+| 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
 | 7 | Memory & personality upgrade — conversation summarization, defined persona | Later |
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Later |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Later |
@@ -109,6 +109,17 @@ python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
 ## Remote access (Phase 5 — paused)
 
 Backend run command is back to plain `uvicorn main:app --reload` (localhost-only) — the `--host 0.0.0.0` change from the Tailscale attempt was reverted since nothing uses it right now and there's no reason to widen LAN exposure for no benefit. The frontend's API base URL (`frontend/lib/api.ts`, `apiBase()`) still derives from `window.location` instead of a fixed `localhost:8000`, and `main.py`'s startup warning for default `JWT_SECRET`/`JARVIS_PASSWORD` still fires — both kept since they're harmless/beneficial regardless of remote-access plans. The remote-access approach itself (Tailscale vs. a tunnel service vs. something else) is being reconsidered — see `HANDOFF.md` for the discussion. Don't re-add `--host 0.0.0.0` without that decision being made first.
+
+## Desktop app (Phase 6)
+
+A real installable Windows desktop app — double-click an installer, get a Start Menu icon, double-click to launch, no terminal or Python venv involved (the original ask was explicitly "like Claude Desktop"). Built with Electron, not Tauri — both need the identical PyInstaller-sidecar pattern for the backend, so the hard part is the same either way, and Electron needed zero new toolchain on top of the project's existing Python/JS stack.
+
+- `backend/run_packaged.py` is the PyInstaller entrypoint (`uvicorn.run(app, ...)`). Built via `pyinstaller --onefile --name jarvis-backend --collect-all ctranslate2 --collect-all onnxruntime --collect-all av --collect-all litellm --collect-all tiktoken_ext --collect-all faster_whisper --collect-all piper backend/run_packaged.py` — the `--collect-all` flags are needed for native/compiled deps PyInstaller's static analysis misses on its own.
+- `config.py` and `voice.py` resolve `.env`/`voice_models` paths via `Path(__file__).parent`, which breaks under PyInstaller (`__file__` resolves into the temp/`_internal` bundle dir, not the real project folder). Both fall back to this machine's fixed absolute path when `sys.frozen` is set — deliberate, since this stays a single-machine personal app, not something designed for arbitrary install locations.
+- `frontend/next.config.ts` has `output: "export"` — produces a static `out/` build (this app is fully client-rendered against a separate backend API, so there's no server-side Next.js feature to lose). App Router's client-side navigation fetches RSC payloads via root-relative URLs, which break under `file://`, so the export must be served over local HTTP, not loaded as a file.
+- `desktop/main.js` is the Electron entrypoint: spawns the backend (dev: `python run_packaged.py`; packaged: the bundled `jarvis-backend.exe` from `extraResources`), serves `frontend/out/` via a small built-in static HTTP server, waits on `/health` before creating the window (not a guessed timeout), and loads the frontend via **`http://localhost:3000`, not `127.0.0.1:3000`** — the backend's `CORS_ORIGINS` allowlist is origin-exact, and the two are different origins to the browser even on the same machine.
+- `desktop/package.json`'s `build` config drives `electron-builder` (NSIS target) to produce a real Windows installer, bundling the Stage 1 backend exe and Stage 2 static export as `extraResources`. Building the installer needs Windows Developer Mode enabled once on the machine — `electron-builder` needs symlink permission to extract an unused macOS code-signing helper package even for a plain unsigned Windows build.
+- Voice models (`backend/voice_models/`) are not bundled into the installer — first run still needs the existing one-time `piper.download_voices` step, same as in dev.
 
 ---
 

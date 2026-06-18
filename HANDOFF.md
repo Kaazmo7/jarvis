@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build.
 
 | Phase | What | Status |
 |---|---|---|
@@ -29,6 +29,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 3 | Computer control — run_code/run_shell/read_file/write_file/list_dir/open_app, with approval gating on risky ones | Done, verified end-to-end incl. real browser click-through |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done, verified end-to-end incl. real browser click-through |
 | 5 | Remote access | Paused — user wants an easier setup story than manual Tailscale before continuing |
+| 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done, verified end-to-end incl. installing and launching the real built installer |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -270,23 +271,45 @@ Original goal: reach Jarvis from a phone over Tailscale, not just `localhost`. B
 
 ---
 
-## Future Direction — Background Service / Any-Device Access
+## Phase 6 — Desktop App (Electron + PyInstaller)
 
-The user's longer-term vision: Jarvis should run continuously in the background (like a desktop app, e.g. Claude Desktop) and eventually be reachable from a phone, not something you manually start in a terminal. Discussed but **not yet built or scheduled** — recorded here so it isn't lost:
-- The existing backend/frontend split already supports this; nothing built so far needs to be reworked for it.
-- Recommended approach when this is picked up: backend as an auto-starting service/scheduled task (instead of manual `uvicorn`), frontend wrapped as an installable PWA (reuses the existing Next.js UI, near-zero extra code) rather than jumping straight to Electron/Tauri, and Phase 5 (remote access, paused — see above) for secure phone access pointed at the same PWA.
-- Explicitly **not** the same thing as "always-listening voice" (see Key Decisions) — always-listening needs this background-service foundation, but building the foundation doesn't imply always-listening should follow automatically; that's a separate decision.
-- Sequencing decision so far: the user chose to do Phase 4 (push-to-talk voice) before any of this, rather than building the background-service foundation first.
+Originally scoped as "background service via scheduled task" (auto-start backend, no manual `uvicorn`). The user rejected that mid-plan: **"Can we make it an exe like a real application? as If I have claude desktop installed or something like that"** — a real installer, Start Menu icon, double-click to launch, no terminal or Python venv visible at all. Rebuilt the plan around that.
 
-This is now formalized into Phases 6–10 below — this section stays as the narrative "why," the table in `CLAUDE.md` and the breakdown below are the concrete "what."
+**Framework choice: Electron, not Tauri.** Both need the identical "PyInstaller-bundled Python sidecar + webview" pattern, so the hardest part (bundling this backend) is identical risk either way. Electron needed zero new toolchain (project already has Node), is mature, and is literally what Claude Desktop itself uses — the user's own reference point. Tauri's installer-size/RAM advantage doesn't matter for a personal tool already running multi-GB local LLMs via Ollama.
+
+**Built in four staged steps, each validated before moving to the next** (given real, named technical risk — PyInstaller bundling compiled/native deps like `ctranslate2`, `onnxruntime`, and PyAV's bundled ffmpeg is a known failure point):
+
+1. **Backend bundled standalone with PyInstaller.** `backend/run_packaged.py` is the entrypoint (`uvicorn.run(app, host="127.0.0.1", port=8000)`). Built with `pyinstaller --onefile --name jarvis-backend --collect-all ctranslate2 --collect-all onnxruntime --collect-all av --collect-all litellm --collect-all tiktoken_ext --collect-all faster_whisper --collect-all piper backend/run_packaged.py`. Verified by running the resulting `.exe` standalone (no venv active) against `/health`, `/auth/login`, a real `/chat` round-trip through Ollama, `/voice/speak`, and `/voice/transcribe` — all passed.
+
+   **Real bug found and fixed along the way:** `config.py` (`_ENV_FILE`) and `voice.py` (`_PIPER_MODEL_PATH`) both resolved paths via `Path(__file__).parent`, which breaks under PyInstaller — `__file__` resolves into the temp/`_internal` bundle directory, not the real project folder. `.env` silently fell back to class defaults (masked at first because `LLM_PROVIDER` happened to need checking specifically to notice — confirmed via a tiny standalone debug exe printing the resolved path). For `voice.py`, the failure mode was much more confusing: `PiperVoice.load()` raised `FileNotFoundError` for the missing model, but that exception occurred *inside* a `with wave.open(...)` block, so on unwind, `wave.Wave_write.close()` raised its own error ("# channels not specified") because the format was never set — and *that* secondary exception replaced the original in the traceback, surfacing as a misleading 502. Root cause confirmed via an isolated PyInstaller-bundled debug script that printed the actual resolved paths and existence checks at each step. Both files now special-case `if getattr(sys, "frozen", False):` to fall back to this machine's fixed absolute path — deliberate, since this stays a single-machine app, not designed for arbitrary install locations.
+
+2. **Frontend exported as static.** `frontend/next.config.ts` → `output: "export"`. This app is fully client-rendered against a separate backend API (no Next.js server features in use), so nothing was lost. **Found during verification:** the static export's asset paths are root-relative (`/_next/...`), which break under `file://` — and App Router's client-side navigation also fetches RSC payloads via root-relative URLs, making `file://` loading fundamentally unreliable for an App Router export (not just an initial-load problem). Decided: serve the export over a local HTTP server inside Electron instead of `file://` — the standard, robust pattern for this combination.
+
+3. **Electron shell.** New `desktop/` directory; `main.js` spawns the backend (dev: `python run_packaged.py`; packaged: the bundled exe via `extraResources`), serves the static export through a small built-in HTTP server, polls `/health` before creating the `BrowserWindow` (not a guessed timeout), and kills the backend on quit. Verified with a real native window — confirmed visually via screenshot, then drove the actual login form (after OS-level mouse/keyboard simulation proved unreliable due to Windows blocking `SetForegroundWindow` from a background process — worked around using `electron-builder`'s `webContents.executeJavaScript` to fill and submit the form directly in the renderer's own JS context).
+
+   **Real bug found and fixed:** the window must load `http://localhost:3000`, not `http://127.0.0.1:3000` — the backend's `CORS_ORIGINS` allowlist (`["http://localhost:3000"]`) is origin-exact, and the two are different origins to the browser even on the same machine. The failure mode was non-obvious: the backend logged `200 OK` for the login POST (the request really did reach the server and succeed), but the browser silently blocked the page's JS from reading the response, surfacing only as a generic "Invalid username or password" in the UI with the real cause (`TypeError: Failed to fetch` + a CORS error) visible only in the renderer console.
+
+4. **Real installer.** `desktop/package.json`'s `build` config drives `electron-builder` (NSIS target), bundling the Stage 1 backend exe and Stage 2 static export as `extraResources`. **Environment note:** building it needs Windows Developer Mode enabled once — `electron-builder` needs symlink permission to extract an unused macOS code-signing helper package even for a plain unsigned Windows build, and fails with "Cannot create symbolic link: A required privilege is not held by the client" otherwise. Verified for real, not just "build succeeded": ran the actual installer (`Jarvis Setup 1.0.0.exe /S`), confirmed it created `Jarvis.lnk` in the Start Menu and installed to `AppData/Local/Programs/jarvis-desktop`, then launched via that shortcut — the installed app spawned its bundled backend, served its bundled frontend, and landed on the real authenticated chat UI.
+
+**Voice models are not bundled into the installer** — `backend/voice_models/` still needs the existing one-time `piper.download_voices` step on first run, same as dev. Keeps the installer smaller; revisit only if first-run setup friction becomes a real complaint.
 
 ---
 
-## Phases 6–10 (planned, not yet started)
+## Future Direction — Background Service / Any-Device Access
 
-Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Sequencing is a first pass — easy to reorder, nothing's been started:
+The user's longer-term vision: Jarvis should run continuously in the background (like a desktop app, e.g. Claude Desktop) and eventually be reachable from a phone, not something you manually start in a terminal. The desktop-app half of this is now **built** (Phase 6, above — Electron + a real Windows installer, not just a PWA or scheduled task, per the user's explicit "make it an exe like a real application" redirect). The phone-reachability half is still open:
+- Phase 5 (remote access, paused — see above) is still the natural path for phone access, now pointed at the Phase 6 desktop app's same backend rather than a PWA.
+- Explicitly **not** the same thing as "always-listening voice" (see Key Decisions) — always-listening needs this background-service foundation, but building the foundation doesn't imply always-listening should follow automatically; that's a separate decision.
+- Sequencing decision so far: the user chose to do Phase 4 (push-to-talk voice) before any of this, rather than building the background-service foundation first.
 
-- **Phase 6 — Background service.** Backend auto-starts (Windows service or scheduled task) instead of manual `uvicorn`. The foundation Phases 9 and 10 both need (a reminder or wake-word listener is useless if the backend only runs while you happen to have a terminal open).
+This is now formalized into Phases 7–10 below (Phase 6 graduated from "planned" to "done") — this section stays as the narrative "why," the table in `CLAUDE.md` and the breakdown below are the concrete "what."
+
+---
+
+## Phases 7–10 (planned, not yet started)
+
+Added in response to the user explicitly asking to extend the roadmap once the original 5 phases were complete. Phase 6 (originally scoped as "background service via scheduled task") was redirected mid-session to "a real installable desktop app" instead, and is now done — see the dedicated Phase 6 section below. Sequencing below is a first pass — easy to reorder, nothing's been started:
+
 - **Phase 7 — Memory & personality upgrade.** Two related but separable pieces:
   - *Memory*: today's `memory.py` has flat key-value `facts` (semantic memory) and raw last-20-message history per session with no cross-session summarization (episodic memory, unbounded, never compressed). **Decided (this session): try conversation summarization first** — periodically compress old turns into a standing summary, so Jarvis can recall "what we discussed last week" without reaching for embeddings/a vector store. The "no vector store" stack note was found to have never been deliberately reconsidered (just never revisited, not a re-affirmed decision) — discussed reopening it given Phase 7's actual goal (semantic recall over time), including local-only options that wouldn't add new infrastructure (`sqlite-vec`, or local embeddings + cosine similarity in the same `jarvis.db`). Explicitly chose to try summarization first and only reach for a vector store if that genuinely falls short — not decided that it *will* fall short, so don't add one preemptively.
   - **Found during this discussion, relevant to how summarization must work:** `sessionId` in `page.tsx` is plain React state, not persisted to `localStorage` — every page reload starts a brand-new session id, so `get_history(session_id)` only ever sees messages from the current tab's lifetime. The `facts` table is the *only* thing that currently survives a reload. This means session-scoped summarization would be pointless (the summary would be orphaned the moment the tab reloads) — summarization needs to either work globally (not tied to the ephemeral per-tab session id) or `sessionId` itself needs to start persisting client-side first. Resolve this explicitly when Phase 7 implementation actually starts; don't assume per-session scoping.
@@ -311,8 +334,8 @@ Added in response to the user explicitly asking to extend the roadmap once the o
 
 ## What's Next
 
-- **Phase 6 (background service)** is the natural next pick — nothing else is started, and Phases 9/10 both depend on it. Not started yet; this is a suggestion, not a commitment — confirm with the user before beginning.
-- **Phase 7 (memory & personality)** has no hard dependency on Phase 6 and could be done in any order — flagged the vector-store question above, raise it explicitly before implementing if conversation summarization alone doesn't seem like enough.
+- **Phase 6 (desktop app) is done** — see the dedicated section above.
+- **Phase 7 (memory & personality)** is the natural next pick now — nothing else is started. Not started yet; this is a suggestion, not a commitment — confirm with the user before beginning. Flagged the vector-store question above, raise it explicitly before implementing if conversation summarization alone doesn't seem like enough.
 - **Phases 8–10** (PWA, proactive reminders, always-listening voice) — see breakdown above for dependencies.
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.

@@ -22,7 +22,7 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp ../.env.sample ../.env        # then fill in values
-uvicorn main:app --reload
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Backend runs at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
@@ -58,7 +58,7 @@ backend/
 | 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
-| 5 | Remote access (Tailscale or Caddy + domain) | Later |
+| 5 | Remote access via Tailscale | In progress — code/config done, Tailscale install pending |
 
 ## Security rules
 
@@ -100,6 +100,12 @@ Abstract base class `EmailProvider` in `tools/email/base.py`. Each provider impl
 cd backend
 python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
 ```
+
+## Remote access (Phase 5)
+
+Backend now runs with `--host 0.0.0.0` so it's reachable from other devices on the same network/tailnet (it previously only bound `127.0.0.1`, ignoring the unused `app_host`/`app_port` settings in `config.py` — those remain unused; the run command was changed instead of wiring a new entrypoint). `next dev` already binds `0.0.0.0` by default, no change needed there. The frontend's API base URL (`frontend/lib/api.ts`, `apiBase()`) now derives from `window.location` instead of a fixed `localhost:8000`, so the same build works whether loaded from `localhost:3000` or a Tailscale address — `NEXT_PUBLIC_API_URL` still overrides if set.
+
+`main.py`'s startup `lifespan()` now prints a warning if `JWT_SECRET`/`JARVIS_PASSWORD` are still the `config.py` defaults — load-bearing now that the backend binds to all interfaces, not just a nice-to-have. Set real values in `.env` before relying on remote access. Add the Tailscale address to `CORS_ORIGINS` once known (see `.env.sample`'s comment).
 
 ---
 

@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) has all the code/config done and verified on this PC, but Tailscale itself is not yet installed — that's a manual step for the user.
 
 | Phase | What | Status |
 |---|---|---|
@@ -28,7 +28,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 2 | Email — Gmail done and verified (real send tested); ProtonMail pending Bridge | In progress |
 | 3 | Computer control — run_code/run_shell/read_file/write_file/list_dir/open_app, with approval gating on risky ones | Done, verified end-to-end incl. real browser click-through |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done, verified end-to-end incl. real browser click-through |
-| 5 | Remote access (Tailscale) | Later |
+| 5 | Remote access via Tailscale | Code/config done; Tailscale install + phone test pending (user-driven) |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -60,7 +60,7 @@ This was diagnosed thoroughly this session:
 ```powershell
 cd C:\Users\dudle\Projects\jarvis\backend
 .venv\Scripts\activate   # venv already exists; if not: python -m venv .venv && pip install -r requirements.txt
-uvicorn main:app --reload
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Backend runs at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
@@ -107,10 +107,15 @@ frontend/          Next.js 16, TypeScript, Tailwind v4
     page.tsx       Chat interface (JWT-protected, session-aware)
     login/page.tsx Login form
   lib/
-    api.ts         fetch wrappers for /auth/login and /chat
+    api.ts         fetch wrappers for /auth/login and /chat. apiBase() derives
+                    the backend origin from window.location (Phase 5) instead
+                    of a fixed localhost URL, so it works from other devices.
 
 backend/
-  main.py          FastAPI app — CORS, rate limiting, /health /me /chat
+  main.py          FastAPI app — CORS, rate limiting, /health /me /chat.
+                    Run with --host 0.0.0.0 (Phase 5) so it's reachable
+                    off this machine. lifespan() warns on startup if
+                    JWT_SECRET/JARVIS_PASSWORD are still defaults.
   config.py        All env vars (pydantic-settings). .env path resolved from
                     __file__, not cwd — see Bugs Fixed.
   auth.py          JWT login + get_current_user dependency
@@ -148,6 +153,8 @@ backend/
 - **No sandbox/path restriction on Phase 3 tools, approval gating instead** — the user explicitly wants unrestricted file/shell/app access ("literally anything"), so the safety mechanism is a Claude-Code-style approve/deny prompt on execute/mutate tools rather than confining them to a safe directory or container. Re-litigate only if the user wants to revisit the trade-off, not by unilaterally adding a sandbox later.
 - **Piper, not ElevenLabs, for TTS** — the roadmap originally said ElevenLabs, but that needs a paid account/API key, conflicting with the "fully open source" preference. Switched to local Piper (MIT-licensed, no account) once this was flagged and confirmed with the user. `faster-whisper` for STT was already open-source-compatible and didn't need to change.
 - **Voice is push-to-talk, not always-listening** — the user asked directly whether Phase 4 would lead to an always-listening background assistant. Answer: no, not yet — that needs a fundamentally different architecture (continuous capture + wake-word engine, realistically tied to the background-service/desktop-app direction discussed below, not something a browser tab does well). Push-to-talk now was a deliberate, explicit sequencing choice, not an oversight — don't "upgrade" it to always-listening without that conversation happening first.
+- **`CORS_ORIGINS` stays an explicit allowlist, not a wildcard, even though this app's auth is Bearer-token (not cookie-based) and CORS isn't really load-bearing for its security model.** Considered relaxing it when planning Phase 5 since the Tailscale address isn't known until install time, but that would contradict the existing documented decision ("only add origins you control") without a strong enough reason — the one-line manual `.env` edit once the address is known is a small, already-anticipated cost (`.env.sample` already has a comment for it). Don't relax this without the user explicitly revisiting the trade-off.
+- **Didn't wire up `app_host`/`app_port`/`debug` in `config.py`** — these settings exist but were never actually read by anything (uvicorn is launched via a plain CLI command, no `if __name__ == "__main__"` entrypoint). Phase 5 needed `--host 0.0.0.0` to actually take effect, so the documented run command was changed instead of adding a new entrypoint that reads these settings — simplest fix matching how the project is already run. These three settings remain pre-existing dead config; mentioned here so future-you doesn't assume changing `APP_HOST` in `.env` does anything (it doesn't).
 
 ---
 
@@ -245,6 +252,21 @@ This creates `backend/voice_models/en_US-lessac-medium.onnx` (+ `.onnx.json`), g
 
 ---
 
+## Phase 5 — Remote Access via Tailscale
+
+Goal: reach Jarvis from a phone over Tailscale, not just `localhost`. Three real gaps found and fixed, plus one pre-existing security gap this phase makes load-bearing:
+
+1. **Backend was only reachable on `127.0.0.1`.** `config.py` already had `app_host`/`app_port` fields, but nothing passed them to uvicorn — confirmed by grep, zero other references. Fixed by changing the documented run command to `uvicorn main:app --reload --host 0.0.0.0 --port 8000` (see Key Decisions for why this wasn't wired as a new entrypoint instead). Verified: `netstat -ano | grep :8000` shows `0.0.0.0:8000` after restarting with the new command, vs `127.0.0.1:8000` before.
+2. **Frontend already binds `0.0.0.0` by default** — confirmed via research, `next dev` changed this in a recent version specifically for container/network dev workflows. No change needed.
+3. **Frontend's API base URL was a fixed build-time constant** (`${API}` = `NEXT_PUBLIC_API_URL ?? "http://localhost:8000"`). From a phone hitting the Tailscale address, that constant still pointed at `localhost:8000` — meaningless on a different device. Fixed in `frontend/lib/api.ts`: replaced the module-level `const API` with a function `apiBase()` that derives the origin from `window.location.protocol`/`window.location.hostname` (port 8000) at call time, falling back to `NEXT_PUBLIC_API_URL` if explicitly set, or `localhost:8000` if `window` doesn't exist yet (SSR pre-render pass). Computed lazily inside each function rather than at module scope specifically to avoid a `window is not defined` crash during Next's server-side pre-render of client components.
+4. **`JWT_SECRET`/`JARVIS_PASSWORD` are still the literal dev defaults right now** (`.env` has `JARVIS_PASSWORD=changeme`). `CLAUDE.md` already had a rule for this ("before exposing to the network, set real values") but nothing enforced it. Added a check in `main.py`'s `lifespan()` — `_warn_if_using_default_secrets()` — that prints a loud warning (not a hard failure, so plain local dev still works) if either still matches its `config.py` class default. Verified directly: fires for the current `.env` (still has the default password), silent when fed fake strong values.
+
+**What's still manual (can't be done from here):** installing Tailscale on this PC and the phone, logging into the same tailnet, noting the assigned MagicDNS name/IP (`tailscale ip -4`), and adding that address (with port 3000) to `CORS_ORIGINS` in `.env`. Windows Firewall may also prompt to allow the app through on first remote connection, or need a manual inbound rule for ports 3000/8000 — not verified, since Tailscale isn't installed yet as of this session.
+
+**Still dev servers, not production.** Both `next dev` and `uvicorn --reload` are fine for personal remote access over a private tailnet, but this phase didn't include a production build — a deliberate scope cut, not an oversight; revisit only if it actually becomes a problem (slowness, dev-only warnings showing up on the phone, etc).
+
+---
+
 ## Future Direction — Background Service / Any-Device Access
 
 The user's longer-term vision: Jarvis should run continuously in the background (like a desktop app, e.g. Claude Desktop) and eventually be reachable from a phone, not something you manually start in a terminal. Discussed but **not yet built or scheduled** — recorded here so it isn't lost:
@@ -268,6 +290,7 @@ The user's longer-term vision: Jarvis should run continuously in the background 
 
 ## What's Next
 
+- **Phase 5 follow-up (immediate)**: install Tailscale on this PC + the phone, log into the same tailnet, get the assigned address, add it to `CORS_ORIGINS` in `.env`, set real `JWT_SECRET`/`JARVIS_PASSWORD` values, and do a real phone test. All manual/user-driven — pick this back up once Tailscale is actually installed.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 13-tool set (was 7 before Phase 3).
 - **Background-service / any-device direction**: see "Future Direction" section above — not started, no firm plan yet, just a recorded discussion to pick up later.

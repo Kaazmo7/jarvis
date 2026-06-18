@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { sendMessage } from "@/lib/api";
+import { approveAction, ChatResponse, sendMessage } from "@/lib/api";
 
 type Message = { role: "user" | "jarvis"; text: string };
+type PendingApproval = { id: string; description: string };
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -12,6 +13,7 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -26,19 +28,45 @@ export default function ChatPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
+  function handleChatResponse(res: ChatResponse) {
+    setSessionId(res.session_id);
+    if (res.approval_id) {
+      setPendingApproval({ id: res.approval_id, description: res.approval_description ?? "" });
+    } else {
+      setMessages((prev) => [...prev, { role: "jarvis", text: res.response }]);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
-    if (!text || !token || loading) return;
+    if (!text || !token || loading || pendingApproval) return;
 
     setInput("");
     setMessages((prev) => [...prev, { role: "user", text }]);
     setLoading(true);
 
     try {
-      const { response, session_id } = await sendMessage(text, sessionId, token);
-      setSessionId(session_id);
-      setMessages((prev) => [...prev, { role: "jarvis", text: response }]);
+      handleChatResponse(await sendMessage(text, sessionId, token));
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Error — is the backend running?" },
+      ]);
+    } finally {
+      setLoading(false);
+      inputRef.current?.focus();
+    }
+  }
+
+  async function handleApproval(approved: boolean) {
+    if (!token || !pendingApproval) return;
+    const id = pendingApproval.id;
+    setPendingApproval(null);
+    setLoading(true);
+
+    try {
+      handleChatResponse(await approveAction(id, approved, token));
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -90,6 +118,31 @@ export default function ChatPage() {
             </div>
           </div>
         )}
+        {pendingApproval && (
+          <div className="flex justify-start">
+            <div className="max-w-[75%] rounded-2xl rounded-bl-sm bg-amber-950 border border-amber-700 px-4 py-3 text-sm">
+              <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
+                {pendingApproval.description}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => handleApproval(true)}
+                  disabled={loading}
+                  className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer"
+                >
+                  Approve
+                </button>
+                <button
+                  onClick={() => handleApproval(false)}
+                  disabled={loading}
+                  className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer"
+                >
+                  Deny
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <div ref={bottomRef} />
       </div>
 
@@ -103,12 +156,12 @@ export default function ChatPage() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Message Jarvis..."
-          disabled={loading}
+          disabled={loading || !!pendingApproval}
           className="flex-1 bg-gray-800 rounded-xl px-4 py-2.5 text-sm text-gray-100 outline-none focus:ring-1 focus:ring-blue-500 placeholder-gray-500 disabled:opacity-50"
         />
         <button
           type="submit"
-          disabled={loading || !input.trim()}
+          disabled={loading || !!pendingApproval || !input.trim()}
           className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-xl px-4 py-2.5 text-sm font-medium text-white transition-colors cursor-pointer"
         >
           Send

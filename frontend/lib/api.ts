@@ -10,18 +10,21 @@ export async function login(username: string, password: string): Promise<string>
   return access_token;
 }
 
-export async function sendMessage(
-  message: string,
-  sessionId: string | null,
-  token: string
-): Promise<{ response: string; session_id: string }> {
-  const res = await fetch(`${API}/chat`, {
+export type ChatResponse = {
+  response: string;
+  session_id: string;
+  approval_id?: string | null;
+  approval_description?: string | null;
+};
+
+async function postJson(path: string, body: object, token: string): Promise<ChatResponse> {
+  const res = await fetch(`${API}${path}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ message, session_id: sessionId }),
+    body: JSON.stringify(body),
   });
   if (res.status === 401) {
     localStorage.removeItem("token");
@@ -30,4 +33,20 @@ export async function sendMessage(
   }
   if (!res.ok) throw new Error("Request failed");
   return res.json();
+}
+
+export async function sendMessage(
+  message: string,
+  sessionId: string | null,
+  token: string
+): Promise<ChatResponse> {
+  return postJson("/chat", { message, session_id: sessionId }, token);
+}
+
+export async function approveAction(
+  approvalId: string,
+  approved: boolean,
+  token: string
+): Promise<ChatResponse> {
+  return postJson("/chat/approve", { approval_id: approvalId, approved }, token);
 }

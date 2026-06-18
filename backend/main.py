@@ -47,9 +47,26 @@ class ChatRequest(BaseModel):
     session_id: str | None = None  # omit to start a new session
 
 
+class ApproveRequest(BaseModel):
+    approval_id: str
+    approved: bool
+
+
 class ChatResponse(BaseModel):
-    response: str
+    response: str = ""
     session_id: str  # always returned so the client can continue the session
+    approval_id: str | None = None
+    approval_description: str | None = None
+
+
+def _to_response(result: agent.ChatResult) -> ChatResponse:
+    if result.approval:
+        return ChatResponse(
+            session_id=result.session_id,
+            approval_id=result.approval.id,
+            approval_description=result.approval.description,
+        )
+    return ChatResponse(response=result.reply or "", session_id=result.session_id)
 
 
 @app.get("/health")
@@ -71,7 +88,23 @@ async def chat(
 ):
     session_id = body.session_id or str(uuid.uuid4())
     try:
-        response = await agent.chat(body.message, session_id)
-        return ChatResponse(response=response, session_id=session_id)
+        result = await agent.chat(body.message, session_id)
+        return _to_response(result)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.post("/chat/approve", response_model=ChatResponse)
+@limiter.limit("30/minute")
+async def approve(
+    request: Request,
+    body: ApproveRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    try:
+        result = await agent.resolve_approval(body.approval_id, body.approved)
+        return _to_response(result)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

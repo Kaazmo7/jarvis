@@ -1,5 +1,7 @@
 import json
 import os
+import uuid
+from dataclasses import dataclass, field
 
 import litellm
 
@@ -16,7 +18,12 @@ _BASE_SYSTEM_PROMPT = (
     "When the user tells you something worth remembering, call save_fact. "
     "When asked to forget something, call forget_fact. "
     "Use list_inbox and read_email to check email. To send an email, first call draft_email, "
-    "then call send_email with the returned draft id — never skip the draft step."
+    "then call send_email with the returned draft id — never skip the draft step. "
+    "Use read_file and list_dir to inspect files and directories. Use write_file to create or "
+    "overwrite a file, run_code to execute a Python or PowerShell snippet, run_shell to run a "
+    "shell command, and open_app to launch an application. The user will be asked to approve "
+    "write_file, run_code, run_shell, and open_app before they execute — this happens "
+    "automatically, just call the tool normally."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -24,6 +31,9 @@ _PROVIDER_MODELS: dict[str, str] = {
     "openai": "gpt-4o",
     "gemini": "gemini/gemini-1.5-pro",
 }
+
+# Tools that mutate state or execute code/commands — gated behind user approval.
+_APPROVAL_REQUIRED = {"run_code", "run_shell", "write_file", "open_app"}
 
 _TOOLS = [
     {
@@ -126,7 +136,125 @@ _TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_code",
+            "description": "Execute a Python or PowerShell code snippet and return its output. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "language": {"type": "string", "enum": ["python", "powershell"]},
+                    "code": {"type": "string", "description": "The code to run"},
+                },
+                "required": ["language", "code"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_shell",
+            "description": "Run a shell command and return its output. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "The shell command to run"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read the text content of a file at an absolute path.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute file path"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file with text content. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute file path"},
+                    "content": {"type": "string", "description": "Text content to write"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_dir",
+            "description": "List the contents of a directory at an absolute path.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute directory path"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_app",
+            "description": "Launch an application by name. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Application name, e.g. 'notepad' or 'chrome'"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
 ]
+
+
+@dataclass
+class _ChatState:
+    session_id: str
+    kwargs: dict
+    rounds_done: int = 0
+
+
+@dataclass
+class ApprovalRequest:
+    id: str
+    description: str
+
+
+@dataclass
+class ChatResult:
+    session_id: str
+    reply: str | None = None
+    approval: ApprovalRequest | None = None
+
+
+@dataclass
+class _PendingApproval:
+    state: _ChatState
+    tool_call: object
+    remaining: list = field(default_factory=list)
+
+
+# In-memory, like the Gmail draft store — doesn't survive a backend restart,
+# acceptable for a single-user tool.
+_PENDING: dict[str, _PendingApproval] = {}
 
 
 def setup_llm(settings: Settings) -> None:
@@ -142,6 +270,18 @@ def _resolve_model(settings: Settings) -> str:
     if settings.llm_provider == "ollama":
         return f"ollama/{settings.ollama_model}"
     return _PROVIDER_MODELS.get(settings.llm_provider, "claude-sonnet-4-6")
+
+
+def _describe_action(name: str, args: dict) -> str:
+    if name == "run_shell":
+        return f"Run shell command: {args.get('command')}"
+    if name == "run_code":
+        return f"Run {args.get('language')} code:\n{args.get('code')}"
+    if name == "write_file":
+        return f"Write to file: {args.get('path')}"
+    if name == "open_app":
+        return f"Open application: {args.get('name')}"
+    return f"Run {name} with {args}"
 
 
 async def _run_tool(name: str, args: dict) -> str:
@@ -170,7 +310,53 @@ async def _build_system_prompt() -> str:
     return f"{_BASE_SYSTEM_PROMPT}\n\nWhat you know about the user:\n{facts_block}"
 
 
-async def chat(message: str, session_id: str) -> str:
+async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult | None:
+    """Runs queued tool calls in order. Pauses and returns a ChatResult carrying
+    an ApprovalRequest on the first call that needs approval; returns None once
+    the whole round has been processed without pausing."""
+    while tool_calls:
+        tc = tool_calls.pop(0)
+        name = tc.function.name
+        args = json.loads(tc.function.arguments)
+
+        if name in _APPROVAL_REQUIRED:
+            approval_id = str(uuid.uuid4())
+            _PENDING[approval_id] = _PendingApproval(state=state, tool_call=tc, remaining=tool_calls)
+            return ChatResult(
+                session_id=state.session_id,
+                approval=ApprovalRequest(id=approval_id, description=_describe_action(name, args)),
+            )
+
+        result = await _run_tool(name, args)
+        state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+    return None
+
+
+async def _run_rounds(state: _ChatState) -> ChatResult:
+    while state.rounds_done < 3:
+        state.rounds_done += 1
+        response = await litellm.acompletion(**state.kwargs)
+        msg = response.choices[0].message
+
+        if not msg.tool_calls:
+            reply = msg.content or ""
+            await memory.save_message(state.session_id, "assistant", reply)
+            return ChatResult(session_id=state.session_id, reply=reply)
+
+        state.kwargs["messages"].append(msg)
+        pending = await _process_tool_calls(state, list(msg.tool_calls))
+        if pending is not None:
+            return pending
+
+    # Loop exhausted without a final text reply. Forcing another completion
+    # risks the model hallucinating garbage from the tool-call-laden history,
+    # so fail cleanly instead.
+    reply = "I wasn't able to complete that — could you try rephrasing?"
+    await memory.save_message(state.session_id, "assistant", reply)
+    return ChatResult(session_id=state.session_id, reply=reply)
+
+
+async def chat(message: str, session_id: str) -> ChatResult:
     settings = get_settings()
 
     system = await _build_system_prompt()
@@ -188,30 +374,28 @@ async def chat(message: str, session_id: str) -> str:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
 
-    # Tool call loop — max 3 rounds to handle chained calls
-    for _ in range(3):
-        response = await litellm.acompletion(**kwargs)
-        msg = response.choices[0].message
+    state = _ChatState(session_id=session_id, kwargs=kwargs)
+    return await _run_rounds(state)
 
-        if not msg.tool_calls:
-            break
 
-        kwargs["messages"].append(msg)
-        for tc in msg.tool_calls:
-            result = await _run_tool(tc.function.name, json.loads(tc.function.arguments))
-            kwargs["messages"].append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": result,
-            })
+async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
+    pending = _PENDING.pop(approval_id, None)
+    if pending is None:
+        raise ValueError("No such pending approval — it may have expired or already been resolved.")
+
+    tc = pending.tool_call
+    name = tc.function.name
+    args = json.loads(tc.function.arguments)
+
+    if approved:
+        result = await _run_tool(name, args)
     else:
-        # Loop exhausted without a final text reply. Forcing another completion
-        # risks the model hallucinating garbage from the tool-call-laden history,
-        # so fail cleanly instead.
-        reply = "I wasn't able to complete that — could you try rephrasing?"
-        await memory.save_message(session_id, "assistant", reply)
-        return reply
+        result = f"User denied permission to run {name}."
 
-    reply = msg.content or ""
-    await memory.save_message(session_id, "assistant", reply)
-    return reply
+    state = pending.state
+    state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+
+    next_pending = await _process_tool_calls(state, pending.remaining)
+    if next_pending is not None:
+        return next_pending
+    return await _run_rounds(state)

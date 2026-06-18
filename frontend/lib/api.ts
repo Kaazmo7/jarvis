@@ -1,10 +1,14 @@
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+function apiBase(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+  if (typeof window !== "undefined") return `${window.location.protocol}//${window.location.hostname}:8000`;
+  return "http://localhost:8000";
+}
 
 export async function login(username: string, password: string): Promise<string> {
   const form = new FormData();
   form.append("username", username);
   form.append("password", password);
-  const res = await fetch(`${API}/auth/login`, { method: "POST", body: form });
+  const res = await fetch(`${apiBase()}/auth/login`, { method: "POST", body: form });
   if (!res.ok) throw new Error("Login failed");
   const { access_token } = await res.json();
   return access_token;
@@ -26,7 +30,7 @@ function handleUnauthorized(res: Response) {
 }
 
 async function postJson(path: string, body: object, token: string): Promise<ChatResponse> {
-  const res = await fetch(`${API}${path}`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -58,7 +62,7 @@ export async function approveAction(
 export async function transcribeAudio(blob: Blob, token: string): Promise<string> {
   const form = new FormData();
   form.append("file", blob, "recording.webm");
-  const res = await fetch(`${API}/voice/transcribe`, {
+  const res = await fetch(`${apiBase()}/voice/transcribe`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: form,
@@ -70,7 +74,7 @@ export async function transcribeAudio(blob: Blob, token: string): Promise<string
 }
 
 export async function synthesizeSpeech(text: string, token: string): Promise<Blob> {
-  const res = await fetch(`${API}/voice/speak`, {
+  const res = await fetch(`${apiBase()}/voice/speak`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ text }),

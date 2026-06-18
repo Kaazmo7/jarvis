@@ -15,14 +15,23 @@ import memory
 import voice
 from agent import setup_llm
 from auth import get_current_user, router as auth_router
-from config import get_settings
+from config import Settings, get_settings
 
 limiter = Limiter(key_func=get_remote_address)
 
 
+def _warn_if_using_default_secrets(settings: Settings) -> None:
+    if settings.jwt_secret == Settings.model_fields["jwt_secret"].default:
+        print("WARNING: JWT_SECRET is still the default — set a real one before exposing this to a network.")
+    if settings.jarvis_password == Settings.model_fields["jarvis_password"].default:
+        print("WARNING: JARVIS_PASSWORD is still the default — set a real one before exposing this to a network.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    setup_llm(get_settings())
+    settings = get_settings()
+    setup_llm(settings)
+    _warn_if_using_default_secrets(settings)
     await memory.init_db()
     yield
 

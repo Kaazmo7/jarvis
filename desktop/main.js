@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification } = require("electron");
 const { spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
@@ -9,6 +9,9 @@ const BACKEND_PORT = 8000;
 
 let backendProcess;
 let staticServer;
+let tray;
+let mainWindow;
+let isQuitting = false;
 
 function spawnBackend() {
   if (app.isPackaged) {
@@ -87,16 +90,75 @@ function waitForBackend(maxWaitMs = 30000) {
 }
 
 function createWindow() {
-  const win = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1100,
     height: 850,
   });
+
+  mainWindow.on("close", (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    mainWindow.hide();
+    showTrayNoticeOnce();
+  });
+
   // Use "localhost", not "127.0.0.1" — the backend's CORS_ORIGINS allowlist is
   // origin-exact, and the two are different origins to the browser.
-  win.loadURL(`http://localhost:${STATIC_PORT}/`);
+  mainWindow.loadURL(`http://localhost:${STATIC_PORT}/`);
+}
+
+function getIconPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, "favicon.ico")
+    : path.join(__dirname, "..", "frontend", "out", "favicon.ico");
+}
+
+function createTray() {
+  tray = new Tray(getIconPath());
+  tray.setToolTip("Jarvis");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: "Open Jarvis",
+        click: () => {
+          mainWindow.show();
+          mainWindow.focus();
+        },
+      },
+      {
+        label: "Quit Jarvis",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ])
+  );
+  tray.on("click", () => {
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
+function showTrayNoticeOnce() {
+  const markerPath = path.join(app.getPath("userData"), "tray-notice-shown");
+  if (fs.existsSync(markerPath)) return;
+
+  new Notification({
+    title: "Jarvis",
+    body: "Jarvis is still running in the tray.",
+  }).show();
+
+  try {
+    fs.writeFileSync(markerPath, "");
+  } catch (err) {
+    console.error("Failed to write tray notice marker:", err);
+  }
 }
 
 app.whenReady().then(async () => {
+  app.setLoginItemSettings({ openAtLogin: true });
+  createTray();
   spawnBackend();
   serveStaticFrontend();
   try {

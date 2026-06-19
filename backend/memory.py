@@ -63,6 +63,18 @@ async def init_db() -> None:
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_title ON notes(title);
+
+            CREATE TABLE IF NOT EXISTS contacts (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                name         TEXT NOT NULL,
+                email        TEXT NOT NULL DEFAULT '',
+                phone        TEXT NOT NULL DEFAULT '',
+                relationship TEXT NOT NULL DEFAULT '',
+                notes        TEXT NOT NULL DEFAULT '',
+                created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name);
         """)
         await db.commit()
 
@@ -267,6 +279,73 @@ async def read_note(title: str) -> str | None:
 async def delete_note(title: str) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM notes WHERE title = ?", (title,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def create_contact(
+    name: str, email: str = "", phone: str = "", relationship: str = "", notes: str = ""
+) -> bool:
+    try:
+        async with aiosqlite.connect(_db_path()) as db:
+            await db.execute(
+                "INSERT INTO contacts (name, email, phone, relationship, notes) VALUES (?, ?, ?, ?, ?)",
+                (name, email, phone, relationship, notes),
+            )
+            await db.commit()
+        return True
+    except Exception:
+        return False
+
+
+async def list_contacts() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute(
+            "SELECT id, name, relationship FROM contacts ORDER BY name"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r[0], "name": r[1], "relationship": r[2]} for r in rows]
+
+
+async def get_contact(name: str) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute(
+            "SELECT name, email, phone, relationship, notes FROM contacts WHERE name = ?", (name,)
+        ) as cursor:
+            row = await cursor.fetchone()
+    if not row:
+        return None
+    return {"name": row[0], "email": row[1], "phone": row[2], "relationship": row[3], "notes": row[4]}
+
+
+async def update_contact(
+    name: str,
+    email: str | None = None,
+    phone: str | None = None,
+    relationship: str | None = None,
+    notes: str | None = None,
+) -> bool:
+    sets, params = [], []
+    for field, val in [("email", email), ("phone", phone), ("relationship", relationship), ("notes", notes)]:
+        if val is not None:
+            sets.append(f"{field} = ?")
+            params.append(val)
+    if not sets:
+        return False
+    sets.append("updated_at = ?")
+    params.append(datetime.now().isoformat())
+    params.append(name)
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            f"UPDATE contacts SET {', '.join(sets)} WHERE name = ?", params
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def delete_contact(name: str) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM contacts WHERE name = ?", (name,))
         await db.commit()
         return cursor.rowcount > 0
 

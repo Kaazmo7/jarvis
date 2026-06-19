@@ -73,7 +73,7 @@ backend/
 | 17 | Browser-level tool — fetch + read a specific page | Done |
 | 18 | Task/todo management — structured to-do list, separate from time-triggered reminders | Done |
 | 19 | Notes system — longer-form titled notes (meeting notes, ideas, reference material) | Done |
-| 20 | Contacts — structured people records (name, email, relationship, notes) | Planned |
+| 20 | Contacts — structured people records (name, email, relationship, notes) | Done |
 | 21 | Better voice — Kokoro TTS replacing Piper (higher quality, still fully local/open-source) | Planned |
 | 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Planned |
 | 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Planned |

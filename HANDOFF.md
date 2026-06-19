@@ -414,11 +414,18 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ---
 
-## Phase 20 (planned, not yet started)
+## Phase 20 — Contacts
 
-**Contacts / people memory.** Facts can hold "Alice's email is alice@example.com", but there's no structure — can't list all contacts, can't pull everything known about a specific person, can't update one field without rewriting the whole fact. A dedicated contacts store fixes this.
+**Problem solved:** `save_fact` can hold "Alice's email is alice@example.com" but there's no structure — can't list all contacts, can't pull everything known about a person, can't update one field without rewriting the whole entry.
 
-New `contacts` table in `memory.py` (`id`, `name`, `email`, `phone`, `relationship`, `notes`, `created_at`, `updated_at`). Agent tools: `create_contact`, `list_contacts`, `get_contact(name)`, `update_contact`, `delete_contact`. Same inline-in-`_run_tool` pattern as Phase 18/19. The `relationship` field is free-text ("friend", "colleague", "client") — no enum. If a contact already has facts stored about them from before Phase 20, they stay as-is; Phase 20 doesn't migrate old facts.
+**Decision made:** `create_contact` creates only (returns False on duplicate name, no upsert — callers use `update_contact` for modifications). `update_contact` supports partial updates via dynamic SQL (only the fields explicitly passed are changed, rest unchanged). 5 tools total.
+
+- `memory.py`: new `contacts` table (`id`, `name` UNIQUE, `email`, `phone`, `relationship`, `notes`, `created_at`, `updated_at`). `create_contact` returns `False` on duplicate (catches unique constraint, no exception surfaces). `update_contact` builds dynamic `SET` clause from non-None kwargs. `list_contacts` returns name + relationship only; `get_contact` returns all fields.
+- `agent.py`: 5 inline handlers in `_run_tool` (after `delete_note`), 5 schemas in `_TOOLS` (before `screenshot`), one sentence appended to `_TOOL_INSTRUCTIONS`.
+- No new `tools/` module, no new `requirements.txt` entries, not in `_APPROVAL_REQUIRED`.
+- Existing facts about people are not migrated — they stay as-is.
+
+**Verified:** 37/37 tests pass (3 new memory tests + 1 new agent test). Direct round-trip: create → duplicate create (False) → list → get → partial update (phone only, email unchanged) → delete → get missing (None) — all correct.
 
 ---
 
@@ -616,6 +623,7 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 - **Phase 15 is done and verified** — `create_event`/`list_events`/`cancel_event` round-trip confirmed, wrong-password 401 confirmed. Subscribe from any local CalDAV app at `http://localhost:5232/jarvis/jarvis/` (username `jarvis`, password = `CALENDAR_PASSWORD`).
 - **Phase 18 (task/todo management) is done** — `create_task`/`list_tasks`/`complete_task` verified end-to-end; 30/30 tests pass.
 - **Phase 19 (notes system) is done** — `create_note`/`list_notes`/`read_note`/`delete_note` verified end-to-end; 33/33 tests pass.
-- **Phases 20–24 are defined (planned, not started)** — contacts, Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
+- **Phase 20 (contacts) is done** — `create_contact`/`list_contacts`/`get_contact`/`update_contact`/`delete_contact` verified end-to-end; 37/37 tests pass.
+- **Phases 21–24 are defined (planned, not started)** — Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

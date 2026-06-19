@@ -128,3 +128,31 @@ async def test_create_list_read_delete_note():
 
 async def test_read_note_not_found_returns_none():
     assert await memory.read_note("nonexistent") is None
+
+
+async def test_create_list_get_update_delete_contact():
+    assert await memory.create_contact("Alice", email="alice@example.com", relationship="friend") is True
+    contacts = await memory.list_contacts()
+    assert [c["name"] for c in contacts] == ["Alice"]
+    assert contacts[0]["relationship"] == "friend"
+
+    contact = await memory.get_contact("Alice")
+    assert contact == {"name": "Alice", "email": "alice@example.com", "phone": "", "relationship": "friend", "notes": ""}
+
+    assert await memory.update_contact("Alice", phone="555-1234") is True
+    updated = await memory.get_contact("Alice")
+    assert updated["phone"] == "555-1234"
+    assert updated["email"] == "alice@example.com"  # unchanged
+
+    assert await memory.delete_contact("Alice") is True
+    assert await memory.list_contacts() == []
+    assert await memory.delete_contact("Alice") is False
+
+
+async def test_create_contact_duplicate_returns_false():
+    await memory.create_contact("Bob")
+    assert await memory.create_contact("Bob") is False
+
+
+async def test_get_contact_not_found_returns_none():
+    assert await memory.get_contact("Nobody") is None

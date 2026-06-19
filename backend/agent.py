@@ -55,7 +55,10 @@ _TOOL_INSTRUCTIONS = (
     "Use create_note to save a longer-form note with a title and content (the title is its "
     "identifier — calling create_note again with the same title overwrites it); list_notes to "
     "see all note titles; read_note to fetch a note's full content by title; delete_note to "
-    "remove one."
+    "remove one. "
+    "Use create_contact to save a person's details (name, email, phone, relationship, notes — "
+    "all optional except name); list_contacts to see all contacts; get_contact to see full "
+    "details for one person; update_contact to change specific fields; delete_contact to remove one."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -453,6 +456,78 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "create_contact",
+            "description": "Save a new contact. Fails if a contact with that name already exists — use update_contact to modify an existing one.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Contact's full name"},
+                    "email": {"type": "string", "description": "Email address"},
+                    "phone": {"type": "string", "description": "Phone number"},
+                    "relationship": {"type": "string", "description": "How you know them, e.g. 'friend', 'colleague', 'client'"},
+                    "notes": {"type": "string", "description": "Any additional notes about this person"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_contacts",
+            "description": "List all saved contacts (names and relationships). Use get_contact for full details on one person.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_contact",
+            "description": "Get full details for a contact by name.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The contact's name"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_contact",
+            "description": "Update one or more fields of an existing contact. Only the fields you pass are changed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The contact's name (used to find them)"},
+                    "email": {"type": "string", "description": "New email address"},
+                    "phone": {"type": "string", "description": "New phone number"},
+                    "relationship": {"type": "string", "description": "Updated relationship description"},
+                    "notes": {"type": "string", "description": "Updated notes"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_contact",
+            "description": "Delete a contact by name.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The contact's name"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "screenshot",
             "description": "Capture a screenshot of the current desktop. Requires user approval.",
             "parameters": {"type": "object", "properties": {}},
@@ -573,6 +648,46 @@ async def _run_tool(name: str, args: dict) -> str:
         if name == "delete_note":
             deleted = await memory.delete_note(args["title"])
             return f"Deleted note '{args['title']}'." if deleted else f"No note found with title '{args['title']}'."
+        if name == "create_contact":
+            created = await memory.create_contact(
+                args["name"], args.get("email", ""), args.get("phone", ""),
+                args.get("relationship", ""), args.get("notes", ""),
+            )
+            return f"Contact '{args['name']}' saved." if created else f"A contact named '{args['name']}' already exists — use update_contact to modify it."
+        if name == "list_contacts":
+            contacts = await memory.list_contacts()
+            if not contacts:
+                return "No contacts saved."
+            return "\n".join(
+                f"#{c['id']} {c['name']}" + (f" ({c['relationship']})" if c["relationship"] else "")
+                for c in contacts
+            )
+        if name == "get_contact":
+            contact = await memory.get_contact(args["name"])
+            if not contact:
+                return f"No contact found named '{args['name']}'."
+            lines = [f"Name: {contact['name']}"]
+            if contact["email"]:
+                lines.append(f"Email: {contact['email']}")
+            if contact["phone"]:
+                lines.append(f"Phone: {contact['phone']}")
+            if contact["relationship"]:
+                lines.append(f"Relationship: {contact['relationship']}")
+            if contact["notes"]:
+                lines.append(f"Notes: {contact['notes']}")
+            return "\n".join(lines)
+        if name == "update_contact":
+            updated = await memory.update_contact(
+                args["name"],
+                email=args.get("email"),
+                phone=args.get("phone"),
+                relationship=args.get("relationship"),
+                notes=args.get("notes"),
+            )
+            return f"Contact '{args['name']}' updated." if updated else f"No contact found named '{args['name']}'."
+        if name == "delete_contact":
+            deleted = await memory.delete_contact(args["name"])
+            return f"Deleted contact '{args['name']}'." if deleted else f"No contact found named '{args['name']}'."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

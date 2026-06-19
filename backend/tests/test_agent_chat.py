@@ -37,6 +37,17 @@ async def test_chat_round_exhaustion_fails_clean(fake_acompletion):
     assert len(fake_acompletion.calls) == 3
 
 
+async def test_chat_list_contacts_inline_tool(fake_acompletion):
+    fake_acompletion.responses.append(make_tool_call_response("list_contacts", {}, call_id="call_1"))
+    fake_acompletion.responses.append(make_text_response("No contacts saved, sir."))
+
+    result = await agent.chat("who are my contacts?", session_id="test-session")
+
+    assert result.reply == "No contacts saved, sir."
+    assert result.tools_used == ["list_contacts"]
+    assert len(fake_acompletion.calls) == 2
+
+
 async def test_chat_list_notes_inline_tool(fake_acompletion):
     fake_acompletion.responses.append(make_tool_call_response("list_notes", {}, call_id="call_1"))
     fake_acompletion.responses.append(make_text_response("No notes saved, sir."))

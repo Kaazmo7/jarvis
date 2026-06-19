@@ -71,6 +71,13 @@ backend/
 | 15 | Calendar integration (CalDAV) — self-hosted Radicale, subscribable by local apps | Done |
 | 16 | Vision/multimodal input (image upload in chat) | Done |
 | 17 | Browser-level tool — fetch + read a specific page | Done |
+| 18 | Task/todo management — structured to-do list, separate from time-triggered reminders | Planned |
+| 19 | Notes system — longer-form titled notes (meeting notes, ideas, reference material) | Planned |
+| 20 | Contacts — structured people records (name, email, relationship, notes) | Planned |
+| 21 | Better voice — Kokoro TTS replacing Piper (higher quality, still fully local/open-source) | Planned |
+| 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Planned |
+| 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Planned |
+| 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Planned |
 
 ## Security rules
 

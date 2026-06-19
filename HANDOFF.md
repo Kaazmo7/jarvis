@@ -386,6 +386,62 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ---
 
+## Phase 18 (planned, not yet started)
+
+**Task/todo management.** Reminders are time-triggered ("remind me at 3pm") — tasks are completion-tracked ("add this to my to-do list", "what's left on my list", "mark X done"). Different mental model, different storage — the existing `reminders` table is the wrong place for tasks that have no due date and live until explicitly completed.
+
+Implementation follows the reminder-tools pattern exactly: new `tasks` table in `memory.py` (`id`, `title`, `description`, `status` pending/done, `created_at`, `completed_at`); three agent tools `create_task`, `list_tasks`, `complete_task` handled inline in `agent.py`'s `_run_tool`, not in a new `tools/` module; not approval-gated. Open question to decide at implementation time: priority levels and due dates — keep it simple (pending/done only) until there's a real reason to add them.
+
+---
+
+## Phase 19 (planned, not yet started)
+
+**Notes system.** The `facts` table is key-value pairs, max a sentence or two. There's no place to store a longer-form note — meeting minutes, a saved research snippet, a code block, an idea that needs a paragraph. Facts also get injected into every system prompt, which doesn't scale for multi-paragraph content.
+
+New `notes` table in `memory.py` (`id`, `title`, `body`, `created_at`, `updated_at`). Agent tools: `create_note`, `list_notes` (titles only, not full bodies — keeps the listing compact), `read_note(title)`, `update_note`, `delete_note`. Notes are fetched on-demand by the agent calling `read_note`, not injected into every system prompt the way facts are — intentional, to avoid context bloat. Inline in `_run_tool` like reminders and tasks; no new `tools/` module needed.
+
+---
+
+## Phase 20 (planned, not yet started)
+
+**Contacts / people memory.** Facts can hold "Alice's email is alice@example.com", but there's no structure — can't list all contacts, can't pull everything known about a specific person, can't update one field without rewriting the whole fact. A dedicated contacts store fixes this.
+
+New `contacts` table in `memory.py` (`id`, `name`, `email`, `phone`, `relationship`, `notes`, `created_at`, `updated_at`). Agent tools: `create_contact`, `list_contacts`, `get_contact(name)`, `update_contact`, `delete_contact`. Same inline-in-`_run_tool` pattern as Phase 18/19. The `relationship` field is free-text ("friend", "colleague", "client") — no enum. If a contact already has facts stored about them from before Phase 20, they stay as-is; Phase 20 doesn't migrate old facts.
+
+---
+
+## Phase 21 (planned, not yet started)
+
+**Better voice — Kokoro TTS.** Piper (`en_US-lessac-medium`) is functional but noticeably robotic for conversational use. Kokoro (`kokoro-onnx`) is a higher-quality neural TTS, fully local, ONNX-based, Apache 2.0 — same "no account, no API key" criterion Phase 4 established when it chose Piper over ElevenLabs.
+
+Swap `_piper()` in `voice.py` for a `_kokoro()` equivalent (same `@lru_cache` pattern, same `text → WAV bytes` interface so nothing above `voice.py` changes). One-time model download similar to Piper's `piper.download_voices` step. Keep Piper in `requirements.txt` as a fallback if the Kokoro model isn't downloaded — same graceful-degradation convention as other optional features (voice models are gitignored and require a manual download step). Open question: which Kokoro voice/style to default to.
+
+---
+
+## Phase 22 (planned, not yet started)
+
+**Screen monitoring.** Phase 16 added on-demand screenshots. A different use case is periodic autonomous checking — "tell me when my build finishes", "alert me if an error appears on screen". That needs a background loop, not a one-shot tool call.
+
+New agent tools `watch_screen(condition, interval_seconds)` and `clear_screen_watch()`. Backend: an `asyncio` background task (started by `lifespan()` alongside Radicale) that screenshots at the configured interval, runs the vision model with the condition as a prompt, and fires the existing reminder/notification path if the condition is met. Two hard constraints to decide at implementation time: minimum interval (vision on CPU is 2–4 min — an interval shorter than inference time would queue up infinitely) and what happens when no watch is active (the loop should sleep cheaply, not run inference). Approval-gated — setting a watch starts persistent background surveillance of the desktop, which warrants a confirm step.
+
+---
+
+## Phase 23 (planned, not yet started)
+
+**Local file search / document Q&A.** Phase 3's `read_file` reads one specific file at a known path. There's no way to search across many files, find which file contains something, or ask questions about a PDF or document without already knowing its exact location.
+
+Two-tier approach — start with keyword, add embeddings only if keyword proves insufficient (consistent with Phase 7's "try simple first" choice over vector stores): Tier 1: `search_files(query, directory)` — ripgrep-style content search across a configured root, returning matching file paths + snippets. Tier 2: `read_document(path)` — PDF-aware reader (pdfminer or pypdf) returning extracted text, same truncation convention as `read_file`. Both ungated (read-only, same risk tier as `read_file`/`list_dir`). If embedding-based semantic search is ever needed, `sqlite-vec` is the natural fit since SQLite is already the memory store — don't reach for a separate vector DB.
+
+---
+
+## Phase 24 (planned, not yet started)
+
+**Browser automation.** Phase 17 fetches and reads a page. It can't interact — no clicking, form-filling, logging in, or submitting. Playwright (Python, local, no account, Apache 2.0) is the natural next step.
+
+New `tools/browser_automation.py` with a persistent `Browser`/`Page` session (same `@lru_cache` pattern). Tools: `browser_navigate(url)`, `browser_click(selector)`, `browser_fill(selector, value)`, `browser_submit()`, `browser_get_text()`, `browser_close()`. All in `_APPROVAL_REQUIRED` — browser actions have real-world effects (form submissions, purchases, account changes) and must be gated the same way `run_shell`/`write_file` are. Open design question: credential handling — if Jarvis is asked to log into a site, where does the password come from? Options are (a) user types it in chat (plaintext in history, bad), (b) predefined entries in `.env` keyed by domain, or (c) a dedicated secrets store. Decide before implementing. Dependencies: `playwright` Python package + `playwright install chromium` (downloads Chromium browser binaries, ~150MB).
+
+---
+
 ## Phase 12 — UI Redesign + Tool-Use Transparency
 
 Two independent pieces, built together: a visual theme overhaul of the login/chat screens, and showing which tools fired behind each reply.
@@ -546,5 +602,6 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools; Phase 16 added `screenshot`; Phase 17 added `read_page`). **Phase 17's live test is the clearest evidence yet that this needs a stronger model**: asked twice to read a URL, even once naming `read_page` explicitly, the model called `web_search` three times both times and never once tried the right tool.
 - **Phase 15 is done and verified** — `create_event`/`list_events`/`cancel_event` round-trip confirmed, wrong-password 401 confirmed. Subscribe from any local CalDAV app at `http://localhost:5232/jarvis/jarvis/` (username `jarvis`, password = `CALENDAR_PASSWORD`).
+- **Phases 18–24 are defined (planned, not started)** — task management, notes, contacts, Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions to resolve before implementing each.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

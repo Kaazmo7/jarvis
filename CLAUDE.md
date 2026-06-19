@@ -66,7 +66,7 @@ backend/
 | 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
 | 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
-| 13 | Always-on background service — system tray + autostart | Planned, not started |
+| 13 | Always-on background service — system tray + autostart | Done |
 | 14 | Automated test suite (backend, pytest) | Planned, not started |
 | 15 | Calendar integration (CalDAV) | Planned, not started |
 | 16 | Vision/multimodal input (image upload in chat) | Planned, not started |
@@ -171,6 +171,10 @@ Two independent pieces landed together: a visual redesign of the login and chat 
 **UI redesign:** login (`frontend/app/login/page.tsx`) and chat (`frontend/app/page.tsx`) moved from plain Tailwind gray/blue to a cyan HUD theme — `Orbitron` (display) and `Share Tech Mono` (body) loaded via `next/font/google` in `layout.tsx`, exposed as `font-orbitron`/`font-hudmono` Tailwind utilities through a `@theme inline` block in `globals.css`. `globals.css` also adds a fixed scanline/vignette body background, `.glow-text`/`.glow-border` (cyan text-shadow/box-shadow), `.hud-corner` (clipped-corner panel shape), and pulse keyframes (`hud-pulse-slow`/`hud-pulse-fast`) driving the voice-state indicator dot. The push-to-talk Mic and Always-Listen buttons became icon-only (`MicIcon`/`EarIcon`/`SendIcon` inline SVGs in `page.tsx`) with a small colored status dot (`VOICE_DOT_CLASS`) replacing the old text-only voice state label. Purely visual — no behavioral change to auth, chat, or voice flows.
 
 **Tool-use transparency:** each chat message bubble now shows a timestamp and, for Jarvis replies, small badges naming which tools were called to produce it (e.g. "⚙ web_search"). `agent.py`'s `_ChatState`/`ChatResult` gained a `tools_used: list[str]` field, appended to in `_process_tool_calls` and `resolve_approval` every time `_run_tool` actually runs a tool (not when a call is merely queued or denied) — threaded through `main.py`'s `ChatResponse.tools_used` and `frontend/lib/api.ts`'s `ChatResponse` type unchanged in shape otherwise. `page.tsx`'s `Message` type gained `time: number` (set via `Date.now()` at append time, not derived later) and an optional `tools?: string[]` populated only on the normal-reply path in `handleChatResponse` — reminders and error-fallback messages still get a `time` but never a `tools` array, since they don't go through the tool loop.
+
+## Always-on background service (Phase 13)
+
+`desktop/main.js` no longer quits when the window is closed — closing (the `X` button, including Alt+F4) hides the window and keeps the backend running in a system tray icon instead, so the existing reminder-polling and always-listening features actually work in the background as intended. Implemented via a `mainWindow.on("close", ...)` handler that calls `event.preventDefault()` + `hide()`; an `isQuitting` module-level flag (set only by the tray menu's "Quit Jarvis" item before `app.quit()`) is what lets a real quit bypass that interception and reach the existing `window-all-closed` teardown (kills the backend, closes the static server). A one-time native `Notification` ("Jarvis is still running in the tray") fires on the first-ever close, gated by an empty marker file in `app.getPath("userData")` — no persistence library added, matches the project's "simplest option" convention. `app.setLoginItemSettings({ openAtLogin: true })` is called unconditionally on every launch (no settings toggle — wasn't asked for). The tray/installer icon reuses the existing stock `frontend/app/favicon.ico` (the unmodified create-next-app default, never custom-designed) — a known cosmetic gap, not a blocker.
 
 ---
 

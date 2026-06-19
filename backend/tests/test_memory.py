@@ -1,0 +1,88 @@
+import memory
+
+
+async def test_save_fact_then_get_facts_round_trip():
+    await memory.save_fact("favorite_color", "blue")
+    assert await memory.get_facts() == {"favorite_color": "blue"}
+
+
+async def test_save_fact_upsert_overwrites_existing_value():
+    await memory.save_fact("favorite_color", "blue")
+    await memory.save_fact("favorite_color", "green")
+    assert await memory.get_facts() == {"favorite_color": "green"}
+
+
+async def test_forget_fact_removes_it():
+    await memory.save_fact("temp", "x")
+    await memory.forget_fact("temp")
+    assert await memory.get_facts() == {}
+
+
+async def test_save_message_then_get_history_round_trip():
+    await memory.save_message("s1", "user", "hello")
+    await memory.save_message("s1", "assistant", "hi there")
+    history = await memory.get_history("s1")
+    assert history == [
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "hi there"},
+    ]
+
+
+async def test_get_history_is_scoped_to_session_id():
+    await memory.save_message("s1", "user", "from s1")
+    await memory.save_message("s2", "user", "from s2")
+    assert await memory.get_history("s1") == [{"role": "user", "content": "from s1"}]
+
+
+async def test_get_history_respects_limit_and_returns_most_recent():
+    for i in range(5):
+        await memory.save_message("s1", "user", f"message {i}")
+    history = await memory.get_history("s1", limit=2)
+    assert [m["content"] for m in history] == ["message 3", "message 4"]
+
+
+async def test_get_messages_since_returns_only_newer_messages():
+    await memory.save_message("s1", "user", "old")
+    history = await memory.get_history("s1")
+    cursor = (await memory.get_messages_since("s1", 0))[-1]["id"]
+    await memory.save_message("s1", "user", "new")
+    since = await memory.get_messages_since("s1", cursor)
+    assert [m["content"] for m in since] == ["new"]
+
+
+async def test_summary_round_trip_and_cursor():
+    assert await memory.get_summary("s1") == ""
+    assert await memory.get_summary_cursor("s1") == 0
+    await memory.save_summary("s1", "User likes blue.", 5)
+    assert await memory.get_summary("s1") == "User likes blue."
+    assert await memory.get_summary_cursor("s1") == 5
+
+
+async def test_save_summary_upsert_overwrites():
+    await memory.save_summary("s1", "First.", 5)
+    await memory.save_summary("s1", "Second.", 10)
+    assert await memory.get_summary("s1") == "Second."
+    assert await memory.get_summary_cursor("s1") == 10
+
+
+async def test_create_list_cancel_reminder():
+    reminder_id = await memory.create_reminder("buy milk", "2026-01-01T09:00:00")
+    reminders = await memory.list_reminders()
+    assert reminders == [{"id": reminder_id, "message": "buy milk", "fire_at": "2026-01-01T09:00:00"}]
+
+    assert await memory.cancel_reminder(reminder_id) is True
+    assert await memory.list_reminders() == []
+    assert await memory.cancel_reminder(reminder_id) is False
+
+
+async def test_get_due_reminders_returns_and_marks_delivered_once():
+    await memory.create_reminder("past due", "2000-01-01T00:00:00")
+    await memory.create_reminder("far future", "2999-01-01T00:00:00")
+
+    due = await memory.get_due_reminders()
+    assert [r["message"] for r in due] == ["past due"]
+
+    # Marked delivered in the same call that returned it — must not redeliver.
+    assert await memory.get_due_reminders() == []
+    remaining = await memory.list_reminders()
+    assert [r["message"] for r in remaining] == ["far future"]

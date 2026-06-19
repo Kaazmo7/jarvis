@@ -1,0 +1,66 @@
+import pytest
+
+import agent
+from tests.conftest import make_text_response, make_tool_call_response
+
+
+async def test_approval_pause_then_approve_and_resume(fake_acompletion, monkeypatch):
+    # Round 1: model wants to run a shell command — must pause for approval.
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo hi"}, call_id="call_1")
+    )
+
+    result = await agent.chat("run echo hi", session_id="test-session")
+
+    assert result.reply is None
+    assert result.approval is not None
+    assert "echo hi" in result.approval.description
+    assert result.tools_used == []  # nothing executed yet
+    assert len(agent._PENDING) == 1
+    approval_id = result.approval.id
+
+    # Stub out the actual shell execution — this test exercises only the
+    # state machine, not tools/computer.py's real subprocess call.
+    async def fake_run_tool(name, args):
+        assert name == "run_shell"
+        return "hi"
+
+    monkeypatch.setattr(agent, "_run_tool", fake_run_tool)
+
+    # Round 2 (post-approval): model is satisfied with the tool result.
+    fake_acompletion.responses.append(make_text_response("Done, sir."))
+
+    resumed = await agent.resolve_approval(approval_id, approved=True)
+
+    assert resumed.reply == "Done, sir."
+    assert resumed.tools_used == ["run_shell"]
+    assert approval_id not in agent._PENDING
+    assert len(fake_acompletion.calls) == 2
+
+
+async def test_approval_denied_does_not_run_tool(fake_acompletion, monkeypatch):
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "rm -rf /"}, call_id="call_1")
+    )
+    result = await agent.chat("delete everything", session_id="test-session")
+    approval_id = result.approval.id
+
+    called = False
+
+    async def fake_run_tool(name, args):
+        nonlocal called
+        called = True
+        return "should never run"
+
+    monkeypatch.setattr(agent, "_run_tool", fake_run_tool)
+
+    fake_acompletion.responses.append(make_text_response("Understood, sir."))
+    resumed = await agent.resolve_approval(approval_id, approved=False)
+
+    assert called is False
+    assert resumed.tools_used == []  # resolve_approval only appends on the approved branch
+
+
+async def test_resolve_approval_unknown_id_raises():
+    with pytest.raises(ValueError):
+        await agent.resolve_approval("not-a-real-id", approved=True)

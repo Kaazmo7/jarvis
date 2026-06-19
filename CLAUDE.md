@@ -65,6 +65,7 @@ backend/
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
 | 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
 | 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
+| 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
 
 ## Security rules
 
@@ -157,6 +158,14 @@ python -c "from openwakeword.utils import download_models; download_models(['hey
 `frontend/public/pcm-worklet.js` is an `AudioWorkletProcessor` that buffers the browser's mic samples into the 1280-sample (80ms) frames openwakeword expects before posting them to the main thread; `page.tsx` converts each frame to int16 and sends it over the WebSocket as a binary frame, requesting the `AudioContext` at 16kHz directly so the browser/OS handles resampling. A new "Always Listen" toggle sits next to the existing push-to-talk Mic button — this is an added mode, not a replacement. On a `transcript` message, the frontend feeds it through the same `sendUserMessage()` path the typed/push-to-talk input already uses, and — only for this wake-word-triggered path — auto-plays Jarvis's reply via the existing TTS flow, since hands-free is the entire point; typed/push-to-talk replies stay manual-play as Phase 4 established.
 
 **Real-world tuning expected.** Backend constants (`WAKEWORD_THRESHOLD` in `voice.py`, `_SILENCE_RMS_THRESHOLD`/`_SILENCE_FRAMES_TO_STOP`/`_MAX_COMMAND_FRAMES` in `main.py`) were set from synthetic-speech testing (openwakeword's pretrained models are themselves trained mostly on synthetic TTS data, not large real-voice datasets) and have no echo cancellation — Jarvis's own spoken replies near the listening mic could plausibly confuse detection. Don't be surprised if these need adjusting after real use.
+
+## UI redesign + tool-use transparency (Phase 12)
+
+Two independent pieces landed together: a visual redesign of the login and chat screens, and surfacing which tools fired for each reply.
+
+**UI redesign:** login (`frontend/app/login/page.tsx`) and chat (`frontend/app/page.tsx`) moved from plain Tailwind gray/blue to a cyan HUD theme — `Orbitron` (display) and `Share Tech Mono` (body) loaded via `next/font/google` in `layout.tsx`, exposed as `font-orbitron`/`font-hudmono` Tailwind utilities through a `@theme inline` block in `globals.css`. `globals.css` also adds a fixed scanline/vignette body background, `.glow-text`/`.glow-border` (cyan text-shadow/box-shadow), `.hud-corner` (clipped-corner panel shape), and pulse keyframes (`hud-pulse-slow`/`hud-pulse-fast`) driving the voice-state indicator dot. The push-to-talk Mic and Always-Listen buttons became icon-only (`MicIcon`/`EarIcon`/`SendIcon` inline SVGs in `page.tsx`) with a small colored status dot (`VOICE_DOT_CLASS`) replacing the old text-only voice state label. Purely visual — no behavioral change to auth, chat, or voice flows.
+
+**Tool-use transparency:** each chat message bubble now shows a timestamp and, for Jarvis replies, small badges naming which tools were called to produce it (e.g. "⚙ web_search"). `agent.py`'s `_ChatState`/`ChatResult` gained a `tools_used: list[str]` field, appended to in `_process_tool_calls` and `resolve_approval` every time `_run_tool` actually runs a tool (not when a call is merely queued or denied) — threaded through `main.py`'s `ChatResponse.tools_used` and `frontend/lib/api.ts`'s `ChatResponse` type unchanged in shape otherwise. `page.tsx`'s `Message` type gained `time: number` (set via `Date.now()` at append time, not derived later) and an optional `tools?: string[]` populated only on the normal-reply path in `handleChatResponse` — reminders and error-fallback messages still get a `time` but never a `tools` array, since they don't go through the tool loop.
 
 ---
 

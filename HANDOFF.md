@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built; type-checked clean, not yet visually confirmed in a real browser — see its section below.
 
 | Phase | What | Status |
 |---|---|---|
@@ -35,6 +35,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 9 | Proactive reminders/scheduling | Done — storage/delivery verified directly; browser notification not visually confirmed, see below |
 | 10 | Always-listening voice — `hey_jarvis` wake word, openwakeword | Done — wake-word model and WebSocket pipeline verified directly; live mic test not done, see below |
 | 11 | Custom "Jarvis"-only wake word (no "hey") | Not started — needs training a model from scratch |
+| 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done — type-checked, not yet browser-confirmed |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -380,6 +381,25 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ---
 
+## Phase 12 — UI Redesign + Tool-Use Transparency
+
+Two independent pieces, built together: a visual theme overhaul of the login/chat screens, and showing which tools fired behind each reply.
+
+**UI redesign:** moved off plain Tailwind gray/blue to a cyan "HUD" look across `frontend/app/login/page.tsx` and `frontend/app/page.tsx`.
+- `layout.tsx` loads two Google fonts via `next/font/google` — `Orbitron` (display/headings) and `Share_Tech_Mono` (body) — as CSS variables (`--font-display`, `--font-hud-mono`), applied to `<html>`.
+- `globals.css` maps those variables to Tailwind utility names (`font-orbitron`, `font-hudmono`) via a `@theme inline` block, adds a fixed scanline/vignette body background, `.glow-text`/`.glow-border` (cyan text-shadow/box-shadow accents), `.hud-corner` (a `clip-path` that notches two corners for a sci-fi panel silhouette), and two pulse `@keyframes` (`hud-pulse-slow`/`hud-pulse-fast`) used by the voice-state indicator dot and the loading "···" replacement (three staggered pulsing dots).
+- `page.tsx`: the old text-label Mic/Always-Listen buttons became icon-only (`MicIcon`/`EarIcon`/`SendIcon`, small inline SVGs defined in the same file — no icon library added) with `title`/`aria-label` for accessibility, plus a colored status dot (`VOICE_DOT_CLASS`, keyed by `VoiceState`) replacing the old plain-text-only voice status line. Voice console (mic/ear buttons + status) was pulled out of the input form into its own row above it.
+- Purely cosmetic — no auth, chat-routing, voice-pipeline, or approval-gating behavior changed. `npx tsc --noEmit` passes clean.
+
+**Tool-use transparency:** each Jarvis reply bubble now shows a small timestamp and, when applicable, badges naming the tools that ran to produce it (e.g. "⚙ web_search").
+- `backend/agent.py`: `_ChatState` and `ChatResult` both gained `tools_used: list[str] = field(default_factory=list)`. Appended to in `_process_tool_calls` and in `resolve_approval`'s approved branch — specifically only when `_run_tool` actually executes (not when a call is merely queued behind a pending approval, and not on denial), so the badge reflects what really ran, not what was attempted.
+- `backend/main.py`: `ChatResponse` gained `tools_used: list[str] = []`, populated by `_to_response` on both the approval and normal-reply branches.
+- `frontend/lib/api.ts`: `ChatResponse` type gained `tools_used?: string[]` — no functional change, just typing the new field through.
+- `frontend/app/page.tsx`: `Message` gained `time: number` (stamped with `Date.now()` at append time everywhere a message is pushed — user messages, normal replies, reminders, and the various error-fallback messages) and `tools?: string[]` (only ever set on the normal-reply path inside `handleChatResponse`, since that's the only place `tools_used` comes back from the backend with real data).
+- **Not yet verified live in a browser** — type-checks clean and the data flow mirrors the existing `approval_id`/`approval_description` pattern already proven out in Phase 3, but no one has looked at the actual rendered badges/timestamps/HUD theme on screen yet. Recommended next step: run both dev servers, log in, and send a message that triggers a tool (e.g. "search for today's weather") to confirm the badge renders, then sanity-check the new login/chat visual theme.
+
+---
+
 ## Bugs Fixed This Session (context for "why does the code look like this")
 
 1. **`CORS_ORIGINS` needed JSON-list format.** `cors_origins: list[str]` in `config.py` is parsed by pydantic-settings as JSON from the env var — a bare `http://localhost:3000` crashes on startup. Must be `["http://localhost:3000"]`.
@@ -393,7 +413,8 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ## What's Next
 
-- **Phases 6, 7, 9, and 10 are done; Phase 8 is deferred** — see their dedicated sections above.
+- **Phases 6, 7, 9, 10, and 12 are done; Phase 8 is deferred** — see their dedicated sections above.
+- **Phase 12 needs a live browser look** — type-checked but never visually confirmed (HUD theme + tool-use badges/timestamps). See its section above for the suggested smoke test.
 - Recommended: have a real browser session confirm the Phase 9 notification and the Phase 10 wake-word loop actually work live — both have their storage/protocol layers verified directly, but the on-screen `Notification` firing and the live "say hey jarvis into a real mic" path weren't visually confirmed (see each phase's section for why). For Phase 10 specifically, expect to need at least one round of tuning `WAKEWORD_THRESHOLD` (`voice.py`) and `_SILENCE_RMS_THRESHOLD`/`_SILENCE_FRAMES_TO_STOP` (`main.py`) after the first live try.
 - Revisit the vector-store question if conversation summarization (Phase 7) turns out not to be enough — not decided that it will fall short, so don't add one preemptively.
 - **Phase 11 (custom "Jarvis"-only wake word)** — not started, needs training a model from scratch (synthetic speech generation + classifier training). See its section above.

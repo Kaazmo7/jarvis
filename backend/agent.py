@@ -51,7 +51,11 @@ _TOOL_INSTRUCTIONS = (
     "cancel_event to remove one by its event_id. "
     "Use create_task to add a to-do item with a title and optional description; list_tasks to "
     "see pending or completed tasks (pass status='all' to see everything); complete_task to "
-    "mark one done by its id."
+    "mark one done by its id. "
+    "Use create_note to save a longer-form note with a title and content (the title is its "
+    "identifier — calling create_note again with the same title overwrites it); list_notes to "
+    "see all note titles; read_note to fetch a note's full content by title; delete_note to "
+    "remove one."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -398,6 +402,57 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "create_note",
+            "description": "Save a note with a title and content. If a note with that title already exists, it is overwritten.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Note title (used as its identifier)"},
+                    "body": {"type": "string", "description": "Note content"},
+                },
+                "required": ["title", "body"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_notes",
+            "description": "List all saved note titles. Does not return their content — use read_note for that.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_note",
+            "description": "Read the full content of a note by its title.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "The exact note title to read"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_note",
+            "description": "Delete a note by its title.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "The exact note title to delete"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "screenshot",
             "description": "Capture a screenshot of the current desktop. Requires user approval.",
             "parameters": {"type": "object", "properties": {}},
@@ -504,6 +559,20 @@ async def _run_tool(name: str, args: dict) -> str:
         if name == "complete_task":
             done = await memory.complete_task(args["task_id"])
             return f"Task {args['task_id']} marked done." if done else f"No pending task with id {args['task_id']}."
+        if name == "create_note":
+            await memory.create_note(args["title"], args.get("body", ""))
+            return f"Note saved: {args['title']}"
+        if name == "list_notes":
+            notes = await memory.list_notes()
+            if not notes:
+                return "No notes saved."
+            return "\n".join(f"#{n['id']} {n['title']}" for n in notes)
+        if name == "read_note":
+            body = await memory.read_note(args["title"])
+            return body if body is not None else f"No note found with title '{args['title']}'."
+        if name == "delete_note":
+            deleted = await memory.delete_note(args["title"])
+            return f"Deleted note '{args['title']}'." if deleted else f"No note found with title '{args['title']}'."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

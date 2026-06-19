@@ -54,6 +54,15 @@ async def init_db() -> None:
                 created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 completed_at TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS notes (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                title      TEXT NOT NULL,
+                body       TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_notes_title ON notes(title);
         """)
         await db.commit()
 
@@ -224,6 +233,40 @@ async def complete_task(task_id: int) -> bool:
             "UPDATE tasks SET status = 'done', completed_at = ? WHERE id = ? AND status = 'pending'",
             (datetime.now().isoformat(), task_id),
         )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def create_note(title: str, body: str = "") -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            """
+            INSERT INTO notes (title, body)
+            VALUES (?, ?)
+            ON CONFLICT(title) DO UPDATE SET body = excluded.body, updated_at = CURRENT_TIMESTAMP
+            """,
+            (title, body),
+        )
+        await db.commit()
+
+
+async def list_notes() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute("SELECT id, title FROM notes ORDER BY updated_at DESC") as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r[0], "title": r[1]} for r in rows]
+
+
+async def read_note(title: str) -> str | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute("SELECT body FROM notes WHERE title = ?", (title,)) as cursor:
+            row = await cursor.fetchone()
+    return row[0] if row else None
+
+
+async def delete_note(title: str) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM notes WHERE title = ?", (title,))
         await db.commit()
         return cursor.rowcount > 0
 

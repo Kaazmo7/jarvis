@@ -108,3 +108,23 @@ async def test_list_tasks_all_and_empty_description():
     assert len(all_tasks) == 2
     pending = await memory.list_tasks()
     assert [t["title"] for t in pending] == ["task two"]
+
+
+async def test_create_list_read_delete_note():
+    await memory.create_note("shopping list", "milk, eggs, bread")
+    notes = await memory.list_notes()
+    assert [n["title"] for n in notes] == ["shopping list"]
+
+    assert await memory.read_note("shopping list") == "milk, eggs, bread"
+
+    # Upsert — same title overwrites body
+    await memory.create_note("shopping list", "milk, eggs, bread, butter")
+    assert await memory.read_note("shopping list") == "milk, eggs, bread, butter"
+
+    assert await memory.delete_note("shopping list") is True
+    assert await memory.list_notes() == []
+    assert await memory.delete_note("shopping list") is False
+
+
+async def test_read_note_not_found_returns_none():
+    assert await memory.read_note("nonexistent") is None

@@ -400,11 +400,17 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ---
 
-## Phase 19 (planned, not yet started)
+## Phase 19 — Notes System
 
-**Notes system.** The `facts` table is key-value pairs, max a sentence or two. There's no place to store a longer-form note — meeting minutes, a saved research snippet, a code block, an idea that needs a paragraph. Facts also get injected into every system prompt, which doesn't scale for multi-paragraph content.
+**Problem solved:** `facts` is key-value, max a sentence or two, injected into every prompt. There's nowhere to store longer-form content — meeting minutes, a research snippet, a multi-paragraph idea — without bloating every subsequent system prompt.
 
-New `notes` table in `memory.py` (`id`, `title`, `body`, `created_at`, `updated_at`). Agent tools: `create_note`, `list_notes` (titles only, not full bodies — keeps the listing compact), `read_note(title)`, `update_note`, `delete_note`. Notes are fetched on-demand by the agent calling `read_note`, not injected into every system prompt the way facts are — intentional, to avoid context bloat. Inline in `_run_tool` like reminders and tasks; no new `tools/` module needed.
+**Decision made:** 4 tools (`create_note`, `list_notes`, `read_note`, `delete_note`) rather than 5 (dropped `update_note` since `create_note` upserts, same as `save_fact`). Notes are fetched on-demand via `read_note`, never injected into the system prompt — intentional to avoid context bloat for long bodies.
+
+- `memory.py`: new `notes` table (`id`, `title` UNIQUE, `body`, `created_at`, `updated_at`). `create_note` upserts on title conflict (same pattern as `save_fact`). `list_notes` returns titles only ordered newest-first. `read_note(title)` returns body or `None`. `delete_note(title)` returns `True`/`False`.
+- `agent.py`: 4 inline handlers in `_run_tool` (after `complete_task`), 4 schemas in `_TOOLS` (before `screenshot`), one sentence appended to `_TOOL_INSTRUCTIONS`.
+- No new `tools/` module, no new `requirements.txt` entries, not in `_APPROVAL_REQUIRED`.
+
+**Verified:** 33/33 tests pass (2 new memory tests + 1 new agent test). Direct round-trip: create → list → read → upsert → read (updated) → delete → delete again (False) → read missing (None) — all correct.
 
 ---
 
@@ -609,6 +615,7 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools; Phase 16 added `screenshot`; Phase 17 added `read_page`). **Phase 17's live test is the clearest evidence yet that this needs a stronger model**: asked twice to read a URL, even once naming `read_page` explicitly, the model called `web_search` three times both times and never once tried the right tool.
 - **Phase 15 is done and verified** — `create_event`/`list_events`/`cancel_event` round-trip confirmed, wrong-password 401 confirmed. Subscribe from any local CalDAV app at `http://localhost:5232/jarvis/jarvis/` (username `jarvis`, password = `CALENDAR_PASSWORD`).
 - **Phase 18 (task/todo management) is done** — `create_task`/`list_tasks`/`complete_task` verified end-to-end; 30/30 tests pass.
-- **Phases 19–24 are defined (planned, not started)** — notes, contacts, Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
+- **Phase 19 (notes system) is done** — `create_note`/`list_notes`/`read_note`/`delete_note` verified end-to-end; 33/33 tests pass.
+- **Phases 20–24 are defined (planned, not started)** — contacts, Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

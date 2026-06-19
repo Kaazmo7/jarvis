@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     gmail_email: str = ""
     gmail_app_password: str = ""
 
+    # Calendar (Phase 15)
+    calendar_password: str = ""
+    calendar_port: int = 5232  # Radicale's conventional default
+
 
 @lru_cache
 def get_settings() -> Settings:

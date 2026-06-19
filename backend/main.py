@@ -1,8 +1,13 @@
+import asyncio
 import base64
+import subprocess
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 import numpy as np
+import requests as _requests
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -30,6 +35,27 @@ _MAX_COMMAND_FRAMES = 100  # ~8s safety cap so a stuck command can't buffer fore
 # a fresh uuid per page load (which made history/summarization meaningless).
 DEFAULT_SESSION_ID = "main"
 
+_BACKEND_DIR = Path(__file__).parent
+
+
+def _radicale_ready(port: int) -> bool:
+    try:
+        _requests.get(f"http://127.0.0.1:{port}/", timeout=1)
+        return True
+    except _requests.RequestException:
+        return False
+
+
+async def _wait_for_radicale(port: int, timeout: float = 15.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        if await asyncio.to_thread(_radicale_ready, port):
+            return
+        if loop.time() >= deadline:
+            raise RuntimeError(f"Radicale did not start within {timeout:.0f}s")
+        await asyncio.sleep(0.3)
+
 
 def _warn_if_using_default_secrets(settings: Settings) -> None:
     if settings.jwt_secret == Settings.model_fields["jwt_secret"].default:
@@ -44,7 +70,52 @@ async def lifespan(app: FastAPI):
     setup_llm(settings)
     _warn_if_using_default_secrets(settings)
     await memory.init_db()
+
+    # Phase 15 — self-hosted CalDAV calendar server
+    app.state.radicale = None
+    if settings.calendar_password:
+        calendar_dir = _BACKEND_DIR / "calendar_data"
+        calendar_dir.mkdir(exist_ok=True)
+        htpasswd_path = calendar_dir / "htpasswd"
+        if not htpasswd_path.exists():
+            from passlib.apache import HtpasswdFile
+            ht = HtpasswdFile(str(htpasswd_path), new=True)
+            ht.set_password("jarvis", settings.calendar_password)
+            ht.save()
+
+        conf_path = _BACKEND_DIR / "radicale.conf"
+        radicale_proc = subprocess.Popen(
+            [sys.executable, "-m", "radicale", "--config", str(conf_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        app.state.radicale = radicale_proc
+        try:
+            await _wait_for_radicale(settings.calendar_port)
+        except RuntimeError as e:
+            print(f"WARNING: {e}")
+        else:
+            import caldav
+            try:
+                client = caldav.DAVClient(
+                    url=f"http://127.0.0.1:{settings.calendar_port}",
+                    username="jarvis",
+                    password=settings.calendar_password,
+                )
+                principal = await asyncio.to_thread(client.principal)
+                calendars = await asyncio.to_thread(principal.calendars)
+                if not any(c.name == "Jarvis" for c in calendars):
+                    await asyncio.to_thread(
+                        principal.make_calendar, name="Jarvis", cal_id="jarvis"
+                    )
+            except Exception as e:
+                print(f"WARNING: Could not ensure Jarvis calendar: {e}")
+
     yield
+
+    if app.state.radicale is not None:
+        app.state.radicale.terminate()
+        app.state.radicale.wait()
 
 
 app = FastAPI(title="Jarvis", lifespan=lifespan)

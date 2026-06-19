@@ -45,7 +45,10 @@ _TOOL_INSTRUCTIONS = (
     "absolute fire_at timestamp (ISO 8601) resolved from the current date/time given below — "
     "the user may say things like 'in 30 minutes' or 'tomorrow at 9am', so compute the real "
     "timestamp yourself. Use list_reminders to check upcoming reminders and cancel_reminder to "
-    "remove one."
+    "remove one. "
+    "Use create_event to add a calendar event with a title, start and end (ISO 8601 resolved "
+    "from current date/time), and optional description; list_events to see upcoming events; "
+    "cancel_event to remove one by its event_id."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -296,6 +299,50 @@ _TOOLS = [
                     "reminder_id": {"type": "integer", "description": "The reminder id"},
                 },
                 "required": ["reminder_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_event",
+            "description": "Create a calendar event with a title, start time, end time, and optional description.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Event title"},
+                    "start": {"type": "string", "description": "Start time as ISO 8601 (e.g. 2026-06-19T14:00:00)"},
+                    "end": {"type": "string", "description": "End time as ISO 8601"},
+                    "description": {"type": "string", "description": "Optional event description"},
+                },
+                "required": ["title", "start", "end"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_events",
+            "description": "List upcoming calendar events within a number of days from now.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days_ahead": {"type": "integer", "description": "How many days ahead to look (default 7)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_event",
+            "description": "Cancel (delete) a calendar event by its event id (UID from list_events).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {"type": "string", "description": "The event UID from list_events"},
+                },
+                "required": ["event_id"],
             },
         },
     },

@@ -68,7 +68,7 @@ backend/
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
 | 13 | Always-on background service — system tray + autostart | Done |
 | 14 | Automated test suite (backend, pytest) | Done |
-| 15 | Calendar integration (CalDAV) | Planned, not started |
+| 15 | Calendar integration (CalDAV) — self-hosted Radicale, subscribable by local apps | Done |
 | 16 | Vision/multimodal input (image upload in chat) | Done |
 | 17 | Browser-level tool — fetch + read a specific page | Done |
 

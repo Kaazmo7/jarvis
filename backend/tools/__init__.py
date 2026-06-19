@@ -1,6 +1,7 @@
 from typing import Callable
 
 from tools.browser import read_page
+from tools.calendar import cancel_event, create_event, list_events
 from tools.computer import list_dir, open_app, read_file, run_code, run_shell, screenshot, write_file
 from tools.email import draft_email, list_inbox, read_email, send_email
 from tools.search import web_search
@@ -21,4 +22,7 @@ TOOLS: dict[str, Callable] = {
     "list_dir": list_dir,
     "open_app": open_app,
     "screenshot": screenshot,
+    "create_event": create_event,
+    "list_events": list_events,
+    "cancel_event": cancel_event,
 }

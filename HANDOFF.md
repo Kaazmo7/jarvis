@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below. Phase 16 (vision/multimodal input — image upload + screenshot tool) is built and verified live against the real running backend, see its section below. Phase 17 (browser-level read_page tool) is built and verified directly (bypassing the LLM); the live end-to-end chat test hit the pre-existing Known Issue instead of confirming the tool gets reliably chosen — see its section below.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below. Phase 16 (vision/multimodal input — image upload + screenshot tool) is built and verified live against the real running backend, see its section below. Phase 17 (browser-level read_page tool) is built and verified directly (bypassing the LLM); the live end-to-end chat test hit the pre-existing Known Issue instead of confirming the tool gets reliably chosen — see its section below. Phase 15 (calendar integration — self-hosted Radicale CalDAV) is implemented and pending manual verification — see its section below.
 
 | Phase | What | Status |
 |---|---|---|
@@ -38,7 +38,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done, verified live in browser |
 | 13 | Always-on background service — system tray + autostart | Done, verified live end-to-end |
 | 14 | Automated test suite (backend, pytest) | Done — 24/24 tests pass |
-| 15 | Calendar integration (CalDAV) | Planned, not started |
+| 15 | Calendar integration (CalDAV) — self-hosted Radicale, subscribable by local apps | Done — pending manual verification |
 | 16 | Vision/multimodal input — image upload + screenshot tool | Done, verified live against the real backend |
 | 17 | Browser-level tool — fetch + read a specific page | Done, tool verified directly; live chat test hit the Known Issue instead, see below |
 
@@ -476,17 +476,33 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 ---
 
-## Phase 15 (planned, not yet started)
+## Phase 15 — Calendar Integration (Self-Hosted CalDAV)
 
-Drafted from a gap-analysis against the project's stated vision ("agentic, persistent memory, accessible from any device") plus a direct scan of the codebase for TODOs/placeholders (found none — these are net-new capabilities, not finishing something half-built). Not started; has an open question that needs an explicit decision before implementation, per this project's "present tradeoffs, don't pick silently" convention.
+**Problem solved:** Jarvis had agentic email but no calendar — no way to check upcoming events, schedule one, or cancel one.
 
-### Phase 15 — Calendar Integration
+**Decision made (redirected from original plan):** instead of Jarvis acting as a CalDAV *client* against an external account (Google/iCloud, same OAuth/app-password ceremony as Phase 2 but for calendar), Jarvis *hosts* its own calendar via **Radicale** — a mature, lightweight, Python-native, open-source CalDAV server (`pip install radicale`). This is consistent with the "fully open source, no accounts" preference even more strictly than the original draft. The calendar is a real CalDAV endpoint, subscribable from any local app (Windows Calendar, Thunderbird, Outlook) at `http://localhost:5232` with the `jarvis`/`CALENDAR_PASSWORD` credential — no external service, no OAuth.
 
-**Problem:** Jarvis has agentic email (Phase 2) but no calendar — can't check availability, list upcoming events, or create/move one.
+**Auth:** Radicale's `htpasswd` auth type (HTTP Basic, the only thing CalDAV clients speak), single username `jarvis`. `CALENDAR_PASSWORD` in `.env` (same convention as `GMAIL_APP_PASSWORD`). `lifespan()` generates `backend/calendar_data/htpasswd` automatically via `passlib.apache.HtpasswdFile` if it doesn't exist — no manual setup step.
 
-**Approach:** mirrors Phase 2's `EmailProvider` abstraction pattern (`backend/tools/email/base.py`) with a parallel `CalendarProvider`. Provider choice re-opens the same trade-off Phase 2 already resolved once: **CalDAV** (open protocol, app-password-style auth, works against Google/iCloud/most providers, no OAuth) is the natural fit — consistent with this project's existing "IMAP/SMTP app passwords, not OAuth2" decision (`CLAUDE.md` Key Decisions) and the "fully open source, no paid APIs" preference, rather than the Google Calendar REST API (which would reopen the OAuth unverified-app/refresh-token friction Phase 2 explicitly avoided for Gmail).
+**Implementation:**
+- `backend/radicale.conf` (checked in, not gitignored) — binds to `127.0.0.1:5232`, `multifilesystem` storage at `backend/calendar_data/collections/`, `htpasswd` auth pointing at `backend/calendar_data/htpasswd`. Absolute paths hardcoded (same single-machine convention as `config.py`/`voice.py`'s frozen-path fallbacks).
+- `backend/tools/calendar.py` — `_get_calendar()` (`@lru_cache`, same pattern as `_whisper()`/`_piper()`) connects via `caldav.DAVClient`. `create_event` builds a VEVENT via `icalendar` and saves it; `list_events(days_ahead=7)` calls `date_search` and formats title/start/end/UID; `cancel_event(event_id)` calls `event_by_uid(uid).delete()`. All three have async wrappers via `asyncio.to_thread`.
+- `backend/main.py` `lifespan()` — after `memory.init_db()`: generates htpasswd if missing, spawns `python -m radicale --config radicale.conf` (stored on `app.state.radicale`), polls `http://127.0.0.1:5232/` until a response (same "wait for readiness" pattern as `desktop/main.js waitForBackend`), then ensures the "Jarvis" calendar collection exists via `principal.make_calendar(name="Jarvis", cal_id="jarvis")` (idempotent). After `yield`, terminates the subprocess. Entire block skipped if `CALENDAR_PASSWORD` is empty — backend still starts fine without a calendar configured.
+- `backend/tools/__init__.py` — `create_event`, `list_events`, `cancel_event` added to `TOOLS`.
+- `backend/agent.py` — 3 new schemas in `_TOOLS`, one sentence added to `_TOOL_INSTRUCTIONS`. Not in `_APPROVAL_REQUIRED` (personal scheduling data, same tier as Phase 9's reminder tools).
+- `backend/requirements.txt` — `radicale>=3.3.0`, `caldav>=1.3.0`, `icalendar>=6.0.0`.
+- `backend/calendar_data/` added to `.gitignore` (storage + generated htpasswd).
 
-**Open question:** which calendar account is "the" calendar Jarvis manages? Not assumable — needs you to specify (Google personal, work, something else), and whether CalDAV is even enabled/available for that account (Google requires an app password + CalDAV URL, similar ceremony to Gmail's IMAP setup in Phase 2).
+**Subscribe URL for local calendar apps:** `http://localhost:5232/jarvis/jarvis/` — username `jarvis`, password = whatever you set in `CALENDAR_PASSWORD`.
+
+**No new test file** — subprocess/network integrations are explicitly out of automated pytest scope (same decision as Phase 14 made for `web_search`, email tools, and Phase 17's `read_page`). All existing backend tests unaffected.
+
+**Verification plan (manual):**
+1. `pip install -r requirements.txt`, set `CALENDAR_PASSWORD` in `.env`, start backend — confirm Radicale subprocess starts and `calendar_data/htpasswd` is generated.
+2. Direct tool test (bypass the LLM): `create_event` → `list_events` → `cancel_event` round-trip.
+3. Confirm a wrong-password request to `:5232` returns 401.
+4. Live end-to-end through chat — may hit the Known Issue; the direct test in step 2 is the real correctness bar.
+5. Subscribe from a local calendar app (Windows Calendar, Thunderbird, etc.) and confirm a chat-created event appears there.
 
 ---
 
@@ -529,6 +545,6 @@ Drafted from a gap-analysis against the project's stated vision ("agentic, persi
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools; Phase 16 added `screenshot`; Phase 17 added `read_page`). **Phase 17's live test is the clearest evidence yet that this needs a stronger model**: asked twice to read a URL, even once naming `read_page` explicitly, the model called `web_search` three times both times and never once tried the right tool.
-- **Phase 15 is drafted, not started** — see its section above. Has an open question that needs an explicit decision before implementation starts.
+- **Phase 15 is implemented, pending your manual verification** — see its section above for the 5-step verification plan. The direct tool test (step 2) is the real correctness bar; the calendar-app subscription (step 5) is the point of the whole thing.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

@@ -1,4 +1,5 @@
 import asyncio
+import io
 import sys
 import tempfile
 import wave
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from faster_whisper import WhisperModel
+from kokoro_onnx import Kokoro
 from openwakeword.model import Model as WakewordModel
 from piper import PiperVoice
 
@@ -17,6 +19,9 @@ if getattr(sys, "frozen", False):
 else:
     _VOICE_MODELS_DIR = Path(__file__).parent / "voice_models"
 _PIPER_MODEL_PATH = _VOICE_MODELS_DIR / "en_US-lessac-medium.onnx"
+_KOKORO_MODEL_PATH = _VOICE_MODELS_DIR / "kokoro-v1.0.onnx"
+_KOKORO_VOICES_PATH = _VOICE_MODELS_DIR / "voices-v1.0.bin"
+_KOKORO_VOICE = "bm_george"
 _WAKEWORD_MODEL_PATH = _VOICE_MODELS_DIR / "hey_jarvis_v0.1.onnx"
 _MELSPEC_MODEL_PATH = _VOICE_MODELS_DIR / "melspectrogram.onnx"
 _EMBEDDING_MODEL_PATH = _VOICE_MODELS_DIR / "embedding_model.onnx"
@@ -39,6 +44,11 @@ def _whisper() -> WhisperModel:
 @lru_cache
 def _piper() -> PiperVoice:
     return PiperVoice.load(str(_PIPER_MODEL_PATH))
+
+
+@lru_cache
+def _kokoro() -> Kokoro:
+    return Kokoro(str(_KOKORO_MODEL_PATH), str(_KOKORO_VOICES_PATH))
 
 
 @lru_cache
@@ -70,7 +80,21 @@ def _transcribe_sync(audio_bytes: bytes) -> str:
         Path(path).unlink(missing_ok=True)
 
 
+def _samples_to_wav(samples: np.ndarray, sample_rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes((samples * 32767).clip(-32768, 32767).astype(np.int16).tobytes())
+    return buf.getvalue()
+
+
 def _synthesize_sync(text: str) -> bytes:
+    if _KOKORO_MODEL_PATH.exists() and _KOKORO_VOICES_PATH.exists():
+        samples, sample_rate = _kokoro().create(text, voice=_KOKORO_VOICE, speed=1.0, lang="en-us")
+        return _samples_to_wav(samples, sample_rate)
+    # Fallback: Piper TTS if Kokoro model files not downloaded
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         path = f.name
     try:

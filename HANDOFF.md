@@ -429,11 +429,36 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ---
 
-## Phase 21 (planned, not yet started)
+## Phase 21 — Better Voice (Kokoro TTS)
 
-**Better voice — Kokoro TTS.** Piper (`en_US-lessac-medium`) is functional but noticeably robotic for conversational use. Kokoro (`kokoro-onnx`) is a higher-quality neural TTS, fully local, ONNX-based, Apache 2.0 — same "no account, no API key" criterion Phase 4 established when it chose Piper over ElevenLabs.
+**Problem solved:** Piper (`en_US-lessac-medium`) was functional but noticeably robotic for conversational use. Kokoro (`kokoro-onnx`) is a higher-quality neural TTS — fully local, ONNX-based, Apache 2.0 — same "no account, no API key" criterion Phase 4 established when it chose Piper over ElevenLabs.
 
-Swap `_piper()` in `voice.py` for a `_kokoro()` equivalent (same `@lru_cache` pattern, same `text → WAV bytes` interface so nothing above `voice.py` changes). One-time model download similar to Piper's `piper.download_voices` step. Keep Piper in `requirements.txt` as a fallback if the Kokoro model isn't downloaded — same graceful-degradation convention as other optional features (voice models are gitignored and require a manual download step). Open question: which Kokoro voice/style to default to.
+**Decision made:** Voice chosen: `bm_george` (British male — thematically appropriate for Jarvis, hardcoded as `_KOKORO_VOICE` constant in `voice.py`, not a config setting). Piper stays in `requirements.txt` and `voice.py` as a fallback for when Kokoro model files aren't downloaded, consistent with the project's graceful-degradation convention for optional model files.
+
+**Implementation — `backend/voice.py` only (no other code files changed):**
+- `from kokoro_onnx import Kokoro` added at top (alongside existing `from piper import PiperVoice`, which stays for the fallback path).
+- `_KOKORO_MODEL_PATH`, `_KOKORO_VOICES_PATH`, `_KOKORO_VOICE` constants added after `_PIPER_MODEL_PATH`.
+- `_kokoro()` — `@lru_cache` loader, same pattern as `_whisper()`/`_piper()`/`_wakeword()`. Never called if Kokoro model files are absent.
+- `_samples_to_wav(samples, sample_rate)` — converts Kokoro's `float32` output (samples in `[-1, 1]`, 24000 Hz sample rate) to WAV bytes via `io.BytesIO`, no temp file (cleaner than the Piper path).
+- `_synthesize_sync()` — checks `_KOKORO_MODEL_PATH.exists() and _KOKORO_VOICES_PATH.exists()` at call time; if true, uses Kokoro; otherwise falls through to the existing Piper path unchanged.
+- `synthesize(text) → bytes` (the async wrapper) and everything in `main.py` are unchanged.
+- `requirements.txt` gained a `# Phase 21` section: `kokoro-onnx>=0.5.0`. `piper-tts` line untouched.
+
+**Model download (one-time, same convention as Piper/openwakeword):**
+```powershell
+# From backend/
+Invoke-WebRequest -Uri "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx" -OutFile "voice_models\kokoro-v1.0.onnx" -UseBasicParsing
+Invoke-WebRequest -Uri "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin" -OutFile "voice_models\voices-v1.0.bin" -UseBasicParsing
+```
+Files: `kokoro-v1.0.onnx` (~325 MB) + `voices-v1.0.bin` (~28 MB). Both gitignored (inside `backend/voice_models/`). An `int8` quantized model (`kokoro-v1.0.int8.onnx`, ~88 MB) exists at the same release URL if memory is a concern — swap the filename constant in `voice.py`.
+
+**PyInstaller note (future Phase 6 rebuild):** the existing pyinstaller command in `CLAUDE.md` will need `--collect-all kokoro_onnx --collect-all espeakng_loader --collect-all phonemizer` added. Not done in this phase — no installer rebuild was needed.
+
+**Verified:**
+1. Direct synthesis test bypassing the server: `_synthesize_sync("Good morning, sir.")` returned 182,316 bytes of valid WAV audio with the Kokoro path.
+2. Fallback test: with `kokoro-v1.0.onnx` temporarily renamed, the same call returned 48,684 bytes via the Piper path with no error.
+3. `pytest` — all 37 backend tests pass (voice.py has no automated tests per Phase 14's scope decision; the regressions that matter are the agent/memory/main tests).
+4. Audio quality: noticeably more natural than Piper — confirmed by playing the output WAV directly.
 
 ---
 
@@ -624,6 +649,7 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 - **Phase 18 (task/todo management) is done** — `create_task`/`list_tasks`/`complete_task` verified end-to-end; 30/30 tests pass.
 - **Phase 19 (notes system) is done** — `create_note`/`list_notes`/`read_note`/`delete_note` verified end-to-end; 33/33 tests pass.
 - **Phase 20 (contacts) is done** — `create_contact`/`list_contacts`/`get_contact`/`update_contact`/`delete_contact` verified end-to-end; 37/37 tests pass.
-- **Phases 21–24 are defined (planned, not started)** — Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
+- **Phase 21 (Kokoro TTS) is done** — `bm_george` British male voice verified directly; Piper fallback confirmed when Kokoro model files absent; 37/37 tests pass. See its section below for the model download step and PyInstaller note for future Phase 6 rebuilds.
+- **Phases 22–24 are defined (planned, not started)** — screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

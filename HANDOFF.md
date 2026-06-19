@@ -400,6 +400,56 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 ---
 
+## Phases 13–17 (planned, not yet started)
+
+Drafted from a gap-analysis against the project's stated vision ("agentic, persistent memory, accessible from any device") plus a direct scan of the codebase for TODOs/placeholders (found none — these are net-new capabilities, not finishing something half-built). None of these are started; each has at least one open question that needs an explicit decision before implementation, per this project's "present tradeoffs, don't pick silently" convention.
+
+### Phase 13 — Always-On Background Service (Tray + Autostart)
+
+**Problem:** Phase 9 (reminders) and Phase 10 (always-listening) only work while the Electron window is open — closing it kills the backend process entirely, undermining the "proactive, runs in the background" point of both. There's currently no way to keep Jarvis running without a visible window.
+
+**Approach:** builds directly on Phase 6's existing Electron shell rather than introducing a new process model.
+- Electron's `Tray` API — window close (`X` button) hides to tray instead of quitting; a tray-menu "Quit Jarvis" item does the actual exit. The backend child process (already spawned by `desktop/main.js`) only gets killed on real quit, not on window-close.
+- `app.setLoginItemSettings()` (built into Electron, no extra installer mechanics) registers a normal Windows Startup entry — launches minimized to tray on login.
+
+**Open question:** should window-close *always* minimize-to-tray silently, or should the first time show a one-time toast/dialog explaining "Jarvis is still running in the tray" so it doesn't feel like the app secretly didn't quit? Needs deciding before building — affects first-run UX.
+
+### Phase 14 — Automated Test Suite
+
+**Problem:** every phase so far (1 through 12) has been verified with hand-written throwaway scripts that get deleted afterward (the documented "Direct tool testing" convention). That's proven the *initial* implementation works, but nothing currently re-checks it — a future change to `agent.py`'s state machine or `memory.py`'s SQL could silently break Phase 3's approval gating or Phase 7's summarization with no warning.
+
+**Approach:** backend-only to start (`pytest` + `pytest-asyncio`), not frontend — `page.tsx` is currently thin enough that `tsc --noEmit` + manual browser checks (the existing convention) are proportionate, and the logic-dense, regression-prone code all lives in the backend (`agent.py`'s resumable tool-call state machine, `memory.py`'s summarization cursor logic, the reminder due-time comparison). Tests would monkeypatch `litellm.acompletion` rather than call a real model — the same technique already used informally in Phase 3's throwaway approval-state-machine test, just made permanent.
+
+**Open question:** is a local `pytest` run (manual, before committing) sufficient, or do you want GitHub Actions running it on every push? No CI exists for this repo at all today — worth deciding explicitly rather than defaulting to either.
+
+### Phase 15 — Calendar Integration
+
+**Problem:** Jarvis has agentic email (Phase 2) but no calendar — can't check availability, list upcoming events, or create/move one.
+
+**Approach:** mirrors Phase 2's `EmailProvider` abstraction pattern (`backend/tools/email/base.py`) with a parallel `CalendarProvider`. Provider choice re-opens the same trade-off Phase 2 already resolved once: **CalDAV** (open protocol, app-password-style auth, works against Google/iCloud/most providers, no OAuth) is the natural fit — consistent with this project's existing "IMAP/SMTP app passwords, not OAuth2" decision (`CLAUDE.md` Key Decisions) and the "fully open source, no paid APIs" preference, rather than the Google Calendar REST API (which would reopen the OAuth unverified-app/refresh-token friction Phase 2 explicitly avoided for Gmail).
+
+**Open question:** which calendar account is "the" calendar Jarvis manages? Not assumable — needs you to specify (Google personal, work, something else), and whether CalDAV is even enabled/available for that account (Google requires an app password + CalDAV URL, similar ceremony to Gmail's IMAP setup in Phase 2).
+
+### Phase 16 — Vision / Multimodal Input
+
+**Problem:** Jarvis is text/voice-only — no way to show it an image (a screenshot of an error, a photo, a document) and ask about it. This pairs naturally with Phase 3's computer-control tools (e.g. "here's what's on screen, what's wrong") as well as plain chat.
+
+**Approach, staged:**
+- **16a (smaller scope):** image upload in the chat UI — attach an image, ask a question about it, get it passed to a vision-capable model. No new tool, no approval-gating story — just a multipart upload alongside the existing `/chat` flow.
+- **16b (separate, larger scope, only if 16a proves useful):** a `screenshot` tool Jarvis can call itself to capture the desktop — this *would* need approval-gating like Phase 3's other tools, since it reads potentially sensitive on-screen content, unlike a user-supplied image.
+
+**Open question — model choice, the same trade-off Phase 4 already had once (ElevenLabs vs. Piper):** the current Ollama model (`llama3.1:8b`) has no vision capability. Options are a local vision-capable Ollama model (e.g. `llava`, `qwen2-vl` — stays fully local/open-source, but heavier and a separate pull/setup) vs. routing image questions to `claude`/`openai` via the existing `LLM_PROVIDER` abstraction (real vision capability today, but a partial departure from the open-source-only preference, and a real API key/cost). Needs an explicit decision, not a default.
+
+### Phase 17 — Browser-Level Tool (Fetch + Read a Specific Page)
+
+**Problem:** Phase 1d's `web_search` only returns search-result snippets (via `ddgs`) — there's no way for Jarvis to open a specific URL and read the actual page content.
+
+**Approach:** start lightweight — `requests` + `BeautifulSoup` (already a project dependency via Phase-1-era tooling patterns) to fetch and extract text from a given URL, no real browser engine. Matches "minimum code that solves the problem" — a full headless-browser tool (Playwright/Selenium) is more capable (handles JS-rendered pages, can click/fill) but pulls in a heavy new dependency (downloads its own browser binary) that isn't justified until a lightweight fetch demonstrably fails on real pages you actually want to read.
+
+**Open question:** risk tier — read-only like `web_search`/`list_inbox` (no approval gate), or should fetching arbitrary user-specified URLs get a gate of its own given it's new agent-initiated network surface? Leaning no-gate (it's no more capable than `web_search` already is, just deeper), but flagging since it's a genuinely new category of action, not an extension of an already-ungated one.
+
+---
+
 ## Bugs Fixed This Session (context for "why does the code look like this")
 
 1. **`CORS_ORIGINS` needed JSON-list format.** `cors_origins: list[str]` in `config.py` is parsed by pydantic-settings as JSON from the env var — a bare `http://localhost:3000` crashes on startup. Must be `["http://localhost:3000"]`.
@@ -420,3 +470,4 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 16-tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools, just the `/voice/listen` WebSocket).
+- **Phases 13–17 are drafted, not started** — see their section above. Each has an open question that needs an explicit decision before implementation starts; pick one to discuss/decide, don't default an answer.

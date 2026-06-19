@@ -66,6 +66,11 @@ backend/
 | 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
 | 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
+| 13 | Always-on background service — system tray + autostart | Planned, not started |
+| 14 | Automated test suite (backend, pytest) | Planned, not started |
+| 15 | Calendar integration (CalDAV) | Planned, not started |
+| 16 | Vision/multimodal input (image upload in chat) | Planned, not started |
+| 17 | Browser-level tool — fetch + read a specific page | Planned, not started |
 
 ## Security rules
 

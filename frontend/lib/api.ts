@@ -19,6 +19,7 @@ export type ChatResponse = {
   session_id: string;
   approval_id?: string | null;
   approval_description?: string | null;
+  tools_used?: string[];
 };
 
 function handleUnauthorized(res: Response) {

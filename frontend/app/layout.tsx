@@ -1,5 +1,18 @@
 import type { Metadata } from "next";
+import { Orbitron, Share_Tech_Mono } from "next/font/google";
 import "./globals.css";
+
+const orbitron = Orbitron({
+  subsets: ["latin"],
+  weight: ["500", "700"],
+  variable: "--font-display",
+});
+
+const shareTechMono = Share_Tech_Mono({
+  subsets: ["latin"],
+  weight: "400",
+  variable: "--font-hud-mono",
+});
 
 export const metadata: Metadata = {
   title: "Jarvis",
@@ -8,7 +21,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full">
+    <html lang="en" className={`h-full ${orbitron.variable} ${shareTechMono.variable}`}>
       <body className="h-full">{children}</body>
     </html>
   );

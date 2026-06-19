@@ -1,5 +1,56 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-orbitron: var(--font-display);
+  --font-hudmono: var(--font-hud-mono);
+}
+
 html, body {
   height: 100%;
+}
+
+body {
+  background-color: #030712;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(56, 189, 248, 0.12), transparent),
+    repeating-linear-gradient(
+      to bottom,
+      rgba(56, 189, 248, 0.025) 0px,
+      rgba(56, 189, 248, 0.025) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  background-attachment: fixed;
+}
+
+.glow-text {
+  text-shadow: 0 0 8px rgba(56, 189, 248, 0.65), 0 0 20px rgba(56, 189, 248, 0.25);
+}
+
+.glow-border {
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 0 16px rgba(56, 189, 248, 0.08);
+}
+
+.hud-corner {
+  clip-path: polygon(
+    10px 0%, 100% 0%, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0% 100%, 0% 10px
+  );
+}
+
+@keyframes hud-pulse-slow {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes hud-pulse-fast {
+  0%, 100% { opacity: 0.55; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+.voice-dot-listening {
+  animation: hud-pulse-slow 2.4s ease-in-out infinite;
+}
+
+.voice-dot-awake {
+  animation: hud-pulse-fast 0.9s ease-in-out infinite;
 }

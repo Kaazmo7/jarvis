@@ -82,6 +82,7 @@ class ChatResponse(BaseModel):
     session_id: str  # always returned so the client can continue the session
     approval_id: str | None = None
     approval_description: str | None = None
+    tools_used: list[str] = []
 
 
 def _to_response(result: agent.ChatResult) -> ChatResponse:
@@ -90,8 +91,9 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
             session_id=result.session_id,
             approval_id=result.approval.id,
             approval_description=result.approval.description,
+            tools_used=result.tools_used,
         )
-    return ChatResponse(response=result.reply or "", session_id=result.session_id)
+    return ChatResponse(response=result.reply or "", session_id=result.session_id, tools_used=result.tools_used)
 
 
 @app.get("/health")

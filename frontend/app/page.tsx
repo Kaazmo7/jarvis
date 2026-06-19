@@ -6,17 +6,60 @@ import { apiBase, approveAction, ChatResponse, getDueReminders, sendMessage, syn
 
 const REMINDER_POLL_MS = 30000;
 
-type Message = { role: "user" | "jarvis"; text: string };
+type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[] };
 type PendingApproval = { id: string; description: string };
 type VoiceState = "idle" | "listening" | "awake" | "processing" | "disconnected";
 
 const VOICE_STATE_LABEL: Record<VoiceState, string> = {
-  idle: "",
+  idle: "Voice console idle",
   listening: "Listening for \"hey jarvis\"...",
   awake: "Listening...",
   processing: "Thinking...",
   disconnected: "Disconnected",
 };
+
+const VOICE_DOT_CLASS: Record<VoiceState, string> = {
+  idle: "bg-gray-600",
+  listening: "bg-cyan-400 voice-dot-listening",
+  awake: "bg-amber-400 voice-dot-awake",
+  processing: "bg-cyan-300 voice-dot-awake",
+  disconnected: "bg-red-500",
+};
+
+function formatTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function MicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="w-4 h-4">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0" strokeLinecap="round" />
+      <path d="M12 18v3M9 21h6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function EarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="w-4 h-4">
+      <path
+        d="M8 16c-2.5-1-4-3.3-4-6a8 8 0 1 1 14 5.2c-.8.9-1.2 1.5-1.2 2.8a2.5 2.5 0 0 1-5 0v-1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M10 9.5a2 2 0 1 1 4 0c0 1.2-.7 1.7-1.4 2.3-.4.4-.6.8-.6 1.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="w-4 h-4">
+      <path d="M4 12 20 4l-7 16-2.5-6.5L4 12Z" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -61,7 +104,7 @@ export default function ChatPage() {
           if (typeof Notification !== "undefined" && Notification.permission === "granted") {
             new Notification("Jarvis", { body: reminder.message });
           }
-          setMessages((prev) => [...prev, { role: "jarvis", text: reminder.message }]);
+          setMessages((prev) => [...prev, { role: "jarvis", text: reminder.message, time: Date.now() }]);
         }
       } catch {
         // Silently skip — a failed poll just means we'll catch up next interval.
@@ -77,13 +120,16 @@ export default function ChatPage() {
     if (res.approval_id) {
       setPendingApproval({ id: res.approval_id, description: res.approval_description ?? "" });
     } else {
-      setMessages((prev) => [...prev, { role: "jarvis", text: res.response }]);
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: res.response, time: Date.now(), tools: res.tools_used },
+      ]);
     }
   }
 
   async function sendUserMessage(text: string, autoSpeak = false) {
     if (!token) return;
-    setMessages((prev) => [...prev, { role: "user", text }]);
+    setMessages((prev) => [...prev, { role: "user", text, time: Date.now() }]);
     setLoading(true);
 
     try {
@@ -95,7 +141,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: "Error — is the backend running?" },
+        { role: "jarvis", text: "Error — is the backend running?", time: Date.now() },
       ]);
     } finally {
       setLoading(false);
@@ -132,7 +178,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: "Error — is the backend running?" },
+        { role: "jarvis", text: "Error — is the backend running?", time: Date.now() },
       ]);
     } finally {
       setLoading(false);
@@ -166,7 +212,7 @@ export default function ChatPage() {
         } catch {
           setMessages((prev) => [
             ...prev,
-            { role: "jarvis", text: "Error transcribing audio — is the backend running?" },
+            { role: "jarvis", text: "Error transcribing audio — is the backend running?", time: Date.now() },
           ]);
         } finally {
           setLoading(false);
@@ -179,7 +225,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: "Couldn't access the microphone." },
+        { role: "jarvis", text: "Couldn't access the microphone.", time: Date.now() },
       ]);
     }
   }
@@ -193,7 +239,7 @@ export default function ChatPage() {
       audio.onended = () => URL.revokeObjectURL(url);
       await audio.play();
     } catch {
-      setMessages((prev) => [...prev, { role: "jarvis", text: "Error generating speech." }]);
+      setMessages((prev) => [...prev, { role: "jarvis", text: "Error generating speech.", time: Date.now() }]);
     }
   }
 
@@ -250,7 +296,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: "Couldn't start always-listening mode." },
+        { role: "jarvis", text: "Couldn't start always-listening mode.", time: Date.now() },
       ]);
       stopAlwaysListening();
     }
@@ -269,13 +315,13 @@ export default function ChatPage() {
   if (!token) return null;
 
   return (
-    <div className="flex flex-col h-full bg-gray-950 text-gray-100">
+    <div className="flex flex-col h-full bg-gray-950 text-gray-100 font-hudmono">
       {/* Header */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-gray-800 shrink-0">
-        <span className="font-mono text-sm tracking-widest text-blue-400">JARVIS</span>
+      <header className="hud-corner glow-border flex items-center justify-between px-4 py-3 bg-gray-900/60 border border-cyan-900/40 shrink-0">
+        <span className="font-orbitron glow-text text-base tracking-widest text-cyan-400">JARVIS</span>
         <button
           onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
-          className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
+          className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
         >
           sign out
         </button>
@@ -284,23 +330,40 @@ export default function ChatPage() {
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
         {messages.length === 0 && (
-          <p className="text-center text-gray-600 text-sm mt-20">How can I help?</p>
+          <p className="text-center text-gray-600 text-sm mt-20 uppercase tracking-wide">Awaiting input, sir.</p>
         )}
         {messages.map((msg, i) => (
           <div key={i} className={`flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-            <div
-              className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
-                msg.role === "user"
-                  ? "bg-blue-600 text-white rounded-br-sm"
-                  : "bg-gray-800 text-gray-100 rounded-bl-sm"
-              }`}
-            >
-              {msg.text}
+            <div className={`max-w-[75%] flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
+              <div
+                className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                  msg.role === "user"
+                    ? "bg-cyan-600 text-white rounded-br-sm"
+                    : "bg-gray-800/90 border border-cyan-900/30 text-gray-100 rounded-bl-sm"
+                }`}
+              >
+                {msg.text}
+              </div>
+              <div className="flex items-center gap-2 mt-1 px-1">
+                <span className="text-[10px] text-gray-600">{formatTime(msg.time)}</span>
+                {msg.tools && msg.tools.length > 0 && (
+                  <span className="flex gap-1">
+                    {msg.tools.map((tool, j) => (
+                      <span
+                        key={j}
+                        className="text-[10px] text-cyan-500/80 bg-cyan-950/50 border border-cyan-900/40 rounded px-1.5 py-0.5"
+                      >
+                        ⚙ {tool}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
             </div>
             {msg.role === "jarvis" && (
               <button
                 onClick={() => handleSpeak(msg.text)}
-                className="text-xs text-gray-500 hover:text-gray-300 transition-colors cursor-pointer shrink-0 pb-1.5"
+                className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer shrink-0 pb-1.5"
               >
                 play
               </button>
@@ -309,14 +372,16 @@ export default function ChatPage() {
         ))}
         {loading && (
           <div className="flex justify-start">
-            <div className="bg-gray-800 rounded-2xl rounded-bl-sm px-4 py-2.5">
-              <span className="text-gray-400 text-sm animate-pulse">···</span>
+            <div className="bg-gray-800/90 border border-cyan-900/30 rounded-2xl rounded-bl-sm px-4 py-2.5 flex gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening" />
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.2s]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.4s]" />
             </div>
           </div>
         )}
         {pendingApproval && (
           <div className="flex justify-start">
-            <div className="max-w-[75%] rounded-2xl rounded-bl-sm bg-amber-950 border border-amber-700 px-4 py-3 text-sm">
+            <div className="hud-corner max-w-[75%] bg-amber-950/80 border border-amber-700/60 px-4 py-3 text-sm">
               <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
                 {pendingApproval.description}
               </p>
@@ -324,14 +389,14 @@ export default function ChatPage() {
                 <button
                   onClick={() => handleApproval(true)}
                   disabled={loading}
-                  className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer"
+                  className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer uppercase tracking-wide"
                 >
                   Approve
                 </button>
                 <button
                   onClick={() => handleApproval(false)}
                   disabled={loading}
-                  className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer"
+                  className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer uppercase tracking-wide"
                 >
                   Deny
                 </button>
@@ -342,17 +407,43 @@ export default function ChatPage() {
         <div ref={bottomRef} />
       </div>
 
-      {/* Always-listening status */}
-      {alwaysListening && (
-        <div className="px-4 py-1.5 text-xs text-gray-500 border-t border-gray-800 shrink-0">
-          {VOICE_STATE_LABEL[voiceState]}
+      {/* Voice console */}
+      <div className="hud-corner mx-4 mb-2 px-3 py-2 bg-gray-900/50 border border-cyan-900/30 flex items-center gap-3 shrink-0">
+        <button
+          type="button"
+          onClick={handleMicClick}
+          disabled={loading || !!pendingApproval}
+          title={recording ? "Stop recording" : "Push to talk"}
+          aria-label={recording ? "Stop recording" : "Push to talk"}
+          className={`rounded-lg p-2 transition-colors cursor-pointer disabled:opacity-40 ${
+            recording ? "bg-red-600 hover:bg-red-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-cyan-300"
+          }`}
+        >
+          <MicIcon />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleAlwaysListening}
+          title={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"}
+          aria-label={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"}
+          className={`rounded-lg p-2 transition-colors cursor-pointer ${
+            alwaysListening ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-cyan-300"
+          }`}
+        >
+          <EarIcon />
+        </button>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
+          <span className="text-xs text-gray-500 truncate">
+            {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Push-to-talk or Always Listen"}
+          </span>
         </div>
-      )}
+      </div>
 
       {/* Input */}
       <form
         onSubmit={handleSubmit}
-        className="flex gap-2 px-4 py-3 border-t border-gray-800 shrink-0"
+        className="flex gap-2 px-4 py-3 border-t border-cyan-900/30 shrink-0"
       >
         <input
           ref={inputRef}
@@ -360,33 +451,16 @@ export default function ChatPage() {
           onChange={(e) => setInput(e.target.value)}
           placeholder={recording ? "Listening..." : "Message Jarvis..."}
           disabled={loading || !!pendingApproval}
-          className="flex-1 bg-gray-800 rounded-xl px-4 py-2.5 text-sm text-gray-100 outline-none focus:ring-1 focus:ring-blue-500 placeholder-gray-500 disabled:opacity-50"
+          className="flex-1 bg-gray-800 rounded-xl px-4 py-2.5 text-sm text-gray-100 outline-none focus:ring-1 focus:ring-cyan-400 placeholder-gray-500 disabled:opacity-50"
         />
-        <button
-          type="button"
-          onClick={handleMicClick}
-          disabled={loading || !!pendingApproval}
-          className={`rounded-xl px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-40 ${
-            recording ? "bg-red-600 hover:bg-red-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-200"
-          }`}
-        >
-          {recording ? "Stop" : "Mic"}
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleAlwaysListening}
-          className={`rounded-xl px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
-            alwaysListening ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-gray-200"
-          }`}
-        >
-          {alwaysListening ? "Stop Listening" : "Always Listen"}
-        </button>
         <button
           type="submit"
           disabled={loading || !!pendingApproval || !input.trim()}
-          className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-xl px-4 py-2.5 text-sm font-medium text-white transition-colors cursor-pointer"
+          title="Send"
+          aria-label="Send"
+          className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 rounded-xl px-4 py-2.5 text-white transition-colors cursor-pointer"
         >
-          Send
+          <SendIcon />
         </button>
       </form>
     </div>

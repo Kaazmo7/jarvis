@@ -280,6 +280,7 @@ class _ChatState:
     session_id: str
     kwargs: dict
     rounds_done: int = 0
+    tools_used: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -293,6 +294,7 @@ class ChatResult:
     session_id: str
     reply: str | None = None
     approval: ApprovalRequest | None = None
+    tools_used: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -418,9 +420,11 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
             return ChatResult(
                 session_id=state.session_id,
                 approval=ApprovalRequest(id=approval_id, description=_describe_action(name, args)),
+                tools_used=state.tools_used,
             )
 
         result = await _run_tool(name, args)
+        state.tools_used.append(name)
         state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
     return None
 
@@ -434,7 +438,7 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
         if not msg.tool_calls:
             reply = msg.content or ""
             await memory.save_message(state.session_id, "assistant", reply)
-            return ChatResult(session_id=state.session_id, reply=reply)
+            return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used)
 
         state.kwargs["messages"].append(msg)
         pending = await _process_tool_calls(state, list(msg.tool_calls))
@@ -446,7 +450,7 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
     # so fail cleanly instead.
     reply = "I wasn't able to complete that — could you try rephrasing?"
     await memory.save_message(state.session_id, "assistant", reply)
-    return ChatResult(session_id=state.session_id, reply=reply)
+    return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used)
 
 
 async def chat(message: str, session_id: str) -> ChatResult:
@@ -481,12 +485,13 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
     name = tc.function.name
     args = json.loads(tc.function.arguments)
 
+    state = pending.state
     if approved:
         result = await _run_tool(name, args)
+        state.tools_used.append(name)
     else:
         result = f"User denied permission to run {name}."
 
-    state = pending.state
     state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
 
     next_pending = await _process_tool_calls(state, pending.remaining)

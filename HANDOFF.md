@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below. Phase 16 (vision/multimodal input — image upload + screenshot tool) is built and verified live against the real running backend, see its section below.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below. Phase 16 (vision/multimodal input — image upload + screenshot tool) is built and verified live against the real running backend, see its section below. Phase 17 (browser-level read_page tool) is built and verified directly (bypassing the LLM); the live end-to-end chat test hit the pre-existing Known Issue instead of confirming the tool gets reliably chosen — see its section below.
 
 | Phase | What | Status |
 |---|---|---|
@@ -40,7 +40,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 14 | Automated test suite (backend, pytest) | Done — 24/24 tests pass |
 | 15 | Calendar integration (CalDAV) | Planned, not started |
 | 16 | Vision/multimodal input — image upload + screenshot tool | Done, verified live against the real backend |
-| 17 | Browser-level tool — fetch + read a specific page | Planned, not started |
+| 17 | Browser-level tool — fetch + read a specific page | Done, tool verified directly; live chat test hit the Known Issue instead, see below |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -476,9 +476,9 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 ---
 
-## Phases 15 and 17 (planned, not yet started)
+## Phase 15 (planned, not yet started)
 
-Drafted from a gap-analysis against the project's stated vision ("agentic, persistent memory, accessible from any device") plus a direct scan of the codebase for TODOs/placeholders (found none — these are net-new capabilities, not finishing something half-built). None of these are started; each has at least one open question that needs an explicit decision before implementation, per this project's "present tradeoffs, don't pick silently" convention.
+Drafted from a gap-analysis against the project's stated vision ("agentic, persistent memory, accessible from any device") plus a direct scan of the codebase for TODOs/placeholders (found none — these are net-new capabilities, not finishing something half-built). Not started; has an open question that needs an explicit decision before implementation, per this project's "present tradeoffs, don't pick silently" convention.
 
 ### Phase 15 — Calendar Integration
 
@@ -488,13 +488,23 @@ Drafted from a gap-analysis against the project's stated vision ("agentic, persi
 
 **Open question:** which calendar account is "the" calendar Jarvis manages? Not assumable — needs you to specify (Google personal, work, something else), and whether CalDAV is even enabled/available for that account (Google requires an app password + CalDAV URL, similar ceremony to Gmail's IMAP setup in Phase 2).
 
-### Phase 17 — Browser-Level Tool (Fetch + Read a Specific Page)
+---
 
-**Problem:** Phase 1d's `web_search` only returns search-result snippets (via `ddgs`) — there's no way for Jarvis to open a specific URL and read the actual page content.
+## Phase 17 — Browser-Level Tool (Fetch + Read a Specific Page)
 
-**Approach:** start lightweight — `requests` + `BeautifulSoup` (already a project dependency via Phase-1-era tooling patterns) to fetch and extract text from a given URL, no real browser engine. Matches "minimum code that solves the problem" — a full headless-browser tool (Playwright/Selenium) is more capable (handles JS-rendered pages, can click/fill) but pulls in a heavy new dependency (downloads its own browser binary) that isn't justified until a lightweight fetch demonstrably fails on real pages you actually want to read.
+**Problem solved:** Phase 1d's `web_search` only returns search-result snippets (via `ddgs`) — no way for Jarvis to open a specific URL and read the actual page content.
 
-**Open question:** risk tier — read-only like `web_search`/`list_inbox` (no approval gate), or should fetching arbitrary user-specified URLs get a gate of its own given it's new agent-initiated network surface? Leaning no-gate (it's no more capable than `web_search` already is, just deeper), but flagging since it's a genuinely new category of action, not an extension of an already-ungated one.
+**Decision made (the open question this phase started with — risk tier):** ungated, like `web_search`/`list_inbox` — read-only, no more capable than `web_search` already is, just deeper into one page. Confirmed explicitly with the user before building, since it's a genuinely new agent-initiated network surface (model picks the URL).
+
+**Implementation:** new `backend/tools/browser.py`, `read_page(url)` — `requests.get` (10s timeout, explicit `User-Agent` header since some sites block the default `python-requests` UA) + `BeautifulSoup` to strip `<script>`/`<style>` and extract readable text, truncated at 8000 chars (same convention as `computer.py`'s `read_file`). Registered in `tools/__init__.py`'s `TOOLS` dict and `agent.py`'s `_TOOLS`/`_TOOL_INSTRUCTIONS`, **not** added to `_APPROVAL_REQUIRED` per the ungated decision. `requests` + `beautifulsoup4` added to `requirements.txt`.
+
+**Safety addition beyond the original draft plan:** since this tool is ungated (no human-in-the-loop check at all) and the URL is model-chosen, `_is_safe_url` in `browser.py` requires `http`/`https` and resolves the hostname via `socket.gethostbyname`, refusing loopback/private/link-local targets (e.g. `localhost`, `127.0.0.1`) before ever fetching. This is a boundary check on a new external input source — the same category as the project's existing input validation, just applied to a network target instead of a file path or shell string — not speculative hardening.
+
+**Tests:** per the established Phase 14 convention, network-touching tools (`web_search`, the email tools, and now this one) are explicitly out of scope for the automated pytest suite — `web_search` itself has no dedicated test, and the agent-level tool-dispatch mechanism is already covered generically. No new test file added; all 27 existing backend tests still pass.
+
+**Verified directly** (bypassing the LLM, the project's standard "direct tool testing" convention): a real call to `read_page("https://example.com")` returned the actual page text; `read_page("http://localhost:8000/health")` was correctly refused by `_is_safe_url` rather than fetched.
+
+**Live end-to-end through chat reproduced the pre-existing Known Issue instead of confirming reliable tool selection.** Asked Jarvis twice to read `https://example.com` — once plainly, once explicitly naming `read_page` — and both times the model called `web_search` three times instead, exhausted the round budget, and fell through to the standard clean-failure message. This is the same `llama3.1:8b` tool-call-judgment unreliability documented in the Known Issue section above (now choosing among more tools than ever), not a defect introduced by this phase — the tool itself is confirmed working via the direct test above. Re-verify this specific case if a stronger model is ever swapped in.
 
 ---
 
@@ -511,14 +521,14 @@ Drafted from a gap-analysis against the project's stated vision ("agentic, persi
 
 ## What's Next
 
-- **Phases 6, 7, 9, 10, 12, 13, 14, and 16 are done; Phase 8 is deferred** — see their dedicated sections above.
+- **Phases 6, 7, 9, 10, 12, 13, 14, 16, and 17 are done; Phase 8 is deferred** — see their dedicated sections above.
 - **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** — Phase 14's test suite catches regressions in the tool-call/approval state machine and memory persistence; it's not wired into CI, so this is a manual habit, not an enforced gate.
 - Recommended: have a real browser session confirm the Phase 9 notification and the Phase 10 wake-word loop actually work live — both have their storage/protocol layers verified directly, but the on-screen `Notification` firing and the live "say hey jarvis into a real mic" path weren't visually confirmed (see each phase's section for why). For Phase 10 specifically, expect to need at least one round of tuning `WAKEWORD_THRESHOLD` (`voice.py`) and `_SILENCE_RMS_THRESHOLD`/`_SILENCE_FRAMES_TO_STOP` (`main.py`) after the first live try.
 - Revisit the vector-store question if conversation summarization (Phase 7) turns out not to be enough — not decided that it will fall short, so don't add one preemptively.
 - **Phase 11 (custom "Jarvis"-only wake word)** — not started, needs training a model from scratch (synthetic speech generation + classifier training). See its section above.
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
-- Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 16-tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools, just the `/voice/listen` WebSocket).
-- **Phases 15 and 17 are drafted, not started** — see their section above. Each has an open question that needs an explicit decision before implementation starts; pick one to discuss/decide, don't default an answer.
+- Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools; Phase 16 added `screenshot`; Phase 17 added `read_page`). **Phase 17's live test is the clearest evidence yet that this needs a stronger model**: asked twice to read a URL, even once naming `read_page` explicitly, the model called `web_search` three times both times and never once tried the right tool.
+- **Phase 15 is drafted, not started** — see its section above. Has an open question that needs an explicit decision before implementation starts.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

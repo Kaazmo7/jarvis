@@ -70,7 +70,7 @@ backend/
 | 14 | Automated test suite (backend, pytest) | Done |
 | 15 | Calendar integration (CalDAV) | Planned, not started |
 | 16 | Vision/multimodal input (image upload in chat) | Done |
-| 17 | Browser-level tool — fetch + read a specific page | Planned, not started |
+| 17 | Browser-level tool — fetch + read a specific page | Done |
 
 ## Security rules
 
@@ -197,6 +197,14 @@ A second, unrelated confound surfaced during live testing: earlier broken test r
 **Verified live** against the real running backend with llava on CPU (~2-4 min per round-trip): with a clean session and clean facts, the model correctly describes the attached image's actual content instead of hallucinating a tool call. Description *accuracy* itself is mediocre (llava on CPU misread some details in testing) — that's model quality, not a plumbing bug.
 
 **Known related risk, not fixed:** the screenshot path drops `tools` from the API call for the round that actually sees the captured image, but the system message already in the conversation history from round 1 (built when tools were legitimately available, since the model needs them to decide to call `screenshot` in the first place) still carries the full tool-instructions text. The same hallucination class could theoretically resurface there — flagged, not reproduced or fixed.
+
+## Browser-level tool (Phase 17)
+
+`tools/browser.py`'s `read_page(url)` fetches a URL and returns its readable text (script/style stripped, whitespace-collapsed, truncated at 8000 chars — same convention as `computer.py`'s `read_file`). Registered in `tools/__init__.py` and `agent.py`'s `_TOOLS`/`_TOOL_INSTRUCTIONS`, ungated (not in `_APPROVAL_REQUIRED`) — confirmed with the user, since it's read-only and no more capable than `web_search`, just deeper into one page.
+
+Because it's ungated and the URL is model-chosen, `_is_safe_url` rejects non-http(s) schemes and resolves the hostname to refuse loopback/private/link-local targets (e.g. `localhost`, `127.0.0.1`) before fetching — a boundary check on a new network-facing input source, not speculative hardening.
+
+**Verified directly** (bypassing the LLM, per the project's standard convention): a real fetch against `https://example.com` returned actual page text; `http://localhost:8000/health` was correctly refused. **Live end-to-end through chat reproduced the existing Known Issue** (`llama3.1:8b`'s unreliable tool-call judgment, documented in `HANDOFF.md`) rather than a new bug — asked twice, including once naming `read_page` explicitly, and the model called `web_search` three times both times instead, exhausting the round budget. The tool itself works; getting the *current* text model to reliably choose it is the same pre-existing, already-accepted limitation every other tool added since Phase 3 has run into.
 
 ---
 

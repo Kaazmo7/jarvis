@@ -37,3 +37,7 @@ httpx>=0.27.0
 # Phase 16 — Vision/Multimodal (screenshot tool, litellm's Ollama image conversion)
 mss>=9.0.0
 Pillow>=11.0.0
+
+# Phase 17 — Browser-level tool (fetch + read a specific page)
+requests>=2.32.0
+beautifulsoup4>=4.12.0

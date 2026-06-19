@@ -29,6 +29,8 @@ _TOOL_INSTRUCTIONS = (
     "Do not call any tool unless the user's message actually requires one — for greetings, "
     "opinions, or anything you can answer directly, just reply with text. "
     "Call web_search when you need current information or the user asks you to look something up. "
+    "Call read_page when the user gives you a specific URL or asks you to read a specific page — "
+    "web_search only returns short snippets, not full page content. "
     "When the user tells you something worth remembering, call save_fact. "
     "When asked to forget something, call forget_fact. "
     "Use list_inbox and read_email to check email. To send an email, first call draft_email, "
@@ -67,6 +69,24 @@ _TOOLS = [
                     "query": {"type": "string", "description": "The search query"},
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_page",
+            "description": (
+                "Fetch a specific URL and return its readable text content. Use this when the "
+                "user gives you a URL or asks you to read a specific page — web_search only "
+                "returns short snippets, not full page content."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "The URL to fetch"},
+                },
+                "required": ["url"],
             },
         },
     },

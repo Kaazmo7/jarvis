@@ -1,5 +1,6 @@
 from typing import Callable
 
+from tools.browser import read_page
 from tools.computer import list_dir, open_app, read_file, run_code, run_shell, screenshot, write_file
 from tools.email import draft_email, list_inbox, read_email, send_email
 from tools.search import web_search
@@ -8,6 +9,7 @@ from tools.search import web_search
 # Add new tools here as phases are implemented.
 TOOLS: dict[str, Callable] = {
     "web_search": web_search,
+    "read_page": read_page,
     "list_inbox": list_inbox,
     "read_email": read_email,
     "draft_email": draft_email,

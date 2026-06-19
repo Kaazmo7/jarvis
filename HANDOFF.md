@@ -386,11 +386,17 @@ Decided before any implementation started: a PWA's main benefit (installable, ap
 
 ---
 
-## Phase 18 (planned, not yet started)
+## Phase 18 — Task/Todo Management
 
-**Task/todo management.** Reminders are time-triggered ("remind me at 3pm") — tasks are completion-tracked ("add this to my to-do list", "what's left on my list", "mark X done"). Different mental model, different storage — the existing `reminders` table is the wrong place for tasks that have no due date and live until explicitly completed.
+**Problem solved:** Reminders are time-triggered ("remind me at 3pm") — tasks are completion-tracked ("add this to my to-do list", "what's left on my list", "mark X done"). Different mental model, different storage — the existing `reminders` table is the wrong place for tasks that have no due date and live until explicitly completed.
 
-Implementation follows the reminder-tools pattern exactly: new `tasks` table in `memory.py` (`id`, `title`, `description`, `status` pending/done, `created_at`, `completed_at`); three agent tools `create_task`, `list_tasks`, `complete_task` handled inline in `agent.py`'s `_run_tool`, not in a new `tools/` module; not approval-gated. Open question to decide at implementation time: priority levels and due dates — keep it simple (pending/done only) until there's a real reason to add them.
+**Decision made:** Kept simple — `status` is `pending`/`done` only, no priority levels or due dates. Same inline-`_run_tool` pattern as reminders; no new `tools/` module. Completed tasks stay in the DB queryable as `done`; they're not deleted.
+
+- `memory.py`: new `tasks` table (`id`, `title`, `description`, `status`, `created_at`, `completed_at`). `create_task`, `list_tasks(status="pending"|"done"|"all")`, `complete_task` — the last only matches `status = 'pending'` rows so calling it twice returns `False` the second time, matching `cancel_reminder`'s pattern.
+- `agent.py`: 3 new inline handlers in `_run_tool` (after `cancel_reminder`), 3 new schemas in `_TOOLS` (before `screenshot`), one sentence appended to `_TOOL_INSTRUCTIONS`.
+- No new `tools/` module, no new `requirements.txt` entries, not in `_APPROVAL_REQUIRED`.
+
+**Verified:** 30/30 tests pass (3 new memory tests + 1 new agent test). Direct tool round-trip: `create_task` → `list_tasks` → `complete_task` → `complete_task` again (returns `False`) → `list_tasks(status="done")` — all correct.
 
 ---
 
@@ -602,6 +608,7 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools; Phase 16 added `screenshot`; Phase 17 added `read_page`). **Phase 17's live test is the clearest evidence yet that this needs a stronger model**: asked twice to read a URL, even once naming `read_page` explicitly, the model called `web_search` three times both times and never once tried the right tool.
 - **Phase 15 is done and verified** — `create_event`/`list_events`/`cancel_event` round-trip confirmed, wrong-password 401 confirmed. Subscribe from any local CalDAV app at `http://localhost:5232/jarvis/jarvis/` (username `jarvis`, password = `CALENDAR_PASSWORD`).
-- **Phases 18–24 are defined (planned, not started)** — task management, notes, contacts, Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions to resolve before implementing each.
+- **Phase 18 (task/todo management) is done** — `create_task`/`list_tasks`/`complete_task` verified end-to-end; 30/30 tests pass.
+- **Phases 19–24 are defined (planned, not started)** — notes, contacts, Kokoro TTS, screen monitoring, local file search, and browser automation. See their sections above for design notes and open questions.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** — see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

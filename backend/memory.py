@@ -45,6 +45,15 @@ async def init_db() -> None:
                 delivered   BOOLEAN NOT NULL DEFAULT 0,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS tasks (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                title        TEXT NOT NULL,
+                description  TEXT NOT NULL DEFAULT '',
+                status       TEXT NOT NULL DEFAULT 'pending',
+                created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                completed_at TIMESTAMP
+            );
         """)
         await db.commit()
 
@@ -181,6 +190,40 @@ async def list_reminders() -> list[dict]:
 async def cancel_reminder(reminder_id: int) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def create_task(title: str, description: str = "") -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO tasks (title, description) VALUES (?, ?)", (title, description)
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_tasks(status: str = "pending") -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        if status == "all":
+            cursor = await db.execute(
+                "SELECT id, title, description, status FROM tasks ORDER BY created_at"
+            )
+        else:
+            cursor = await db.execute(
+                "SELECT id, title, description, status FROM tasks WHERE status = ? ORDER BY created_at",
+                (status,),
+            )
+        rows = await cursor.fetchall()
+    return [{"id": r[0], "title": r[1], "description": r[2], "status": r[3]} for r in rows]
+
+
+async def complete_task(task_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "UPDATE tasks SET status = 'done', completed_at = ? WHERE id = ? AND status = 'pending'",
+            (datetime.now().isoformat(), task_id),
+        )
         await db.commit()
         return cursor.rowcount > 0
 

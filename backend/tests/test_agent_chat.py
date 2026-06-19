@@ -37,6 +37,17 @@ async def test_chat_round_exhaustion_fails_clean(fake_acompletion):
     assert len(fake_acompletion.calls) == 3
 
 
+async def test_chat_list_tasks_inline_tool(fake_acompletion):
+    fake_acompletion.responses.append(make_tool_call_response("list_tasks", {}, call_id="call_1"))
+    fake_acompletion.responses.append(make_text_response("No pending tasks, sir."))
+
+    result = await agent.chat("any tasks?", session_id="test-session")
+
+    assert result.reply == "No pending tasks, sir."
+    assert result.tools_used == ["list_tasks"]
+    assert len(fake_acompletion.calls) == 2
+
+
 async def test_chat_with_image_builds_multimodal_content_and_uses_vision_model(fake_acompletion, isolated_db):
     fake_acompletion.responses.append(make_text_response("That's a cat, sir."))
 

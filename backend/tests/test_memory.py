@@ -86,3 +86,25 @@ async def test_get_due_reminders_returns_and_marks_delivered_once():
     assert await memory.get_due_reminders() == []
     remaining = await memory.list_reminders()
     assert [r["message"] for r in remaining] == ["far future"]
+
+
+async def test_create_list_complete_task():
+    task_id = await memory.create_task("buy milk", "from the shop")
+    tasks = await memory.list_tasks()
+    assert tasks == [{"id": task_id, "title": "buy milk", "description": "from the shop", "status": "pending"}]
+
+    assert await memory.complete_task(task_id) is True
+    assert await memory.list_tasks() == []  # default=pending, now empty
+    done = await memory.list_tasks(status="done")
+    assert [t["title"] for t in done] == ["buy milk"]
+    assert await memory.complete_task(task_id) is False  # already done → False
+
+
+async def test_list_tasks_all_and_empty_description():
+    t1 = await memory.create_task("task one")  # no description
+    t2 = await memory.create_task("task two", "details")
+    await memory.complete_task(t1)
+    all_tasks = await memory.list_tasks(status="all")
+    assert len(all_tasks) == 2
+    pending = await memory.list_tasks()
+    assert [t["title"] for t in pending] == ["task two"]

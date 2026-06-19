@@ -48,7 +48,10 @@ _TOOL_INSTRUCTIONS = (
     "remove one. "
     "Use create_event to add a calendar event with a title, start and end (ISO 8601 resolved "
     "from current date/time), and optional description; list_events to see upcoming events; "
-    "cancel_event to remove one by its event_id."
+    "cancel_event to remove one by its event_id. "
+    "Use create_task to add a to-do item with a title and optional description; list_tasks to "
+    "see pending or completed tasks (pass status='all' to see everything); complete_task to "
+    "mark one done by its id."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -349,6 +352,52 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "create_task",
+            "description": "Add a new task to the to-do list.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Short title for the task"},
+                    "description": {"type": "string", "description": "Optional longer description"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_tasks",
+            "description": "List tasks. Pass status='pending' (default) for active tasks, 'done' for completed, 'all' for everything.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": ["pending", "done", "all"],
+                        "description": "Filter by status — omit for pending only",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "complete_task",
+            "description": "Mark a task as done by its id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer", "description": "The task id to mark done"},
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "screenshot",
             "description": "Capture a screenshot of the current desktop. Requires user approval.",
             "parameters": {"type": "object", "properties": {}},
@@ -440,6 +489,21 @@ async def _run_tool(name: str, args: dict) -> str:
         if name == "cancel_reminder":
             cancelled = await memory.cancel_reminder(args["reminder_id"])
             return f"Cancelled reminder {args['reminder_id']}." if cancelled else f"No reminder with id {args['reminder_id']}."
+        if name == "create_task":
+            task_id = await memory.create_task(args["title"], args.get("description", ""))
+            return f"Task {task_id} created: {args['title']}"
+        if name == "list_tasks":
+            status = args.get("status", "pending")
+            tasks = await memory.list_tasks(status)
+            if not tasks:
+                return "No pending tasks." if status == "pending" else "No tasks."
+            return "\n".join(
+                f"#{t['id']} [{t['status']}] {t['title']}" + (f" — {t['description']}" if t["description"] else "")
+                for t in tasks
+            )
+        if name == "complete_task":
+            done = await memory.complete_task(args["task_id"])
+            return f"Task {args['task_id']} marked done." if done else f"No pending task with id {args['task_id']}."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

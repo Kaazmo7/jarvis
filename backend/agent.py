@@ -19,7 +19,13 @@ _BASE_SYSTEM_PROMPT = (
     "and you don't pad answers with hedging or 'as an AI' disclaimers. You are direct, efficient, "
     "and capable. "
     "You help with research, communication, computer tasks, and remembering things about your user. "
-    "Be concise unless the user asks for depth. "
+    "Be concise unless the user asks for depth."
+)
+
+# Only relevant when tools are actually offered to the model this turn — kept out of
+# _BASE_SYSTEM_PROMPT so image-attached turns (which drop tools, see chat()) don't prime
+# a weak local vision model into echoing tool-call-shaped text instead of describing the image.
+_TOOL_INSTRUCTIONS = (
     "Do not call any tool unless the user's message actually requires one — for greetings, "
     "opinions, or anything you can answer directly, just reply with text. "
     "Call web_search when you need current information or the user asks you to look something up. "
@@ -29,9 +35,10 @@ _BASE_SYSTEM_PROMPT = (
     "then call send_email with the returned draft id — never skip the draft step. "
     "Use read_file and list_dir to inspect files and directories. Use write_file to create or "
     "overwrite a file, run_code to execute a Python or PowerShell snippet, run_shell to run a "
-    "shell command, and open_app to launch an application. The user will be asked to approve "
-    "write_file, run_code, run_shell, and open_app before they execute — this happens "
-    "automatically, just call the tool normally. "
+    "shell command, and open_app to launch an application. Use screenshot to capture what's "
+    "currently on the desktop when the user asks what's on screen or to look at something "
+    "visually. The user will be asked to approve write_file, run_code, run_shell, open_app, and "
+    "screenshot before they execute — this happens automatically, just call the tool normally. "
     "When asked to be reminded of something, call create_reminder with the message and an "
     "absolute fire_at timestamp (ISO 8601) resolved from the current date/time given below — "
     "the user may say things like 'in 30 minutes' or 'tomorrow at 9am', so compute the real "
@@ -46,7 +53,7 @@ _PROVIDER_MODELS: dict[str, str] = {
 }
 
 # Tools that mutate state or execute code/commands — gated behind user approval.
-_APPROVAL_REQUIRED = {"run_code", "run_shell", "write_file", "open_app"}
+_APPROVAL_REQUIRED = {"run_code", "run_shell", "write_file", "open_app", "screenshot"}
 
 _TOOLS = [
     {
@@ -272,6 +279,14 @@ _TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "screenshot",
+            "description": "Capture a screenshot of the current desktop. Requires user approval.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -318,9 +333,10 @@ def setup_llm(settings: Settings) -> None:
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
 
 
-def _resolve_model(settings: Settings) -> str:
+def _resolve_model(settings: Settings, has_image: bool = False) -> str:
     if settings.llm_provider == "ollama":
-        return f"ollama/{settings.ollama_model}"
+        model = settings.ollama_vision_model if has_image else settings.ollama_model
+        return f"ollama/{model}"
     return _PROVIDER_MODELS.get(settings.llm_provider, "claude-sonnet-4-6")
 
 
@@ -333,6 +349,8 @@ def _describe_action(name: str, args: dict) -> str:
         return f"Write to file: {args.get('path')}"
     if name == "open_app":
         return f"Open application: {args.get('name')}"
+    if name == "screenshot":
+        return "Capture a screenshot of the desktop"
     return f"Run {name} with {args}"
 
 
@@ -365,6 +383,34 @@ async def _run_tool(name: str, args: dict) -> str:
         return f"Error calling {name}: {e}"
 
 
+def _append_tool_result(state: _ChatState, tc, name: str, result: str) -> None:
+    """Appends a tool's result message. screenshot is special-cased: tool-result
+    messages are text-only per the function-calling protocol, so its base64
+    image payload can't go there — a short text confirmation goes in the
+    normal tool-result slot, and the actual image is injected as a synthetic
+    follow-up user message so the next round's completion call can see it."""
+    if name == "screenshot":
+        state.kwargs["messages"].append(
+            {"role": "tool", "tool_call_id": tc.id, "content": "Screenshot captured."}
+        )
+        state.kwargs["messages"].append({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Here is the screenshot:"},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{result}"}},
+            ],
+        })
+        settings = get_settings()
+        if settings.llm_provider == "ollama":
+            state.kwargs["model"] = _resolve_model(settings, has_image=True)
+        # Same vision+tools reliability issue as chat()'s image path — drop
+        # tools for the round that actually sees the screenshot.
+        state.kwargs.pop("tools", None)
+        state.kwargs.pop("tool_choice", None)
+        return
+    state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+
+
 _KEEP_RAW = 20  # matches memory.get_history's default limit
 _SUMMARIZE_TRIGGER = 10  # fold once at least this many messages have aged past the keep window
 
@@ -393,10 +439,13 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
 
 
-async def _build_system_prompt(session_id: str) -> str:
+async def _build_system_prompt(session_id: str, include_tools: bool = True) -> str:
     facts = await memory.get_facts()
     summary = await memory.get_summary(session_id)
-    parts = [_BASE_SYSTEM_PROMPT, f"Current date and time: {datetime.now().isoformat()}"]
+    parts = [_BASE_SYSTEM_PROMPT]
+    if include_tools:
+        parts.append(_TOOL_INSTRUCTIONS)
+    parts.append(f"Current date and time: {datetime.now().isoformat()}")
     if facts:
         parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
     if summary:
@@ -425,7 +474,7 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
 
         result = await _run_tool(name, args)
         state.tools_used.append(name)
-        state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+        _append_tool_result(state, tc, name, result)
     return None
 
 
@@ -453,22 +502,39 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
     return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used)
 
 
-async def chat(message: str, session_id: str) -> ChatResult:
+_IMAGE_MARKER = "\n[image attached]"
+
+
+async def chat(message: str, session_id: str, image_b64: str | None = None) -> ChatResult:
     settings = get_settings()
 
     history = await memory.get_history(session_id)
-    await memory.save_message(session_id, "user", message)
+    saved_text = message + _IMAGE_MARKER if image_b64 else message
+    await memory.save_message(session_id, "user", saved_text)
     await _maybe_summarize(session_id, settings)
-    system = await _build_system_prompt(session_id)
+    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
 
-    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message}]
+    if image_b64:
+        user_content = [
+            {"type": "text", "text": message},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+        ]
+    else:
+        user_content = message
+
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
 
     kwargs: dict = {
-        "model": _resolve_model(settings),
+        "model": _resolve_model(settings, has_image=image_b64 is not None),
         "messages": messages,
-        "tools": _TOOLS,
-        "tool_choice": "auto",
     }
+    # Local models combine vision + tool-calling unreliably — observed hallucinating
+    # irrelevant tool calls instead of ever describing the image. Image-attached
+    # turns are vision-only for now; revisit once a stronger model makes this
+    # combination reliable (same reasoning _maybe_summarize already applies).
+    if not image_b64:
+        kwargs["tools"] = _TOOLS
+        kwargs["tool_choice"] = "auto"
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
 
@@ -489,10 +555,12 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
     if approved:
         result = await _run_tool(name, args)
         state.tools_used.append(name)
+        _append_tool_result(state, tc, name, result)
     else:
+        # Denial text is plain text, never the screenshot special-case payload —
+        # append directly rather than through _append_tool_result.
         result = f"User denied permission to run {name}."
-
-    state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+        state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
 
     next_pending = await _process_tool_calls(state, pending.remaining)
     if next_pending is not None:

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     google_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1"
+    ollama_vision_model: str = "llava"
 
     # App
     app_host: str = "0.0.0.0"

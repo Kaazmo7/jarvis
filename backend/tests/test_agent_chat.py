@@ -35,3 +35,24 @@ async def test_chat_round_exhaustion_fails_clean(fake_acompletion):
     assert result.reply == "I wasn't able to complete that — could you try rephrasing?"
     assert result.approval is None
     assert len(fake_acompletion.calls) == 3
+
+
+async def test_chat_with_image_builds_multimodal_content_and_uses_vision_model(fake_acompletion, isolated_db):
+    fake_acompletion.responses.append(make_text_response("That's a cat, sir."))
+
+    result = await agent.chat("what's this?", session_id="test-session", image_b64="ZmFrZQ==")
+
+    assert result.reply == "That's a cat, sir."
+    call_kwargs = fake_acompletion.calls[0]
+    assert call_kwargs["model"] == f"ollama/{isolated_db.ollama_vision_model}"
+    # Local models combine vision + tool-calling unreliably (observed
+    # hallucinating tool calls instead of describing the image) — image
+    # turns omit tools entirely rather than inherit that flakiness.
+    assert "tools" not in call_kwargs
+    assert "tool_choice" not in call_kwargs
+    user_message = call_kwargs["messages"][-1]
+    assert user_message["role"] == "user"
+    assert user_message["content"] == [
+        {"type": "text", "text": "what's this?"},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,ZmFrZQ=="}},
+    ]

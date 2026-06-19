@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, getDueReminders, sendMessage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, getDueReminders, sendMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 
 const REMINDER_POLL_MS = 30000;
+const DEFAULT_IMAGE_PROMPT = "What's in this image?";
 
-type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[] };
+type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
 type PendingApproval = { id: string; description: string };
 type VoiceState = "idle" | "listening" | "awake" | "processing" | "disconnected";
 
@@ -61,6 +62,16 @@ function SendIcon() {
   );
 }
 
+function ImageIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="w-4 h-4">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="8.5" cy="9.5" r="1.5" />
+      <path d="M21 16l-5-5-4 4-2-2-5 5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -71,8 +82,19 @@ export default function ChatPage() {
   const [recording, setRecording] = useState(false);
   const [alwaysListening, setAlwaysListening] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [attachedImage, setAttachedImage] = useState<File | null>(null);
+  const attachedImagePreviewUrl = useMemo(
+    () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
+    [attachedImage]
+  );
+  useEffect(() => {
+    return () => {
+      if (attachedImagePreviewUrl) URL.revokeObjectURL(attachedImagePreviewUrl);
+    };
+  }, [attachedImagePreviewUrl]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
@@ -152,10 +174,36 @@ export default function ChatPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
-    if (!text || !token || loading || pendingApproval) return;
+    if ((!text && !attachedImage) || !token || loading || pendingApproval) return;
 
     setInput("");
-    await sendUserMessage(text);
+    if (attachedImage) {
+      await sendUserMessageWithImage(text || DEFAULT_IMAGE_PROMPT, attachedImage);
+    } else {
+      await sendUserMessage(text);
+    }
+  }
+
+  async function sendUserMessageWithImage(text: string, image: File) {
+    if (!token) return;
+    const imageUrl = URL.createObjectURL(image);
+    setMessages((prev) => [...prev, { role: "user", text, time: Date.now(), imageUrl }]);
+    setAttachedImage(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setLoading(true);
+
+    try {
+      const res = await sendMessageWithImage(text, sessionId, image, token);
+      handleChatResponse(res);
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Error — is the backend running?", time: Date.now() },
+      ]);
+    } finally {
+      setLoading(false);
+      inputRef.current?.focus();
+    }
   }
 
   function handleWakeTranscript(text: string) {
@@ -342,6 +390,10 @@ export default function ChatPage() {
                     : "bg-gray-800/90 border border-cyan-900/30 text-gray-100 rounded-bl-sm"
                 }`}
               >
+                {msg.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={msg.imageUrl} alt="Attached" className="rounded-lg mb-1.5 max-h-48 object-contain" />
+                )}
                 {msg.text}
               </div>
               <div className="flex items-center gap-2 mt-1 px-1">
@@ -432,6 +484,23 @@ export default function ChatPage() {
         >
           <EarIcon />
         </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => setAttachedImage(e.target.files?.[0] ?? null)}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={loading || !!pendingApproval}
+          title="Attach image"
+          aria-label="Attach image"
+          className="rounded-lg p-2 transition-colors cursor-pointer disabled:opacity-40 bg-gray-800 hover:bg-gray-700 text-cyan-300"
+        >
+          <ImageIcon />
+        </button>
         <div className="flex items-center gap-2 min-w-0">
           <span className={`w-2 h-2 rounded-full shrink-0 ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
           <span className="text-xs text-gray-500 truncate">
@@ -439,6 +508,28 @@ export default function ChatPage() {
           </span>
         </div>
       </div>
+
+      {/* Attached image preview */}
+      {attachedImagePreviewUrl && (
+        <div className="mx-4 mb-2 flex items-center gap-2 shrink-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={attachedImagePreviewUrl}
+            alt="Attached preview"
+            className="h-12 w-12 rounded-lg object-cover border border-cyan-900/40"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setAttachedImage(null);
+              if (fileInputRef.current) fileInputRef.current.value = "";
+            }}
+            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer"
+          >
+            remove
+          </button>
+        </div>
+      )}
 
       {/* Input */}
       <form
@@ -455,7 +546,7 @@ export default function ChatPage() {
         />
         <button
           type="submit"
-          disabled={loading || !!pendingApproval || !input.trim()}
+          disabled={loading || !!pendingApproval || (!input.trim() && !attachedImage)}
           title="Send"
           aria-label="Send"
           className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 rounded-xl px-4 py-2.5 text-white transition-colors cursor-pointer"

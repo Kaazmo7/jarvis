@@ -1,7 +1,11 @@
 import asyncio
+import base64
 import subprocess
 import sys
 from pathlib import Path
+
+import mss
+import mss.tools
 
 TIMEOUT_SECONDS = 30
 _MAX_READ_CHARS = 8000
@@ -60,6 +64,18 @@ def _open_app(name: str) -> str:
     return f"Launched {name}"
 
 
+def _screenshot() -> str:
+    """Returns the screenshot as base64-encoded PNG — not literal tool-result
+    text, consumed specially by agent._append_tool_result."""
+    try:
+        with mss.MSS() as sct:
+            raw = sct.grab(sct.monitors[1])  # index 0 is the "all monitors" bbox; 1 is primary
+            png_bytes = mss.tools.to_png(raw.rgb, raw.size)
+        return base64.b64encode(png_bytes).decode("ascii")
+    except Exception as e:
+        return f"Error capturing screenshot: {e}"
+
+
 async def run_code(language: str, code: str) -> str:
     return await asyncio.to_thread(_run_code, language, code)
 
@@ -82,3 +98,7 @@ async def list_dir(path: str) -> str:
 
 async def open_app(name: str) -> str:
     return await asyncio.to_thread(_open_app, name)
+
+
+async def screenshot() -> str:
+    return await asyncio.to_thread(_screenshot)

@@ -60,6 +60,26 @@ export async function approveAction(
   return postJson("/chat/approve", { approval_id: approvalId, approved }, token);
 }
 
+export async function sendMessageWithImage(
+  message: string,
+  sessionId: string | null,
+  image: File,
+  token: string
+): Promise<ChatResponse> {
+  const form = new FormData();
+  form.append("message", message);
+  if (sessionId) form.append("session_id", sessionId);
+  form.append("image", image);
+  const res = await fetch(`${apiBase()}/chat/image`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Request failed");
+  return res.json();
+}
+
 export async function transcribeAudio(blob: Blob, token: string): Promise<string> {
   const form = new FormData();
   form.append("file", blob, "recording.webm");

@@ -1,8 +1,9 @@
+import base64
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 import numpy as np
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -122,6 +123,24 @@ async def chat(
     session_id = body.session_id or DEFAULT_SESSION_ID
     try:
         result = await agent.chat(body.message, session_id)
+        return _to_response(result)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.post("/chat/image", response_model=ChatResponse)
+@limiter.limit("30/minute")
+async def chat_image(
+    request: Request,
+    image: UploadFile,
+    username: Annotated[str, Depends(get_current_user)],
+    message: str = Form(...),
+    session_id: str | None = Form(None),
+):
+    sid = session_id or DEFAULT_SESSION_ID
+    try:
+        image_b64 = base64.b64encode(await image.read()).decode("ascii")
+        result = await agent.chat(message, sid, image_b64=image_b64)
         return _to_response(result)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

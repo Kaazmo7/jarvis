@@ -1,6 +1,6 @@
 from typing import Callable
 
-from tools.computer import list_dir, open_app, read_file, run_code, run_shell, write_file
+from tools.computer import list_dir, open_app, read_file, run_code, run_shell, screenshot, write_file
 from tools.email import draft_email, list_inbox, read_email, send_email
 from tools.search import web_search
 
@@ -18,4 +18,5 @@ TOOLS: dict[str, Callable] = {
     "write_file": write_file,
     "list_dir": list_dir,
     "open_app": open_app,
+    "screenshot": screenshot,
 }

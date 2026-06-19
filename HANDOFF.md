@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below.
 
 | Phase | What | Status |
 |---|---|---|
@@ -37,6 +37,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 11 | Custom "Jarvis"-only wake word (no "hey") | Not started — needs training a model from scratch |
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done, verified live in browser |
 | 13 | Always-on background service — system tray + autostart | Done, verified live end-to-end |
+| 14 | Automated test suite (backend, pytest) | Done — 24/24 tests pass |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -417,21 +418,40 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 **Verified live**, after stopping the leftover Phase-6-built packaged `Jarvis.exe` and the manually-started dev backend/frontend that were already running (to avoid port 8000/3000 conflicts — `desktop/main.js` spawns its own copies of both): launched via `npm start` in `desktop/`, confirmed no errors in the Electron log (Tray/Menu/Notification construction didn't throw), confirmed the registry `Run` key gained a new entry (dev-mode caveat: it points at the generic `electron.exe` binary rather than a real launch command, since there's no packaged exe to target yet — this resolves correctly once built into a real installer, where `process.execPath` is the actual `Jarvis.exe`). User then directly confirmed on-screen: tray icon appears, clicking the window's X hides it (doesn't quit) with the one-time notification firing, clicking the tray icon restores the window, and "Quit Jarvis" from the tray menu actually exits — confirmed via `tasklist` that both the Electron process and its spawned backend were fully gone afterward.
 
-**Known limitation, not a blocker:** the window shown during this test served the *static* `frontend/out` export, which predates Phase 12's HUD redesign (still showed the old plain-text theme) — the static export simply hasn't been rebuilt since Phase 12 landed. Doesn't affect Phase 13's tray/close logic at all, but worth a `npm run build` in `frontend/` before the next installer package if the updated look matters for that build.
+**Resolved after the initial test:** the window served during that test was the *static* `frontend/out` export, which predated Phase 12's HUD redesign (still showed the old plain-text theme) — fixed by running `npm run build` in `frontend/`, confirmed the new `out/` build's CSS now contains the HUD theme classes (`glow-text`, `hud-corner`). Didn't affect Phase 13's tray/close logic at all; just means the next installer package will reflect the current look.
 
 ---
 
-## Phases 14–17 (planned, not yet started)
+## Phase 14 — Automated Test Suite
+
+**Problem solved:** every phase before this (1 through 13) was verified with hand-written throwaway scripts that got deleted afterward. That proved the *initial* implementation worked, but nothing re-checked it — a future change to `agent.py`'s state machine or `memory.py`'s SQL could have silently broken Phase 3's approval gating or Phase 7's summarization with no warning.
+
+**Decision made (the open question this phase started with):** local `pytest` only, no CI/GitHub Actions. Scope: backend-only, and within backend, the highest-value surfaces rather than exhaustive coverage — `memory.py` (every public function), `agent.py`'s tool-call/approval-gating state machine, `_maybe_summarize`'s cursor logic, and a few `main.py` endpoint smoke tests. Explicitly not covered: the 11 individual tools in `tools/` (network/filesystem/subprocess-heavy), `voice.py` (ML model loading), frontend.
+
+**Implementation — `backend/tests/`:**
+- `conftest.py` provides three pieces every other test file relies on:
+  - `fake_acompletion` — monkeypatches `litellm.acompletion` (works because `agent.py` does `import litellm`, a module reference, not `from litellm import acompletion`) with a hand-rolled fake returning a queue of scripted responses. Uses plain dataclasses (`FakeFunction`/`FakeToolCall`/`FakeMessage`/`FakeChoice`/`FakeResponse`) shaped to exactly what `agent.py` reads (`response.choices[0].message.content`/`.tool_calls`, each tool call's `.id`/`.function.name`/`.function.arguments`) — not `unittest.mock.Mock`, so a wrongly-shaped fake fails loudly with `AttributeError` instead of `Mock` silently auto-creating any attribute.
+  - `isolated_db` (autouse) — points a fresh `Settings(db_path=...)` at a `tmp_path` file and calls `memory.init_db()` against it. The real subtlety: `memory.py` and `agent.py` both do `from config import get_settings` (a name-rebind into their own module namespace), so patching `config.get_settings` alone does nothing for either — the fixture monkeypatches `get_settings` in `config`, `memory`, and `agent` separately. The real `backend/jarvis.db` is never opened by the suite under any circumstance — verified directly (see below).
+  - `clear_pending` (autouse) — resets `agent._PENDING` (module-level mutable dict) before and after every test, since it's mutated by `_process_tool_calls`/`resolve_approval` and could otherwise leak state across tests.
+- Five test files: `test_memory.py` (every public `memory.py` function — round-trips, upserts, session-scoping, the reminder due/redelivery guard), `test_agent_chat.py` (happy path, a non-gated tool round-trip, round-exhaustion fail-clean), `test_agent_approval.py` (pause+approve+resume, pause+deny, unknown-approval-id), `test_agent_summarize.py` (codifies the exact Phase 7 throwaway-script scenario permanently: doesn't trigger below threshold, triggers at threshold, doesn't double-summarize on a repeat call with no new aged-out messages), `test_main.py` (`/health` needs no auth, `/chat` rejects missing/invalid tokens, a valid token reaches `agent.chat` — with `agent.chat` itself monkeypatched so this test never touches the LLM).
+- `pytest.ini`: `asyncio_mode = auto` (every test/fixture is async-first, so no `@pytest.mark.asyncio` needed anywhere) + `testpaths = tests`.
+- `requirements.txt` gained a `# Phase 14` section: `pytest`, `pytest-asyncio`, `httpx` (the last already an installed transitive FastAPI dependency, but declared directly since `TestClient` needs it).
+
+**Verified caveat, not a bug:** `test_main.py`'s auth tests work correctly, but not for the obvious reason — `auth.py`'s `get_current_user` dependency (`Depends(get_settings)`) captured the real, unpatched `config.get_settings` function object at module-import time, before `isolated_db` ever runs, so patching the `get_settings` name doesn't change what that already-bound dependency calls. Token creation (via the patched `get_settings()` in the test body) and the dependency's verification (via the real, unpatched one) still agree, because both ultimately load the same real `.env`'s `JWT_SECRET`/`JWT_ALGORITHM` — incidental, not designed. Flagged with a comment directly in `test_main.py` for future-you.
+
+**Verified directly:**
+1. `pytest` run from `backend/`: all 24 tests pass (first run ~38s — cold import of the heavy ML libs `voice.py` pulls in transitively; second run ~4s).
+2. Ran twice in a row — identical 24/24 pass both times.
+3. Checked `backend/jarvis.db`'s real row counts (facts/conversations/reminders) before and after running the suite — unchanged, confirming the real database is never touched.
+4. Deliberately broke `_SUMMARIZE_TRIGGER` (10 → 999) to confirm the suite actually catches a real regression — the two summarization-threshold tests failed as expected with a clear assertion (`assert 0 == 1`, no completion call happened when one should have). Reverted immediately after confirming (`git diff` showed no residual change).
+
+**How to run:** `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py` — no CI runs this automatically (explicit decision), so it's a manual pre-commit habit, not an enforced gate.
+
+---
+
+## Phases 15–17 (planned, not yet started)
 
 Drafted from a gap-analysis against the project's stated vision ("agentic, persistent memory, accessible from any device") plus a direct scan of the codebase for TODOs/placeholders (found none — these are net-new capabilities, not finishing something half-built). None of these are started; each has at least one open question that needs an explicit decision before implementation, per this project's "present tradeoffs, don't pick silently" convention.
-
-### Phase 14 — Automated Test Suite
-
-**Problem:** every phase so far (1 through 12) has been verified with hand-written throwaway scripts that get deleted afterward (the documented "Direct tool testing" convention). That's proven the *initial* implementation works, but nothing currently re-checks it — a future change to `agent.py`'s state machine or `memory.py`'s SQL could silently break Phase 3's approval gating or Phase 7's summarization with no warning.
-
-**Approach:** backend-only to start (`pytest` + `pytest-asyncio`), not frontend — `page.tsx` is currently thin enough that `tsc --noEmit` + manual browser checks (the existing convention) are proportionate, and the logic-dense, regression-prone code all lives in the backend (`agent.py`'s resumable tool-call state machine, `memory.py`'s summarization cursor logic, the reminder due-time comparison). Tests would monkeypatch `litellm.acompletion` rather than call a real model — the same technique already used informally in Phase 3's throwaway approval-state-machine test, just made permanent.
-
-**Open question:** is a local `pytest` run (manual, before committing) sufficient, or do you want GitHub Actions running it on every push? No CI exists for this repo at all today — worth deciding explicitly rather than defaulting to either.
 
 ### Phase 15 — Calendar Integration
 
@@ -474,12 +494,13 @@ Drafted from a gap-analysis against the project's stated vision ("agentic, persi
 
 ## What's Next
 
-- **Phases 6, 7, 9, 10, 12, and 13 are done; Phase 8 is deferred** — see their dedicated sections above.
+- **Phases 6, 7, 9, 10, 12, 13, and 14 are done; Phase 8 is deferred** — see their dedicated sections above.
+- **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** — Phase 14's test suite catches regressions in the tool-call/approval state machine and memory persistence; it's not wired into CI, so this is a manual habit, not an enforced gate.
 - Recommended: have a real browser session confirm the Phase 9 notification and the Phase 10 wake-word loop actually work live — both have their storage/protocol layers verified directly, but the on-screen `Notification` firing and the live "say hey jarvis into a real mic" path weren't visually confirmed (see each phase's section for why). For Phase 10 specifically, expect to need at least one round of tuning `WAKEWORD_THRESHOLD` (`voice.py`) and `_SILENCE_RMS_THRESHOLD`/`_SILENCE_FRAMES_TO_STOP` (`main.py`) after the first live try.
 - Revisit the vector-store question if conversation summarization (Phase 7) turns out not to be enough — not decided that it will fall short, so don't add one preemptively.
 - **Phase 11 (custom "Jarvis"-only wake word)** — not started, needs training a model from scratch (synthetic speech generation + classifier training). See its section above.
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale (private mesh, per-device app install) vs. a tunnel service like Cloudflare Tunnel (one stable URL, no client app, but JWT password becomes the sole gate instead of network membership + password) — see Phase 5 section above. Don't restart this work without that conversation happening first.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Consider revisiting the Known Issue above once a stronger model is in place — re-verify chat reliability with the full 16-tool set (was 7 before Phase 3, 13 before Phase 9; Phase 10 added no new agent tools, just the `/voice/listen` WebSocket).
-- **Phases 14–17 are drafted, not started** — see their section above. Each has an open question that needs an explicit decision before implementation starts; pick one to discuss/decide, don't default an answer.
+- **Phases 15–17 are drafted, not started** — see their section above. Each has an open question that needs an explicit decision before implementation starts; pick one to discuss/decide, don't default an answer.
 - **Phase 13's frontend is stale** — the packaged static export still predates Phase 12's HUD redesign. Run `npm run build` in `frontend/` before the next `npm run dist` in `desktop/` if you want the installer to reflect the new look.

@@ -69,7 +69,7 @@ backend/
 | 13 | Always-on background service — system tray + autostart | Done |
 | 14 | Automated test suite (backend, pytest) | Done |
 | 15 | Calendar integration (CalDAV) | Planned, not started |
-| 16 | Vision/multimodal input (image upload in chat) | Planned, not started |
+| 16 | Vision/multimodal input (image upload in chat) | Done |
 | 17 | Browser-level tool — fetch + read a specific page | Planned, not started |
 
 ## Security rules
@@ -185,6 +185,18 @@ Two independent pieces landed together: a visual redesign of the login and chat 
 **Known caveat, not a bug:** `test_main.py`'s auth tests work because `auth.py`'s `get_current_user` dependency (`Depends(get_settings)`) captured the real, unpatched `config.get_settings` function object at module-import time — `isolated_db` patching the `get_settings` name doesn't change that. Token creation and verification still agree because both ultimately read the same real `.env`'s `JWT_SECRET`, not because of explicit synchronization — incidental, not designed, flagged with a comment in the test file.
 
 Run with `cd backend && pytest` — no CI runs this automatically, so it's a manual pre-commit habit.
+
+## Vision/multimodal input (Phase 16)
+
+Two pieces: `POST /chat/image` (multipart upload, attach an image in chat and ask about it) and a `screenshot` agent tool (approval-gated, same tier as `run_code`/`write_file`) so Jarvis can capture and look at the desktop itself. Both route to `ollama_vision_model` ("llava") instead of the main text model — `_resolve_model(settings, has_image=...)` in `agent.py` picks the model per-call. `tools/computer.py`'s `screenshot()` uses `mss` to grab the primary monitor and returns base64 PNG; `agent._append_tool_result` special-cases it to inject an `image_url` content block instead of literal tool-result text.
+
+**Image-attached turns omit tools entirely** — both the API-level `tools`/`tool_choice` kwargs *and* the system prompt's tool-usage instructions. The instructions text was split out of `_BASE_SYSTEM_PROMPT` into a separate `_TOOL_INSTRUCTIONS` constant, only appended when `include_tools=True`. This took two attempts to get right: dropping just the API `tools` param wasn't enough — llava kept echoing tool-call-shaped JSON as plain text instead of describing the image, because the system prompt's prose ("Use screenshot to...", "call save_fact...") was still priming it even with no `tools` schema sent. Same reasoning Phase 7's `_maybe_summarize` already applies to its own no-tools completion call.
+
+A second, unrelated confound surfaced during live testing: earlier broken test runs had caused the model to hallucinate `save_fact` calls with junk content (`greeting: hello`, `user_id: 123456`, etc.), and since facts are injected into every system prompt regardless of session, that kept confusing the model even after the prompt fix landed. Fixed by clearing the polluted facts — a data cleanup, not a code change; don't be surprised if facts look sparse going forward.
+
+**Verified live** against the real running backend with llava on CPU (~2-4 min per round-trip): with a clean session and clean facts, the model correctly describes the attached image's actual content instead of hallucinating a tool call. Description *accuracy* itself is mediocre (llava on CPU misread some details in testing) — that's model quality, not a plumbing bug.
+
+**Known related risk, not fixed:** the screenshot path drops `tools` from the API call for the round that actually sees the captured image, but the system message already in the conversation history from round 1 (built when tools were legitimately available, since the model needs them to decide to call `screenshot` in the first place) still carries the full tool-instructions text. The same hallucination class could theoretically resurface there — flagged, not reproduced or fixed.
 
 ---
 

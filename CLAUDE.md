@@ -76,7 +76,7 @@ backend/
 | 20 | Contacts — structured people records (name, email, relationship, notes) | Done |
 | 21 | Better voice — Kokoro TTS replacing Piper (higher quality, still fully local/open-source) | Done |
 | 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Done |
-| 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Planned |
+| 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Done |
 | 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Planned |
 
 ## Security rules
@@ -228,6 +228,16 @@ Two new tools in `agent.py` — `watch_screen` (approval-gated) and `clear_scree
 **`watch_screen` is approval-gated** (added to `_APPROVAL_REQUIRED`): it starts persistent background desktop surveillance, same reasoning as `screenshot`. `clear_screen_watch` is not gated — safe, non-destructive, handled inline like `cancel_reminder`.
 
 **Live vision test blocked by missing model**: `_check_screen_condition()` was verified to reach the Ollama API correctly (screenshot captured, Pillow image conversion succeeded); the call fails because no vision model (`llava`) is pulled — the same pre-existing gap as Phase 16's `screenshot` tool. `ollama pull llava` is required before screen monitoring will fire alerts in practice. Tests cover the state machine fully without a real model (fake_acompletion).
+
+## Local file search / document Q&A (Phase 23)
+
+Two new tools in `tools/document.py`, registered in `tools/__init__.py`, dispatched via the TOOLS registry — same pattern as `read_file`/`web_search`/`read_page`. Both ungated (read-only).
+
+**`search_files(query, directory=None)`**: `pathlib.rglob` + `re.search` content search across text files (`.txt .md .py .js .ts .json .yaml .yml .csv .log .xml .html .rst .toml .ini .cfg` and common code extensions). Skips files > 1 MB and excludes `.venv`, `.git`, `node_modules`, `__pycache__`, `dist`, `build` directories. Returns up to 10 matching files, up to 3 snippets per file (file path + line number + 120-char snippet). `directory` defaults to `get_settings().file_search_root` — a new `file_search_root: str = str(Path.home())` setting in `config.py`, overridable via `FILE_SEARCH_ROOT` in `.env`. Skipping PDFs is intentional — those go through `read_document`.
+
+**`read_document(path)`**: reads any file, extracting text via `pypdf` when the extension is `.pdf` (pages joined with `\n\n`), plain text read otherwise. Truncates at 8000 chars (same `_MAX_READ_CHARS` convention as `read_file`). `pypdf` is pure Python — no native extensions, works on Windows/Python 3.12.
+
+**No new test file**: per Phase 14's convention, `tools/` filesystem implementations are out of automated pytest scope. Direct verification was done via throwaway script; 39/39 existing tests pass.
 
 ---
 

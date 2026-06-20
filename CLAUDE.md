@@ -78,6 +78,7 @@ backend/
 | 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Done |
 | 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Done |
 | 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Done |
+| 25 | JARVIS holographic avatar — animated canvas orb, state-aware rings/waveform, two-column layout | Planned |
 
 ## Security rules
 

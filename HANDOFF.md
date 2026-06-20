@@ -532,6 +532,454 @@ Files: `kokoro-v1.0.onnx` (~325 MB) + `voices-v1.0.bin` (~28 MB). Both gitignore
 
 ---
 
+## Phase 25 (planned, not yet started)
+
+**JARVIS Holographic Avatar — Visual Upgrade.**
+
+The current UI has the right color palette (cyan HUD theme from Phase 12) but is still fundamentally a chat bubble interface. Phase 25 adds a canvas-based JARVIS hologram that animates in real time: rotating concentric rings, a glowing core orb, and — the key piece — a radial frequency waveform that pulses outward in sync with JARVIS's voice via the Web Audio API. The page layout shifts to two columns: the orb + HUD readouts on the left, chat messages on the right, like Tony Stark's workshop with a projection to the side while he works.
+
+Visual reference: Iron Man 2 (Perception studio design) — cyan rotating arc-reactor rings, radial audio bars radiating outward from center when JARVIS speaks, a glowing core that breathes with state changes. Not a 3D render — pure canvas 2D with the right colors and motion reads as holographic.
+
+---
+
+### Design decisions (made in advance, don't re-litigate)
+
+**No new npm packages.** Canvas API + Web Audio API are both built-in to the browser. No Three.js, no particle libraries, no audio libraries. This is a personal tool that already has a large dependency footprint from ML/Playwright; adding a rendering engine for one animation is not proportionate.
+
+**Canvas, not CSS/SVG.** The waveform needs per-frame audio data from `AnalyserNode`. Canvas `requestAnimationFrame` is the right tool; SVG/CSS can't drive this without contortions.
+
+**Two-column layout, not a stacked orb above chat.** An orb above the messages would eat ~200px of vertical space on every message view. Side-by-side gives the orb permanent real estate without hurting the chat panel. On screens < 640px the left column collapses to a slim strip (orb hidden, just status dot).
+
+**`orbState` is derived, not separate state.** It's computed from existing state — `loading`, `orbAnalyser`, `recording`, `voiceState` — so it can't get out of sync. No extra `setState` calls.
+
+**Web Audio per-playback AudioContext.** A new `AudioContext` is created each time `handleSpeak` is called and closed in `audio.onended`. This avoids the 6-context browser limit (each one lives only as long as the playback) and doesn't require a persistent context ref.
+
+**HUD status readouts are static flavor text.** "SYSTEM · ONLINE", "NEURAL LINK · ACTIVE" etc. are decorative — they don't reflect real metrics. Only the bottom readout changes with `orbState`. This is appropriate: Iron Man's workshop panels have a lot of ambient information that's atmosphere, not data.
+
+---
+
+### Files changed
+
+- `frontend/app/components/JarvisOrb.tsx` — new canvas component  
+- `frontend/app/page.tsx` — layout restructure, `handleSpeak` upgrade, `orbAnalyser` state, derived `orbState`  
+- `frontend/app/globals.css` — two new `@keyframes` for the canvas-less orb-container glow  
+
+No backend changes. No new dependencies.
+
+---
+
+### `frontend/app/components/JarvisOrb.tsx` (new)
+
+```tsx
+"use client";
+import { useEffect, useRef } from "react";
+
+type OrbState = "idle" | "thinking" | "speaking" | "listening";
+
+interface Props {
+  state: OrbState;
+  analyser: AnalyserNode | null;
+  size?: number;
+}
+
+// Five concentric rings. [radius, angularSpeed (rad/frame), dashOn, dashOff, opacity]
+// Negative speed = counter-clockwise.
+const RINGS: [number, number, number, number, number][] = [
+  [42,  0.005,  10,  6,  0.95],
+  [60, -0.003,  14, 10,  0.75],
+  [80,  0.002,   0,  0,  0.50],  // solid — used for spinning arc in "thinking"
+  [102,-0.0013, 22, 14,  0.40],
+  [122, 0.0007,  5, 38,  0.30],  // sparse dashes — outer accent ring
+];
+
+// 20 ambient particles (radius from center, start angle, angular speed, dot size, opacity)
+// Pre-computed so they don't shift on each render; generated from a fixed seed.
+const PARTICLES = Array.from({ length: 20 }, (_, i) => ({
+  r:     88 + ((i * 17) % 40),           // 88–127 px from center
+  angle: (i * 137.508 * Math.PI) / 180,  // golden-angle spread
+  speed: ((i % 2 === 0 ? 1 : -1) * (0.0002 + (i % 5) * 0.00008)),
+  size:  1 + (i % 3) * 0.5,
+  alpha: 0.25 + (i % 4) * 0.1,
+}));
+
+export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rafRef    = useRef<number>(0);
+  const tRef      = useRef(0);
+  const particleAngles = useRef(PARTICLES.map(p => p.angle));
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    // High-DPI support
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width  = size * dpr;
+    canvas.height = size * dpr;
+    canvas.style.width  = `${size}px`;
+    canvas.style.height = `${size}px`;
+
+    const ctx = canvas.getContext("2d")!;
+    ctx.scale(dpr, dpr);
+
+    const cx = size / 2;
+    const cy = size / 2;
+    const ringAngles = RINGS.map(() => 0);   // each ring's current rotation angle
+
+    // Speed multiplier per state
+    const speedMult: Record<OrbState, number> = {
+      idle:      1,
+      thinking:  3,
+      speaking:  0.6,
+      listening: 1.8,
+    };
+
+    function draw() {
+      tRef.current += 1;
+      const t = tRef.current;
+      const mult = speedMult[state];
+
+      ctx.clearRect(0, 0, size, size);
+
+      // --- ambient particles ---
+      PARTICLES.forEach((p, i) => {
+        particleAngles.current[i] += p.speed * mult;
+        const px = cx + p.r * Math.cos(particleAngles.current[i]);
+        const py = cy + p.r * Math.sin(particleAngles.current[i]);
+        ctx.beginPath();
+        ctx.arc(px, py, p.size, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(0,200,255,${p.alpha})`;
+        ctx.fill();
+      });
+
+      // --- rotating rings ---
+      RINGS.forEach(([r, speed, dashOn, dashOff, opacity], idx) => {
+        ringAngles[idx] += speed * mult;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(ringAngles[idx]);
+        ctx.strokeStyle = `rgba(0,210,255,${opacity})`;
+        ctx.lineWidth = 1;
+
+        if (state === "thinking" && idx === 2) {
+          // Ring C (solid) becomes three chasing arcs in thinking state
+          for (let k = 0; k < 3; k++) {
+            ctx.beginPath();
+            const start = (k * (2 * Math.PI / 3));
+            ctx.arc(0, 0, r, start, start + 0.5);
+            ctx.strokeStyle = `rgba(0,220,255,0.9)`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        } else if (dashOn > 0) {
+          ctx.setLineDash([dashOn, dashOff]);
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Four compass tick marks on ring D (idx 3)
+        if (idx === 3) {
+          for (let k = 0; k < 4; k++) {
+            const angle = ringAngles[idx] + (k * Math.PI / 2);
+            const inner = r - 6;
+            const outer = r + 6;
+            ctx.beginPath();
+            ctx.moveTo(cx + inner * Math.cos(angle), cy + inner * Math.sin(angle));
+            ctx.lineTo(cx + outer * Math.cos(angle), cy + outer * Math.sin(angle));
+            ctx.strokeStyle = "rgba(0,220,255,0.7)";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        }
+      });
+
+      // --- frequency / time-domain bars ---
+      if (analyser && (state === "speaking" || state === "listening")) {
+        const N = analyser.frequencyBinCount;  // fftSize / 2
+        const data = new Uint8Array(N);
+
+        if (state === "speaking") {
+          analyser.getByteFrequencyData(data);
+          const BARS = Math.min(128, N);
+          const BASE_R = RINGS[1][0];  // start at ring B radius
+          for (let i = 0; i < BARS; i++) {
+            const amp   = data[Math.floor(i * N / BARS)] / 255;
+            const angle = (i / BARS) * Math.PI * 2 - Math.PI / 2;
+            const barLen = amp * 55;
+            const bright = Math.round(50 + amp * 50);
+            ctx.beginPath();
+            ctx.moveTo(
+              cx + BASE_R * Math.cos(angle),
+              cy + BASE_R * Math.sin(angle)
+            );
+            ctx.lineTo(
+              cx + (BASE_R + barLen) * Math.cos(angle),
+              cy + (BASE_R + barLen) * Math.sin(angle)
+            );
+            ctx.strokeStyle = `hsl(185,100%,${bright}%)`;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        } else {
+          // listening: circular oscilloscope (time-domain waveform on ring A)
+          analyser.getByteTimeDomainData(data);
+          const BASE_R = RINGS[0][0];
+          ctx.beginPath();
+          for (let i = 0; i < N; i++) {
+            const amp   = (data[i] - 128) / 128;
+            const angle = (i / N) * Math.PI * 2 - Math.PI / 2;
+            const r     = BASE_R + amp * 20;
+            const x     = cx + r * Math.cos(angle);
+            const y     = cy + r * Math.sin(angle);
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = "rgba(255,180,0,0.85)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+
+      // --- core orb ---
+      const pulse = state === "thinking"
+        ? 1 + 0.18 * Math.sin(t * 0.12)
+        : state === "speaking"
+        ? 1 + 0.08 * Math.sin(t * 0.04)
+        : 1 + 0.06 * Math.sin(t * 0.018);  // idle breathe
+
+      const coreR = 18 * pulse;
+      const grad  = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 3);
+      grad.addColorStop(0,   `rgba(180,240,255,${state === "speaking" ? 0.95 : 0.85})`);
+      grad.addColorStop(0.3, `rgba(0,200,255,0.55)`);
+      grad.addColorStop(0.7, `rgba(0,180,255,0.15)`);
+      grad.addColorStop(1,   "transparent");
+      ctx.beginPath();
+      ctx.arc(cx, cy, coreR * 3, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // crosshair at center
+      const CH = 6;
+      ctx.strokeStyle = "rgba(0,220,255,0.7)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - CH, cy); ctx.lineTo(cx + CH, cy);
+      ctx.moveTo(cx, cy - CH); ctx.lineTo(cx, cy + CH);
+      ctx.stroke();
+
+      rafRef.current = requestAnimationFrame(draw);
+    }
+
+    rafRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafRef.current);
+  // Re-run the effect when state or analyser changes so `draw` closes over the latest values.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, analyser, size]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ imageRendering: "pixelated" }}
+      className="block"
+    />
+  );
+}
+```
+
+---
+
+### `frontend/app/page.tsx` changes
+
+**1. Import JarvisOrb:**
+```tsx
+import JarvisOrb from "@/app/components/JarvisOrb";
+```
+
+**2. Add `orbAnalyser` state** (after `voiceState`):
+```tsx
+const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
+```
+
+**3. Derive `orbState`** (as a const, not state — put it just before the `return`):
+```tsx
+const orbState: "idle" | "thinking" | "speaking" | "listening" =
+  loading           ? "thinking"
+  : orbAnalyser !== null ? "speaking"
+  : (recording || voiceState === "awake") ? "listening"
+  : "idle";
+```
+
+**4. Replace `handleSpeak`** — wire Web Audio API:
+```tsx
+async function handleSpeak(text: string) {
+  if (!token) return;
+  try {
+    const blob = await synthesizeSpeech(text, token);
+    const url  = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+
+    // Web Audio pipeline: HTMLAudioElement → analyser → speakers
+    const audioCtx = new AudioContext();
+    await audioCtx.resume();   // needed if context starts suspended (Chrome autoplay policy)
+    const source  = audioCtx.createMediaElementSource(audio);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;    // 128 frequency bins — enough for 128 radial bars
+    source.connect(analyser);
+    analyser.connect(audioCtx.destination);
+
+    setOrbAnalyser(analyser);
+    audio.onended = () => {
+      URL.revokeObjectURL(url);
+      setOrbAnalyser(null);
+      audioCtx.close();
+    };
+    await audio.play();
+  } catch {
+    setMessages((prev) => [
+      ...prev,
+      { role: "jarvis", text: "Error generating speech.", time: Date.now() },
+    ]);
+  }
+}
+```
+
+**5. Replace the entire JSX `return`** with the two-column layout:
+
+The outer shell stays `flex flex-col h-full`. The new piece is between `<header>` and the voice console: a `flex-1 flex overflow-hidden` row containing the left orb panel and the right messages panel.
+
+```tsx
+return (
+  <div className="flex flex-col h-full bg-gray-950 text-gray-100 font-hudmono">
+    {/* Header */}
+    <header className="hud-corner glow-border flex items-center justify-between px-4 py-3 bg-gray-900/60 border border-cyan-900/40 shrink-0">
+      <span className="font-orbitron glow-text text-base tracking-widest text-cyan-400">JARVIS</span>
+      <button
+        onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+        className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
+      >
+        sign out
+      </button>
+    </header>
+
+    {/* Main — two columns */}
+    <div className="flex-1 flex overflow-hidden">
+
+      {/* Left: orb + HUD readouts */}
+      <div className="hidden sm:flex flex-col items-center justify-start pt-6 pb-4 px-3 w-[220px] shrink-0 border-r border-cyan-900/30 gap-4">
+        <JarvisOrb state={orbState} analyser={orbAnalyser} size={180} />
+
+        {/* Static HUD readouts */}
+        <div className="w-full font-hudmono text-[10px] tracking-wide space-y-1.5 px-1">
+          <HudRow label="SYSTEM"      value="ONLINE"   color="cyan"  />
+          <HudRow label="NEURAL LINK" value="ACTIVE"   color="cyan"  />
+          <HudRow label="NETWORK"     value="SECURE"   color="cyan"  />
+          <HudRow label="AUDIO"       value="READY"    color="cyan"  />
+          <div className="border-t border-cyan-900/40 pt-1.5">
+            <HudRow
+              label="STATUS"
+              value={
+                orbState === "thinking" ? "PROCESSING"
+                : orbState === "speaking" ? "TRANSMITTING"
+                : orbState === "listening" ? "LISTENING"
+                : "NOMINAL"
+              }
+              color={orbState === "idle" ? "green" : "amber"}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Right: messages */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        {messages.length === 0 && (
+          <p className="text-center text-gray-600 text-sm mt-20 uppercase tracking-wide">Awaiting input, sir.</p>
+        )}
+        {/* ...existing messages JSX unchanged... */}
+        {/* ...existing loading dots JSX unchanged... */}
+        {/* ...existing pendingApproval JSX unchanged... */}
+        <div ref={bottomRef} />
+      </div>
+
+    </div>{/* end main row */}
+
+    {/* Voice console — unchanged */}
+    {/* Attached image preview — unchanged */}
+    {/* Input form — unchanged */}
+  </div>
+);
+```
+
+**`HudRow`** — a small helper component, define it in the same file above `ChatPage`:
+```tsx
+function HudRow({ label, value, color }: { label: string; value: string; color: "cyan" | "amber" | "green" }) {
+  const colorClass = color === "amber" ? "text-amber-400" : color === "green" ? "text-emerald-400" : "text-cyan-400";
+  return (
+    <div className="flex justify-between items-center">
+      <span className="text-gray-500">{label}</span>
+      <span className={`${colorClass} font-medium`}>{value}</span>
+    </div>
+  );
+}
+```
+
+---
+
+### `frontend/app/globals.css` additions
+
+Add after the existing `.voice-dot-awake` rule:
+
+```css
+/* Phase 25 — orb container ambient glow pulse */
+@keyframes orb-glow-idle {
+  0%, 100% { box-shadow: 0 0 18px rgba(0, 210, 255, 0.08); }
+  50%       { box-shadow: 0 0 32px rgba(0, 210, 255, 0.18); }
+}
+
+@keyframes orb-glow-active {
+  0%, 100% { box-shadow: 0 0 24px rgba(0, 210, 255, 0.2); }
+  50%       { box-shadow: 0 0 48px rgba(0, 210, 255, 0.45); }
+}
+```
+
+These are applied inline via `className` on the `<JarvisOrb>`'s wrapper `<div>` in `page.tsx`:
+```tsx
+<div className={orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}>
+  <JarvisOrb ... />
+</div>
+```
+
+(Add `orb-glow-idle` and `orb-glow-active` as utility classes using those keyframes — or just use Tailwind's arbitrary `[animation:...]` syntax to keep it all in-file without CSS additions. Either approach works; CSS file is cleaner.)
+
+---
+
+### Verification
+
+1. `npx tsc --noEmit` in `frontend/` — must pass with no errors.
+2. `npm run dev` — chat page loads, two-column layout visible.
+3. Idle state: rings rotate at different speeds and directions, particles drift between them, core breathes slowly.
+4. Send a message: rings speed up (thinking), then return when reply arrives.
+5. Click "play" on a Jarvis reply: radial bars pulse outward in sync with Kokoro TTS audio. Verify via browser DevTools audio graph (optional) or by ear.
+6. Push-to-talk: circular oscilloscope waveform appears on ring A while recording.
+7. On a narrow window (< 640px): left column hides cleanly, chat fills full width.
+8. No memory leak: open DevTools Performance tab, trigger 5 TTS plays, confirm AudioContext count stays at ≤1 open at a time (each closes in `onended`).
+
+---
+
+### Commit
+
+Single commit: `feat: Phase 25 — JARVIS holographic avatar (canvas orb, state-aware rings, audio waveform, two-column layout)`
+
+---
+
 ## Phase 12 — UI Redesign + Tool-Use Transparency
 
 Two independent pieces, built together: a visual theme overhaul of the login/chat screens, and showing which tools fired behind each reply.

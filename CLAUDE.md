@@ -75,7 +75,7 @@ backend/
 | 19 | Notes system — longer-form titled notes (meeting notes, ideas, reference material) | Done |
 | 20 | Contacts — structured people records (name, email, relationship, notes) | Done |
 | 21 | Better voice — Kokoro TTS replacing Piper (higher quality, still fully local/open-source) | Done |
-| 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Planned |
+| 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Done |
 | 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Planned |
 | 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Planned |
 
@@ -212,6 +212,22 @@ A second, unrelated confound surfaced during live testing: earlier broken test r
 Because it's ungated and the URL is model-chosen, `_is_safe_url` rejects non-http(s) schemes and resolves the hostname to refuse loopback/private/link-local targets (e.g. `localhost`, `127.0.0.1`) before fetching — a boundary check on a new network-facing input source, not speculative hardening.
 
 **Verified directly** (bypassing the LLM, per the project's standard convention): a real fetch against `https://example.com` returned actual page text; `http://localhost:8000/health` was correctly refused. **Live end-to-end through chat reproduced the existing Known Issue** (`llama3.1:8b`'s unreliable tool-call judgment, documented in `HANDOFF.md`) rather than a new bug — asked twice, including once naming `read_page` explicitly, and the model called `web_search` three times both times instead, exhausting the round budget. The tool itself works; getting the *current* text model to reliably choose it is the same pre-existing, already-accepted limitation every other tool added since Phase 3 has run into.
+
+## Screen monitoring (Phase 22)
+
+Two new tools in `agent.py` — `watch_screen` (approval-gated) and `clear_screen_watch` (inline, ungated) — plus a background asyncio loop started from `main.py`'s `lifespan()`.
+
+**`_SCREEN_WATCH`**: module-level `dict | None` in `agent.py` storing `{condition, interval_seconds, last_checked}`. One watch at a time, in-memory only (lost on backend restart — same accepted limitation as `_PENDING`). `_set_screen_watch()` wraps the single `global` assignment so the SyntaxError from multiple `global` declarations in different branches is avoided.
+
+**`_screen_monitor_loop()`**: asyncio coroutine that sleeps 10s between ticks, checks whether enough time has elapsed since `last_checked`, then captures a screenshot via `tools.computer.screenshot` and calls `_check_screen_condition()` (a direct `litellm.acompletion()` call with the vision model, same `_resolve_model(settings, has_image=True)` path Phase 16 uses). On a YES answer it clears the watch and fires `memory.create_reminder()` with `fire_at=datetime.now().isoformat()` — the existing `/reminders/due` polling loop delivers the alert with zero new endpoints or frontend changes.
+
+**Minimum 300s interval** — hard floor enforced in both `_describe_action()` (so the approval prompt shows the real value) and `_run_tool()`. Vision on CPU takes 2–4 min; a shorter interval would queue up checks faster than they complete.
+
+**One-shot semantics**: the watch fires once, then clears itself. The user sets another watch explicitly if they want continued monitoring — no repeated-alert complexity.
+
+**`watch_screen` is approval-gated** (added to `_APPROVAL_REQUIRED`): it starts persistent background desktop surveillance, same reasoning as `screenshot`. `clear_screen_watch` is not gated — safe, non-destructive, handled inline like `cancel_reminder`.
+
+**Live vision test blocked by missing model**: `_check_screen_condition()` was verified to reach the Ollama API correctly (screenshot captured, Pillow image conversion succeeded); the call fails because no vision model (`llava`) is pulled — the same pre-existing gap as Phase 16's `screenshot` tool. `ollama pull llava` is required before screen monitoring will fire alerts in practice. Tests cover the state machine fully without a real model (fake_acompletion).
 
 ---
 

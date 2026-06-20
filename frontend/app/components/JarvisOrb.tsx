@@ -1,0 +1,213 @@
+"use client";
+import { useEffect, useRef } from "react";
+
+type OrbState = "idle" | "thinking" | "speaking" | "listening";
+
+interface Props {
+  state: OrbState;
+  analyser: AnalyserNode | null;
+  size?: number;
+}
+
+// [radius, angularSpeed (rad/frame), dashOn, dashOff, opacity]
+// Negative speed = counter-clockwise.
+const RINGS: [number, number, number, number, number][] = [
+  [ 42,  0.005,  10,  6,  0.95],  // A — inner dashed, CW
+  [ 60, -0.003,  14, 10,  0.75],  // B — dashed, CCW; base radius for freq bars
+  [ 80,  0.002,   0,  0,  0.50],  // C — solid; chasing arcs in "thinking"
+  [102, -0.0013, 22, 14,  0.40],  // D — compass ticks
+  [122,  0.0007,  5, 38,  0.30],  // E — sparse outer accent
+];
+
+// 20 ambient particles, pre-computed so they don't shift between renders.
+// Golden-angle spread ensures even distribution without clumping.
+const PARTICLES = Array.from({ length: 20 }, (_, i) => ({
+  r:     88 + ((i * 17) % 40),
+  angle: (i * 137.508 * Math.PI) / 180,
+  speed: ((i % 2 === 0 ? 1 : -1) * (0.0002 + (i % 5) * 0.00008)),
+  size:  1 + (i % 3) * 0.5,
+  alpha: 0.25 + (i % 4) * 0.1,
+}));
+
+const SPEED: Record<OrbState, number> = {
+  idle:      1,
+  thinking:  3,
+  speaking:  0.6,
+  listening: 1.8,
+};
+
+export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
+  const canvasRef       = useRef<HTMLCanvasElement>(null);
+  const rafRef          = useRef<number>(0);
+  const tRef            = useRef(0);
+  const ringAngles      = useRef(RINGS.map(() => 0));
+  const particleAngles  = useRef(PARTICLES.map((p) => p.angle));
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width  = size * dpr;
+    canvas.height = size * dpr;
+    canvas.style.width  = `${size}px`;
+    canvas.style.height = `${size}px`;
+
+    const ctx = canvas.getContext("2d")!;
+    ctx.scale(dpr, dpr);
+
+    const cx = size / 2;
+    const cy = size / 2;
+
+    function draw() {
+      tRef.current += 1;
+      const t    = tRef.current;
+      const mult = SPEED[state];
+
+      ctx.clearRect(0, 0, size, size);
+
+      // — particles —
+      PARTICLES.forEach((p, i) => {
+        particleAngles.current[i] += p.speed * mult;
+        const px = cx + p.r * Math.cos(particleAngles.current[i]);
+        const py = cy + p.r * Math.sin(particleAngles.current[i]);
+        ctx.beginPath();
+        ctx.arc(px, py, p.size, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(0,200,255,${p.alpha})`;
+        ctx.fill();
+      });
+
+      // — rings —
+      RINGS.forEach(([r, speed, dashOn, dashOff, opacity], idx) => {
+        ringAngles.current[idx] += speed * mult;
+        const angle = ringAngles.current[idx];
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+
+        if (state === "thinking" && idx === 2) {
+          // Ring C: three chasing arcs instead of solid circle
+          for (let k = 0; k < 3; k++) {
+            const start = k * ((2 * Math.PI) / 3);
+            ctx.beginPath();
+            ctx.arc(0, 0, r, start, start + 0.5);
+            ctx.strokeStyle = "rgba(0,220,255,0.9)";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        } else if (dashOn > 0) {
+          ctx.setLineDash([dashOn, dashOff]);
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(0,210,255,${opacity})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(0,210,255,${opacity})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Compass tick marks on ring D (idx 3)
+        if (idx === 3) {
+          for (let k = 0; k < 4; k++) {
+            const a     = angle + (k * Math.PI) / 2;
+            const inner = r - 6;
+            const outer = r + 6;
+            ctx.beginPath();
+            ctx.moveTo(cx + inner * Math.cos(a), cy + inner * Math.sin(a));
+            ctx.lineTo(cx + outer * Math.cos(a), cy + outer * Math.sin(a));
+            ctx.strokeStyle = "rgba(0,220,255,0.7)";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        }
+      });
+
+      // — frequency / time-domain bars —
+      if (analyser && (state === "speaking" || state === "listening")) {
+        const N    = analyser.frequencyBinCount;
+        const data = new Uint8Array(N);
+
+        if (state === "speaking") {
+          analyser.getByteFrequencyData(data);
+          const BARS   = Math.min(128, N);
+          const BASE_R = RINGS[1][0];
+          for (let i = 0; i < BARS; i++) {
+            const amp    = data[Math.floor((i * N) / BARS)] / 255;
+            const a      = (i / BARS) * Math.PI * 2 - Math.PI / 2;
+            const barLen = amp * 55;
+            const bright = Math.round(50 + amp * 50);
+            ctx.beginPath();
+            ctx.moveTo(cx + BASE_R * Math.cos(a), cy + BASE_R * Math.sin(a));
+            ctx.lineTo(cx + (BASE_R + barLen) * Math.cos(a), cy + (BASE_R + barLen) * Math.sin(a));
+            ctx.strokeStyle = `hsl(185,100%,${bright}%)`;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        } else {
+          // Circular oscilloscope on ring A
+          analyser.getByteTimeDomainData(data);
+          const BASE_R = RINGS[0][0];
+          ctx.beginPath();
+          for (let i = 0; i < N; i++) {
+            const amp = (data[i] - 128) / 128;
+            const a   = (i / N) * Math.PI * 2 - Math.PI / 2;
+            const r   = BASE_R + amp * 20;
+            const x   = cx + r * Math.cos(a);
+            const y   = cy + r * Math.sin(a);
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = "rgba(255,180,0,0.85)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+
+      // — core orb —
+      const pulse =
+        state === "thinking"
+          ? 1 + 0.18 * Math.sin(t * 0.12)
+          : state === "speaking"
+          ? 1 + 0.08 * Math.sin(t * 0.04)
+          : 1 + 0.06 * Math.sin(t * 0.018);
+
+      const coreR  = 18 * pulse;
+      const coreAlpha = state === "speaking" ? 0.95 : 0.85;
+      const grad   = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 3);
+      grad.addColorStop(0,   `rgba(180,240,255,${coreAlpha})`);
+      grad.addColorStop(0.3, "rgba(0,200,255,0.55)");
+      grad.addColorStop(0.7, "rgba(0,180,255,0.15)");
+      grad.addColorStop(1,   "transparent");
+      ctx.beginPath();
+      ctx.arc(cx, cy, coreR * 3, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // — crosshair —
+      const CH = 6;
+      ctx.strokeStyle = "rgba(0,220,255,0.7)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - CH, cy); ctx.lineTo(cx + CH, cy);
+      ctx.moveTo(cx, cy - CH); ctx.lineTo(cx, cy + CH);
+      ctx.stroke();
+
+      rafRef.current = requestAnimationFrame(draw);
+    }
+
+    rafRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafRef.current);
+    // Ring angles persist in refs across effect restarts — no visual jump on state change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, analyser, size]);
+
+  return <canvas ref={canvasRef} className="block" />;
+}

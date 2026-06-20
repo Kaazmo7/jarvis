@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiBase, approveAction, ChatResponse, getDueReminders, sendMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import JarvisOrb from "@/app/components/JarvisOrb";
 
 const REMINDER_POLL_MS = 30000;
 const DEFAULT_IMAGE_PROMPT = "What's in this image?";
@@ -29,6 +30,16 @@ const VOICE_DOT_CLASS: Record<VoiceState, string> = {
 
 function formatTime(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function HudRow({ label, value, color }: { label: string; value: string; color: "cyan" | "amber" | "green" }) {
+  const cls = color === "amber" ? "text-amber-400" : color === "green" ? "text-emerald-400" : "text-cyan-400";
+  return (
+    <div className="flex justify-between items-center">
+      <span className="text-gray-500">{label}</span>
+      <span className={`${cls} font-medium`}>{value}</span>
+    </div>
+  );
 }
 
 function MicIcon() {
@@ -83,6 +94,8 @@ export default function ChatPage() {
   const [alwaysListening, setAlwaysListening] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
+  const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
+
   const attachedImagePreviewUrl = useMemo(
     () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
     [attachedImage]
@@ -92,6 +105,7 @@ export default function ChatPage() {
       if (attachedImagePreviewUrl) URL.revokeObjectURL(attachedImagePreviewUrl);
     };
   }, [attachedImagePreviewUrl]);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -282,12 +296,31 @@ export default function ChatPage() {
     if (!token) return;
     try {
       const blob = await synthesizeSpeech(text, token);
-      const url = URL.createObjectURL(blob);
+      const url  = URL.createObjectURL(blob);
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
+
+      // Route TTS audio through Web Audio API so the orb can visualise it.
+      const audioCtx = new AudioContext();
+      await audioCtx.resume();
+      const source   = audioCtx.createMediaElementSource(audio);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;  // 128 frequency bins — enough for 128 radial bars
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+
+      setOrbAnalyser(analyser);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        setOrbAnalyser(null);
+        audioCtx.close();
+      };
       await audio.play();
     } catch {
-      setMessages((prev) => [...prev, { role: "jarvis", text: "Error generating speech.", time: Date.now() }]);
+      setOrbAnalyser(null);
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Error generating speech.", time: Date.now() },
+      ]);
     }
   }
 
@@ -360,6 +393,13 @@ export default function ChatPage() {
 
   useEffect(() => stopAlwaysListening, []);
 
+  // Derive orb animation state from existing state — no extra setState needed.
+  const orbState: "idle" | "thinking" | "speaking" | "listening" =
+    loading               ? "thinking"
+    : orbAnalyser !== null  ? "speaking"
+    : (recording || voiceState === "awake") ? "listening"
+    : "idle";
+
   if (!token) return null;
 
   return (
@@ -375,89 +415,119 @@ export default function ChatPage() {
         </button>
       </header>
 
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-        {messages.length === 0 && (
-          <p className="text-center text-gray-600 text-sm mt-20 uppercase tracking-wide">Awaiting input, sir.</p>
-        )}
-        {messages.map((msg, i) => (
-          <div key={i} className={`flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-            <div className={`max-w-[75%] flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
-              <div
-                className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
-                  msg.role === "user"
-                    ? "bg-cyan-600 text-white rounded-br-sm"
-                    : "bg-gray-800/90 border border-cyan-900/30 text-gray-100 rounded-bl-sm"
-                }`}
-              >
-                {msg.imageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={msg.imageUrl} alt="Attached" className="rounded-lg mb-1.5 max-h-48 object-contain" />
-                )}
-                {msg.text}
-              </div>
-              <div className="flex items-center gap-2 mt-1 px-1">
-                <span className="text-[10px] text-gray-600">{formatTime(msg.time)}</span>
-                {msg.tools && msg.tools.length > 0 && (
-                  <span className="flex gap-1">
-                    {msg.tools.map((tool, j) => (
-                      <span
-                        key={j}
-                        className="text-[10px] text-cyan-500/80 bg-cyan-950/50 border border-cyan-900/40 rounded px-1.5 py-0.5"
-                      >
-                        ⚙ {tool}
-                      </span>
-                    ))}
-                  </span>
-                )}
-              </div>
-            </div>
-            {msg.role === "jarvis" && (
-              <button
-                onClick={() => handleSpeak(msg.text)}
-                className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer shrink-0 pb-1.5"
-              >
-                play
-              </button>
-            )}
+      {/* Main — two columns */}
+      <div className="flex-1 flex overflow-hidden">
+
+        {/* Left: orb + HUD readouts */}
+        <div className="hidden sm:flex flex-col items-center justify-start pt-6 pb-4 px-3 w-[220px] shrink-0 border-r border-cyan-900/30 gap-4">
+          <div className={orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}>
+            <JarvisOrb state={orbState} analyser={orbAnalyser} size={180} />
           </div>
-        ))}
-        {loading && (
-          <div className="flex justify-start">
-            <div className="bg-gray-800/90 border border-cyan-900/30 rounded-2xl rounded-bl-sm px-4 py-2.5 flex gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening" />
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.2s]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.4s]" />
+          <div className="w-full font-hudmono text-[10px] tracking-wide space-y-1.5 px-1">
+            <HudRow label="SYSTEM"      value="ONLINE"  color="cyan" />
+            <HudRow label="NEURAL LINK" value="ACTIVE"  color="cyan" />
+            <HudRow label="NETWORK"     value="SECURE"  color="cyan" />
+            <HudRow label="AUDIO"       value="READY"   color="cyan" />
+            <div className="border-t border-cyan-900/40 pt-1.5">
+              <HudRow
+                label="STATUS"
+                value={
+                  orbState === "thinking"  ? "PROCESSING"
+                  : orbState === "speaking"  ? "TRANSMITTING"
+                  : orbState === "listening" ? "LISTENING"
+                  : "NOMINAL"
+                }
+                color={orbState === "idle" ? "green" : "amber"}
+              />
             </div>
           </div>
-        )}
-        {pendingApproval && (
-          <div className="flex justify-start">
-            <div className="hud-corner max-w-[75%] bg-amber-950/80 border border-amber-700/60 px-4 py-3 text-sm">
-              <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
-                {pendingApproval.description}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => handleApproval(true)}
-                  disabled={loading}
-                  className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer uppercase tracking-wide"
+        </div>
+
+        {/* Right: messages */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+          {messages.length === 0 && (
+            <p className="text-center text-gray-600 text-sm mt-20 uppercase tracking-wide">Awaiting input, sir.</p>
+          )}
+          {messages.map((msg, i) => (
+            <div key={i} className={`flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+              <div className={`max-w-[75%] flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
+                <div
+                  className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                    msg.role === "user"
+                      ? "bg-cyan-600 text-white rounded-br-sm"
+                      : "bg-gray-800/90 border border-cyan-900/30 text-gray-100 rounded-bl-sm"
+                  }`}
                 >
-                  Approve
-                </button>
+                  {msg.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={msg.imageUrl} alt="Attached" className="rounded-lg mb-1.5 max-h-48 object-contain" />
+                  )}
+                  {msg.text}
+                </div>
+                <div className="flex items-center gap-2 mt-1 px-1">
+                  <span className="text-[10px] text-gray-600">{formatTime(msg.time)}</span>
+                  {msg.tools && msg.tools.length > 0 && (
+                    <span className="flex gap-1">
+                      {msg.tools.map((tool, j) => (
+                        <span
+                          key={j}
+                          className="text-[10px] text-cyan-500/80 bg-cyan-950/50 border border-cyan-900/40 rounded px-1.5 py-0.5"
+                        >
+                          ⚙ {tool}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {msg.role === "jarvis" && (
                 <button
-                  onClick={() => handleApproval(false)}
-                  disabled={loading}
-                  className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer uppercase tracking-wide"
+                  onClick={() => handleSpeak(msg.text)}
+                  className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer shrink-0 pb-1.5"
                 >
-                  Deny
+                  play
                 </button>
+              )}
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="bg-gray-800/90 border border-cyan-900/30 rounded-2xl rounded-bl-sm px-4 py-2.5 flex gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening" />
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.2s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.4s]" />
               </div>
             </div>
-          </div>
-        )}
-        <div ref={bottomRef} />
-      </div>
+          )}
+          {pendingApproval && (
+            <div className="flex justify-start">
+              <div className="hud-corner max-w-[75%] bg-amber-950/80 border border-amber-700/60 px-4 py-3 text-sm">
+                <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
+                  {pendingApproval.description}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => handleApproval(true)}
+                    disabled={loading}
+                    className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer uppercase tracking-wide"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    onClick={() => handleApproval(false)}
+                    disabled={loading}
+                    className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer uppercase tracking-wide"
+                  >
+                    Deny
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+      </div>{/* end main row */}
 
       {/* Voice console */}
       <div className="hud-corner mx-4 mb-2 px-3 py-2 bg-gray-900/50 border border-cyan-900/30 flex items-center gap-3 shrink-0">

@@ -54,3 +54,16 @@ body {
 .voice-dot-awake {
   animation: hud-pulse-fast 0.9s ease-in-out infinite;
 }
+
+@keyframes orb-glow-idle {
+  0%, 100% { box-shadow: 0 0 18px rgba(0,210,255,0.08); }
+  50%       { box-shadow: 0 0 32px rgba(0,210,255,0.18); }
+}
+
+@keyframes orb-glow-active {
+  0%, 100% { box-shadow: 0 0 24px rgba(0,210,255,0.2); }
+  50%       { box-shadow: 0 0 48px rgba(0,210,255,0.45); }
+}
+
+.orb-glow-idle   { animation: orb-glow-idle   3s ease-in-out infinite; }
+.orb-glow-active { animation: orb-glow-active 1s ease-in-out infinite; }

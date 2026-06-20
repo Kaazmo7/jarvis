@@ -64,7 +64,11 @@ _TOOL_INSTRUCTIONS = (
     "Use watch_screen(condition, interval_seconds) to periodically check the screen and fire an "
     "alert notification when a condition is met (minimum 300s interval, one-shot); use "
     "clear_screen_watch() to cancel an active watch without firing. Both require user approval "
-    "to start."
+    "to start. "
+    "Use search_files(query, directory) to search local text files for a keyword or phrase "
+    "(directory is optional, defaults to the configured search root). "
+    "Use read_document(path) to read the full text of a local document including PDFs — "
+    "prefer it over read_file when the file might be a PDF or you need text extraction."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -106,6 +110,43 @@ _TOOLS = [
                     "url": {"type": "string", "description": "The URL to fetch"},
                 },
                 "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": (
+                "Search the content of local text files for a keyword or phrase. "
+                "Returns matching file paths and line snippets. "
+                "directory defaults to the configured search root if omitted."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Keyword or phrase to search for"},
+                    "directory": {"type": "string", "description": "Directory to search (optional)"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_document",
+            "description": (
+                "Read the full text of a local document at an absolute path. "
+                "Supports PDFs (text extraction) and all plain-text files. "
+                "Prefer this over read_file when the file may be a PDF."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute path to the file"},
+                },
+                "required": ["path"],
             },
         },
     },

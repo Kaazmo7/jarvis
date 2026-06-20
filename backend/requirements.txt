@@ -49,3 +49,6 @@ icalendar>=6.0.0
 
 # Phase 21 — Better voice (Kokoro TTS)
 kokoro-onnx>=0.5.0
+
+# Phase 23 — Local file search / document Q&A
+pypdf>=4.0.0

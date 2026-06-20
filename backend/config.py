@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     calendar_password: str = ""
     calendar_port: int = 5232  # Radicale's conventional default
 
+    # Phase 23 — Local file search
+    file_search_root: str = str(Path.home())
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -68,7 +68,12 @@ _TOOL_INSTRUCTIONS = (
     "Use search_files(query, directory) to search local text files for a keyword or phrase "
     "(directory is optional, defaults to the configured search root). "
     "Use read_document(path) to read the full text of a local document including PDFs — "
-    "prefer it over read_file when the file might be a PDF or you need text extraction."
+    "prefer it over read_file when the file might be a PDF or you need text extraction. "
+    "Use browser_navigate(url) to open a page in a browser, browser_click(selector) to click an "
+    "element, browser_fill(selector, value) to type into an input, browser_submit() to submit the "
+    "current form, browser_get_text() to read the current page's text, and browser_close() to "
+    "close the session. Use CSS selectors (e.g. '#id', 'input[name=\"q\"]', "
+    "'button[type=\"submit\"]'). All browser actions except browser_close require user approval."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -78,7 +83,10 @@ _PROVIDER_MODELS: dict[str, str] = {
 }
 
 # Tools that mutate state or execute code/commands — gated behind user approval.
-_APPROVAL_REQUIRED = {"run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen"}
+_APPROVAL_REQUIRED = {
+    "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
+    "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
+}
 
 _TOOLS = [
     {
@@ -148,6 +156,73 @@ _TOOLS = [
                 },
                 "required": ["path"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_navigate",
+            "description": "Open a URL in a browser window. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "The URL to navigate to"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_click",
+            "description": "Click an element on the current page using a CSS selector. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "selector": {"type": "string", "description": "CSS selector for the element to click"},
+                },
+                "required": ["selector"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_fill",
+            "description": "Fill a text input on the current page. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "selector": {"type": "string", "description": "CSS selector for the input field"},
+                    "value": {"type": "string", "description": "Text to fill in"},
+                },
+                "required": ["selector", "value"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_submit",
+            "description": "Submit the current form by pressing Enter. Requires user approval.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_get_text",
+            "description": "Get the visible text content of the current browser page. Requires user approval.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_close",
+            "description": "Close the browser session.",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {
@@ -732,6 +807,16 @@ def _describe_action(name: str, args: dict) -> str:
     if name == "watch_screen":
         interval = max(300, args.get("interval_seconds", 300))
         return f"Start screen monitoring: check every {interval}s for: {args.get('condition')}"
+    if name == "browser_navigate":
+        return f"Navigate browser to: {args.get('url')}"
+    if name == "browser_click":
+        return f"Click browser element: {args.get('selector')}"
+    if name == "browser_fill":
+        return f"Fill browser input '{args.get('selector')}' with a value"
+    if name == "browser_submit":
+        return "Submit current browser form (press Enter)"
+    if name == "browser_get_text":
+        return "Get text content of current browser page"
     return f"Run {name} with {args}"
 
 

@@ -74,3 +74,12 @@ async def test_watch_screen_requires_approval(fake_acompletion):
     assert result.approval is not None
     assert "build finished" in result.approval.description
     assert agent._SCREEN_WATCH is None  # not set until approved
+
+
+async def test_browser_navigate_requires_approval(fake_acompletion):
+    fake_acompletion.responses.append(
+        make_tool_call_response("browser_navigate", {"url": "https://example.com"}, call_id="call_1")
+    )
+    result = await agent.chat("Go to example.com", session_id="test-session")
+    assert result.approval is not None
+    assert "example.com" in result.approval.description

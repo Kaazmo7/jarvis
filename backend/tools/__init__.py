@@ -1,6 +1,10 @@
 from typing import Callable
 
 from tools.browser import read_page
+from tools.browser_automation import (
+    browser_click, browser_close, browser_fill,
+    browser_get_text, browser_navigate, browser_submit,
+)
 from tools.calendar import cancel_event, create_event, list_events
 from tools.computer import list_dir, open_app, read_file, run_code, run_shell, screenshot, write_file
 from tools.document import read_document, search_files
@@ -14,6 +18,12 @@ TOOLS: dict[str, Callable] = {
     "read_page": read_page,
     "search_files": search_files,
     "read_document": read_document,
+    "browser_navigate": browser_navigate,
+    "browser_click": browser_click,
+    "browser_fill": browser_fill,
+    "browser_submit": browser_submit,
+    "browser_get_text": browser_get_text,
+    "browser_close": browser_close,
     "list_inbox": list_inbox,
     "read_email": read_email,
     "draft_email": draft_email,

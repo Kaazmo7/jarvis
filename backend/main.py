@@ -111,7 +111,15 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 print(f"WARNING: Could not ensure Jarvis calendar: {e}")
 
+    app.state.screen_monitor = agent.start_screen_monitor()
+
     yield
+
+    app.state.screen_monitor.cancel()
+    try:
+        await app.state.screen_monitor
+    except asyncio.CancelledError:
+        pass
 
     if app.state.radicale is not None:
         app.state.radicale.terminate()

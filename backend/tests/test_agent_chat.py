@@ -89,3 +89,12 @@ async def test_chat_with_image_builds_multimodal_content_and_uses_vision_model(f
         {"type": "text", "text": "what's this?"},
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,ZmFrZQ=="}},
     ]
+
+
+async def test_clear_screen_watch_runs_inline(fake_acompletion):
+    agent._SCREEN_WATCH = {"condition": "build done", "interval_seconds": 300, "last_checked": 0.0}
+    fake_acompletion.responses.append(make_tool_call_response("clear_screen_watch", {}, call_id="call_1"))
+    fake_acompletion.responses.append(make_text_response("Watch cancelled, sir."))
+    result = await agent.chat("Cancel the watch", session_id="test-session")
+    assert agent._SCREEN_WATCH is None
+    assert result.reply == "Watch cancelled, sir."

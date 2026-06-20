@@ -64,3 +64,13 @@ async def test_approval_denied_does_not_run_tool(fake_acompletion, monkeypatch):
 async def test_resolve_approval_unknown_id_raises():
     with pytest.raises(ValueError):
         await agent.resolve_approval("not-a-real-id", approved=True)
+
+
+async def test_watch_screen_requires_approval(fake_acompletion):
+    fake_acompletion.responses.append(
+        make_tool_call_response("watch_screen", {"condition": "build finished", "interval_seconds": 300}, call_id="call_1")
+    )
+    result = await agent.chat("Watch for build", session_id="test-session")
+    assert result.approval is not None
+    assert "build finished" in result.approval.description
+    assert agent._SCREEN_WATCH is None  # not set until approved

@@ -1,5 +1,7 @@
+import asyncio
 import json
 import os
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -58,7 +60,11 @@ _TOOL_INSTRUCTIONS = (
     "remove one. "
     "Use create_contact to save a person's details (name, email, phone, relationship, notes — "
     "all optional except name); list_contacts to see all contacts; get_contact to see full "
-    "details for one person; update_contact to change specific fields; delete_contact to remove one."
+    "details for one person; update_contact to change specific fields; delete_contact to remove one. "
+    "Use watch_screen(condition, interval_seconds) to periodically check the screen and fire an "
+    "alert notification when a condition is met (minimum 300s interval, one-shot); use "
+    "clear_screen_watch() to cancel an active watch without firing. Both require user approval "
+    "to start."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -68,7 +74,7 @@ _PROVIDER_MODELS: dict[str, str] = {
 }
 
 # Tools that mutate state or execute code/commands — gated behind user approval.
-_APPROVAL_REQUIRED = {"run_code", "run_shell", "write_file", "open_app", "screenshot"}
+_APPROVAL_REQUIRED = {"run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen"}
 
 _TOOLS = [
     {
@@ -528,6 +534,33 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "watch_screen",
+            "description": (
+                "Periodically capture and analyze the screen; fire an alert notification when the "
+                "condition is met. One-shot: clears itself after firing. Minimum 300s interval "
+                "enforced. Requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "condition": {"type": "string", "description": "What to watch for (e.g. 'build succeeded', 'error dialog visible')"},
+                    "interval_seconds": {"type": "integer", "description": "Check interval in seconds (minimum 300 enforced)"},
+                },
+                "required": ["condition"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clear_screen_watch",
+            "description": "Cancel the active screen watch without firing an alert.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "screenshot",
             "description": "Capture a screenshot of the current desktop. Requires user approval.",
             "parameters": {"type": "object", "properties": {}},
@@ -569,6 +602,14 @@ class _PendingApproval:
 # acceptable for a single-user tool.
 _PENDING: dict[str, _PendingApproval] = {}
 
+# One active screen watch at a time — in-memory, same survival caveats as _PENDING.
+_SCREEN_WATCH: dict | None = None  # {condition: str, interval_seconds: int, last_checked: float}
+
+
+def _set_screen_watch(value: dict | None) -> None:
+    global _SCREEN_WATCH
+    _SCREEN_WATCH = value
+
 
 def setup_llm(settings: Settings) -> None:
     if settings.anthropic_api_key:
@@ -586,6 +627,56 @@ def _resolve_model(settings: Settings, has_image: bool = False) -> str:
     return _PROVIDER_MODELS.get(settings.llm_provider, "claude-sonnet-4-6")
 
 
+async def _check_screen_condition(condition: str, image_b64: str, settings: Settings) -> str:
+    kwargs: dict = {
+        "model": _resolve_model(settings, has_image=True),
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": f"Look at this screenshot carefully. Answer only YES or NO: Is the following condition currently true or visible on screen? Condition: {condition}"},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+            ],
+        }],
+    }
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+    response = await litellm.acompletion(**kwargs)
+    return response.choices[0].message.content or ""
+
+
+async def _screen_monitor_loop() -> None:
+    from tools.computer import screenshot as capture_screenshot
+    while True:
+        try:
+            watch = _SCREEN_WATCH
+            if watch is None:
+                await asyncio.sleep(10)
+                continue
+            now = time.time()
+            if now - watch["last_checked"] < watch["interval_seconds"]:
+                await asyncio.sleep(10)
+                continue
+            # Update before inference so a slow vision call can't stack with the next tick.
+            watch["last_checked"] = now
+            settings = get_settings()
+            image_b64 = await capture_screenshot()
+            result = await _check_screen_condition(watch["condition"], image_b64, settings)
+            if "YES" in result.upper():
+                _set_screen_watch(None)
+                await memory.create_reminder(
+                    f"Screen alert: {watch['condition']}",
+                    datetime.now().isoformat(),
+                )
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            await asyncio.sleep(10)
+
+
+def start_screen_monitor() -> asyncio.Task:
+    return asyncio.create_task(_screen_monitor_loop())
+
+
 def _describe_action(name: str, args: dict) -> str:
     if name == "run_shell":
         return f"Run shell command: {args.get('command')}"
@@ -597,6 +688,9 @@ def _describe_action(name: str, args: dict) -> str:
         return f"Open application: {args.get('name')}"
     if name == "screenshot":
         return "Capture a screenshot of the desktop"
+    if name == "watch_screen":
+        interval = max(300, args.get("interval_seconds", 300))
+        return f"Start screen monitoring: check every {interval}s for: {args.get('condition')}"
     return f"Run {name} with {args}"
 
 
@@ -688,6 +782,15 @@ async def _run_tool(name: str, args: dict) -> str:
         if name == "delete_contact":
             deleted = await memory.delete_contact(args["name"])
             return f"Deleted contact '{args['name']}'." if deleted else f"No contact found named '{args['name']}'."
+        if name == "watch_screen":
+            interval = max(300, int(args.get("interval_seconds", 300)))
+            _set_screen_watch({"condition": args["condition"], "interval_seconds": interval, "last_checked": 0.0})
+            return f"Screen watch started. Checking every {interval}s for: {args['condition']}"
+        if name == "clear_screen_watch":
+            if _SCREEN_WATCH is None:
+                return "No active screen watch to clear."
+            _set_screen_watch(None)
+            return "Screen watch cleared."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

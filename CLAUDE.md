@@ -77,7 +77,7 @@ backend/
 | 21 | Better voice — Kokoro TTS replacing Piper (higher quality, still fully local/open-source) | Done |
 | 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Done |
 | 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Done |
-| 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Planned |
+| 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Done |
 
 ## Security rules
 
@@ -238,6 +238,37 @@ Two new tools in `tools/document.py`, registered in `tools/__init__.py`, dispatc
 **`read_document(path)`**: reads any file, extracting text via `pypdf` when the extension is `.pdf` (pages joined with `\n\n`), plain text read otherwise. Truncates at 8000 chars (same `_MAX_READ_CHARS` convention as `read_file`). `pypdf` is pure Python — no native extensions, works on Windows/Python 3.12.
 
 **No new test file**: per Phase 14's convention, `tools/` filesystem implementations are out of automated pytest scope. Direct verification was done via throwaway script; 39/39 existing tests pass.
+
+## Browser automation (Phase 24)
+
+`tools/browser_automation.py` — 6 tools over a persistent Playwright session, approval-gated (all except `browser_close`).
+
+**Module-level state, not `@lru_cache`**: the browser session needs to be teardownable via `browser_close`. Three module-level globals (`_playwright_instance`, `_browser_instance`, `_page_instance`, all `None` initially) with `_ensure_page()` lazy-initializing on first use — same pattern as `_SCREEN_WATCH` in `agent.py`.
+
+**Sync Playwright + `asyncio.to_thread`**: Playwright's sync API fits the existing tool pattern (all tools use sync implementations wrapped in `asyncio.to_thread`). No async-API context-manager complexity needed.
+
+**`headless=False`**: visible browser — appropriate for a personal desktop tool. The user can see what Jarvis is doing.
+
+**Tools:**
+- `browser_navigate(url)` — `page.goto(url, wait_until="domcontentloaded", timeout=15000)`
+- `browser_click(selector)` — CSS selector click
+- `browser_fill(selector, value)` — fills a text input
+- `browser_submit()` — presses Enter (submits the currently focused input)
+- `browser_get_text()` — `page.inner_text("body")`, truncated at 8000 chars
+- `browser_close()` — closes browser, stops playwright, resets all 3 globals to None
+
+**Approval gating**: `browser_navigate`, `browser_click`, `browser_fill`, `browser_submit`, `browser_get_text` are all in `_APPROVAL_REQUIRED`. `browser_close` is not — safe cleanup, same reasoning as `clear_screen_watch`.
+
+**`browser_fill` approval description shows the selector, not the value** — avoids surfacing potentially sensitive text (passwords, etc.) in the approval prompt.
+
+**One-time setup** after `pip install -r requirements.txt`:
+```
+cd backend
+.venv\Scripts\playwright install chromium
+```
+Downloads Chromium browser binaries (~150 MB). Not automated; same convention as `piper.download_voices` / `ollama pull`.
+
+**Test**: `test_browser_navigate_requires_approval` added to `test_agent_approval.py` (1 new test, 40/40 total). Per Phase 14's convention, no test file for `tools/browser_automation.py` itself (network/subprocess-heavy). Verified directly: `browser_navigate("https://example.com")` opened a visible Chromium window, `browser_get_text()` returned the page text, `browser_close()` closed it cleanly.
 
 ---
 

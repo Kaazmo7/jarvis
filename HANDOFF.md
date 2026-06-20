@@ -16,7 +16,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below. Phase 16 (vision/multimodal input — image upload + screenshot tool) is built and verified live against the real running backend, see its section below. Phase 17 (browser-level read_page tool) is built and verified directly (bypassing the LLM); the live end-to-end chat test hit the pre-existing Known Issue instead of confirming the tool gets reliably chosen — see its section below. Phase 15 (calendar integration — self-hosted Radicale CalDAV) is built and verified end-to-end — see its section below. Phase 18 (task/todo management), Phase 19 (notes), Phase 20 (contacts), Phase 21 (Kokoro TTS), Phase 22 (screen monitoring), and Phase 23 (local file search) are all done — see their sections below.
+Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has Gmail working end-to-end, including a real test send to two external recipients. ProtonMail is not implemented (no Bridge available — see below). Phase 3 (computer control) is built and verified end-to-end against the real running backend, including the approval-gating flow, with a real browser click-through completed. Phase 4 (voice) is built and verified end-to-end in the real browser too. Phase 5 (remote access) was started, then explicitly paused by the user mid-session — see "Phase 5" section below for why and what's still in place. Phase 6 (desktop app) is built and verified end-to-end — a real Windows installer that produces a working Start Menu app, not just a dev-mode build. Phase 7 (memory summarization + personality) is built and verified. Phase 8 (PWA wrapper) was deferred as redundant with Phase 6. Phase 9 (proactive reminders) is built, with the storage/delivery mechanism verified directly against the running backend — see its section below for a caveat on browser-level notification verification. Phase 10 (always-listening voice) is built, with the wake-word model and WebSocket state machine verified directly against the running backend — see its section below for the same kind of live-browser-mic caveat. Phase 12 (HUD-theme UI redesign + per-message tool-use transparency) is built and verified live in a real browser — see its section below. Phase 13 (always-on tray + autostart) is built and verified live end-to-end — see its section below. Phase 14 (automated backend test suite) is built and verified — 24/24 tests pass, see its section below. Phase 16 (vision/multimodal input — image upload + screenshot tool) is built and verified live against the real running backend, see its section below. Phase 17 (browser-level read_page tool) is built and verified directly (bypassing the LLM); the live end-to-end chat test hit the pre-existing Known Issue instead of confirming the tool gets reliably chosen — see its section below. Phase 15 (calendar integration — self-hosted Radicale CalDAV) is built and verified end-to-end — see its section below. Phase 18 (task/todo management), Phase 19 (notes), Phase 20 (contacts), Phase 21 (Kokoro TTS), Phase 22 (screen monitoring), Phase 23 (local file search), and Phase 24 (browser automation) are all done — see their sections below.
 
 | Phase | What | Status |
 |---|---|---|
@@ -47,6 +47,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 21 | Better voice — Kokoro TTS (bm_george), Piper fallback | Done — verified directly, 39 tests pass |
 | 22 | Screen monitoring — watch_screen/clear_screen_watch, background asyncio loop | Done — state machine and tests verified; live vision blocked by missing llava model |
 | 23 | Local file search / document Q&A — search_files, read_document | Done — verified directly; 39 tests pass |
+| 24 | Browser automation — browser_navigate/click/fill/submit/get_text/close, Playwright, all approval-gated except browser_close | Done — verified directly; 40 tests pass |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) — check before starting new instances, you may get a port conflict.
 
@@ -505,11 +506,29 @@ Files: `kokoro-v1.0.onnx` (~325 MB) + `voices-v1.0.bin` (~28 MB). Both gitignore
 
 ---
 
-## Phase 24 (planned, not yet started)
+## Phase 24 — Browser Automation (Playwright)
 
-**Browser automation.** Phase 17 fetches and reads a page. It can't interact — no clicking, form-filling, logging in, or submitting. Playwright (Python, local, no account, Apache 2.0) is the natural next step.
+**Problem solved:** Phase 17's `read_page` fetches and reads a page — read-only. No clicking, form-filling, logging in, or submitting. Phase 24 adds full browser interaction.
 
-New `tools/browser_automation.py` with a persistent `Browser`/`Page` session (same `@lru_cache` pattern). Tools: `browser_navigate(url)`, `browser_click(selector)`, `browser_fill(selector, value)`, `browser_submit()`, `browser_get_text()`, `browser_close()`. All in `_APPROVAL_REQUIRED` — browser actions have real-world effects (form submissions, purchases, account changes) and must be gated the same way `run_shell`/`write_file` are. Open design question: credential handling — if Jarvis is asked to log into a site, where does the password come from? Options are (a) user types it in chat (plaintext in history, bad), (b) predefined entries in `.env` keyed by domain, or (c) a dedicated secrets store. Decide before implementing. Dependencies: `playwright` Python package + `playwright install chromium` (downloads Chromium browser binaries, ~150MB).
+**Decision made (the open design question from the planned section):** credential handling — `browser_fill` takes whatever value the model is given, same as any other arg to `run_shell`. No special credential management. This is a single-user personal tool with local SQLite history; the user controls what they tell Jarvis to fill. The approval gate is the safety valve, same reasoning as `write_file`.
+
+**Implementation — `backend/tools/browser_automation.py` (new), `tools/__init__.py`, `agent.py`, `requirements.txt`:**
+- Three module-level globals: `_playwright_instance`, `_browser_instance`, `_page_instance` (all `None`). `_ensure_page()` lazily creates a browser session on first use — same teardownable-state pattern as `_SCREEN_WATCH`, not `@lru_cache`, because `browser_close()` needs to reset them.
+- `browser_navigate(url)` — `page.goto(url, wait_until="domcontentloaded", timeout=15000)`.
+- `browser_click(selector)` — `page.click(selector, timeout=5000)`.
+- `browser_fill(selector, value)` — `page.fill(selector, value, timeout=5000)`.
+- `browser_submit()` — `page.keyboard.press("Enter")`.
+- `browser_get_text()` — `page.inner_text("body")`, truncated at 8000 chars.
+- `browser_close()` — closes browser, stops playwright, sets all 3 globals to `None`.
+- All sync implementations wrapped in `asyncio.to_thread` (same pattern as every other tool).
+- `headless=False` — visible browser, appropriate for a personal desktop tool.
+- `_APPROVAL_REQUIRED` expanded with 5 names: `browser_navigate`, `browser_click`, `browser_fill`, `browser_submit`, `browser_get_text`. `browser_close` is not gated — safe cleanup, same reasoning as `clear_screen_watch`.
+- `_describe_action` has 5 new cases; `browser_fill` shows the selector, not the value (avoids surfacing passwords in the approval prompt).
+- `playwright>=1.40.0` added to `requirements.txt`. One-time post-install step: `.venv\Scripts\playwright install chromium` (downloads Chromium binaries, ~150 MB — same convention as `piper.download_voices`/`ollama pull`).
+
+**Test:** 1 new test in `test_agent_approval.py` — `test_browser_navigate_requires_approval`. 40/40 tests pass.
+
+**Verified directly:** `browser_navigate("https://example.com")` opened a visible Chromium window, `browser_get_text()` returned the page text ("Example Domain..."), `browser_close()` closed the session. No llava or model dependency — these tools use the default text model only in the approval flow.
 
 ---
 
@@ -664,11 +683,10 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 ## What's Next
 
-- **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, and 22 are done; Phase 8 is deferred** — see their dedicated sections above.
-- **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** — 39/39 tests cover the tool-call/approval state machine and memory persistence; not wired into CI, so this is a manual habit.
+- **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, and 24 are done; Phase 8 is deferred** — see their dedicated sections above.
+- **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** — 40/40 tests cover the tool-call/approval state machine and memory persistence; not wired into CI, so this is a manual habit.
 - **`ollama pull llava` to enable vision features** — Phase 16's `screenshot` tool and Phase 22's `watch_screen` both need the `llava` model. Neither is currently installed (only `llama3.1:8b` and `qwen2.5:14b` are pulled). This is a pre-existing gap, not a new bug.
-- **Phase 23 (local file search) is done** — `search_files` and `read_document` verified directly; 39/39 tests pass. See its section above.
-- **Phase 24 (browser automation)** — Playwright click/fill/submit, all approval-gated. Open design question: credential handling (how does Jarvis get a site password?). See its section above.
+- **Phase 24 (browser automation) is done** — `browser_navigate`, `browser_click`, `browser_fill`, `browser_submit`, `browser_get_text`, `browser_close` verified directly; 40/40 tests pass. `playwright install chromium` required as a one-time setup step if not already done.
 - **Phase 11 (custom "Jarvis"-only wake word)** — not started, needs training a model from scratch (synthetic speech generation + classifier training). See its section above.
 - **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale vs. a tunnel service — see Phase 5 section above.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.

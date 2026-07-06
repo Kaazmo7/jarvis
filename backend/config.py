@@ -15,7 +15,7 @@ else:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore")
 
     # Auth
     jarvis_username: str = "admin"
@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-before-exposing-to-network"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
-    refresh_token_expire_days: int = 30
 
     # LLM
     llm_provider: str = "claude"

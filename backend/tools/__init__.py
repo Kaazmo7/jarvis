@@ -10,12 +10,14 @@ from tools.computer import list_dir, open_app, read_file, run_code, run_shell, s
 from tools.document import read_document, search_files
 from tools.email import draft_email, list_inbox, read_email, send_email
 from tools.search import web_search
+from tools.weather import get_weather
 
 # Maps tool name → async callable.
 # Add new tools here as phases are implemented.
 TOOLS: dict[str, Callable] = {
     "web_search": web_search,
     "read_page": read_page,
+    "get_weather": get_weather,
     "search_files": search_files,
     "read_document": read_document,
     "browser_navigate": browser_navigate,

@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # Phase 23 — Local file search
     file_search_root: str = str(Path.home())
 
+    # Phase 30 — Weather
+    default_location: str = ""
+
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500

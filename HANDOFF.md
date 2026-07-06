@@ -749,6 +749,8 @@ Five independently shippable features identified on 2026-07-06. Each follows the
 
 ### Phase 30 — Weather
 
+**Status: Done (2026-07-06).** `backend/tools/weather.py` implemented as designed below (plus a `DEFAULT_LOCATION` config fallback). Verified directly against the live Open-Meteo API: now/today/tomorrow/this-week formats, unknown-location and no-location cases all correct. 44/44 tests pass. Note: the backend venv was missing several phases' deps (caldav, kokoro-onnx, pypdf, playwright, sse-starlette) — reinstalled during this phase.
+
 **Goal:** `get_weather(location, when)` returns current conditions and a short forecast as plain text Jarvis can include in replies or a scheduled briefing.
 
 **Approach:** Open-Meteo (`https://api.open-meteo.com/v1/forecast`) — free, no API key, no account. Two-step fetch: geocode the location string via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search`), then fetch forecast for the resulting lat/lng. Return a short human-readable summary (temperature, condition, high/low) rather than raw JSON.

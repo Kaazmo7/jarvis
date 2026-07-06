@@ -83,7 +83,7 @@ backend/
 | 27 | `delete_task` — permanently remove tasks by ID (only `complete_task` exists today) | Done |
 | 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Done |
 | 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Done |
-| 30 | Weather — current conditions + forecast via Open-Meteo (free, no API key) | Planned |
+| 30 | Weather — current conditions + forecast via Open-Meteo (free, no API key) | Done |
 | 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Planned |
 | 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Planned |
 | 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Planned |

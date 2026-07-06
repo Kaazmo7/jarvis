@@ -73,7 +73,9 @@ _TOOL_INSTRUCTIONS = (
     "element, browser_fill(selector, value) to type into an input, browser_submit() to submit the "
     "current form, browser_get_text() to read the current page's text, and browser_close() to "
     "close the session. Use CSS selectors (e.g. '#id', 'input[name=\"q\"]', "
-    "'button[type=\"submit\"]'). All browser actions except browser_close require user approval."
+    "'button[type=\"submit\"]'). All browser actions except browser_close require user approval. "
+    "Use get_weather(location, when) for weather questions — when is 'now', 'today', 'tomorrow', "
+    "or 'this week'; omit location to use the user's default. Do not use web_search for weather."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -118,6 +120,31 @@ _TOOLS = [
                     "url": {"type": "string", "description": "The URL to fetch"},
                 },
                 "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": (
+                "Get current weather conditions or a forecast for a location. "
+                "Returns temperature, conditions, high/low, and precipitation chance."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "location": {
+                        "type": "string",
+                        "description": "City or place name, e.g. 'New York'. Omit to use the configured default location.",
+                    },
+                    "when": {
+                        "type": "string",
+                        "enum": ["now", "today", "tomorrow", "this week"],
+                        "description": "Which timeframe to report. Defaults to 'now'.",
+                    },
+                },
+                "required": [],
             },
         },
     },

@@ -1,0 +1,11 @@
+# Normalize all text files to LF in the repository
+* text=auto eol=lf
+
+# Explicitly binary — never touch line endings
+*.zip binary
+*.png binary
+*.ico binary
+*.wav binary
+*.onnx binary
+*.db binary
+*.pdf binary

@@ -702,6 +702,45 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 ---
 
+## Phases 26–29 — Improvement Sprint (2026-07-05)
+
+**Triggered by:** a systematic codebase analysis run on 2026-07-05 that surfaced nine discrete improvements. Full plan with complete code for every task: `docs/superpowers/plans/2026-07-05-improvements.md`.
+
+**Nine improvements identified:**
+
+1. **`_MAX_ROUNDS=3` too low for browser automation** (Phase 26.1 — Bug): `browser_navigate` → `browser_fill` → `browser_submit` = 3 rounds, leaving no room for a final text response. After `resolve_approval` re-enters `_run_rounds`, `rounds_done` is already 3, so `while state.rounds_done < 3` is immediately false — the loop never runs and the request falls through to the "I wasn't able to complete that" message even though all tools succeeded. Fixed: `_MAX_ROUNDS = 6` constant, `while state.rounds_done < _MAX_ROUNDS`.
+2. **`ollama_model` default mismatch** (Phase 26.2 — Minor): `config.py` defaults to `"llama3.1"` but the installed model tag is `"llama3.1:8b"`. LiteLLM resolves the tag anyway — masked, not broken, but misleading.
+3. **`refresh_token_expire_days` dead config** (Phase 26.3 — Maintainability): declared in `config.py` and `.env.sample` but no refresh endpoint exists, so the setting does nothing.
+4. **`pyinstaller` in runtime requirements** (Phase 26.4 — Maintainability): `requirements.txt` is the runtime dep set, yet it includes a 100 MB build-only tool. Split: move `pyinstaller>=6.21.0` to a new `requirements-build.txt`.
+5. **`OLLAMA_VISION_MODEL` missing from `.env.sample`** (Phase 26.5 — Minor): `config.py` has the `ollama_vision_model` setting but `.env.sample` has no corresponding entry — invisible to a new setup.
+6. **Wake-word constants buried in code** (Phase 26.6 — Maintainability): `WAKEWORD_THRESHOLD = 0.6`, `_SILENCE_RMS_THRESHOLD`, `_SILENCE_FRAMES_TO_STOP`, `_MAX_COMMAND_FRAMES` are hardcoded in `voice.py`/`main.py`. Phase 10's HANDOFF section says "expect to need tuning" — but there's no env-var path to tune from.
+7. **`delete_task` missing** (Phase 27.1 — Feature gap): tasks can be completed but never permanently removed. `memory.py` has no `delete_task`; the agent has no corresponding tool.
+8. **`export_memory_md` on the hot path** (Phase 28.1 — Performance): called inside `_build_system_prompt`, which runs on every chat turn, writing a markdown file to disk (via `asyncio.to_thread`) even when memory hasn't changed since the last turn.
+9. **No LLM streaming** (Phase 29 — Feature): `/chat` buffers the full reply before returning; the frontend shows nothing until the complete response arrives. Token-by-token streaming over SSE would eliminate the blank-screen wait.
+
+**Status as of 2026-07-05:**
+
+| Task | Description | Status | Commit |
+|---|---|---|---|
+| 26.1 | `_MAX_ROUNDS = 6` fix + 2 new tests | **Done** | `0ad72df` |
+| 26.2 | Fix `ollama_model` default to `"llama3.1:8b"` | Pending | — |
+| 26.3 | Remove dead `refresh_token_expire_days` from config + `.env.sample` | Pending | — |
+| 26.4 | Split pyinstaller to `requirements-build.txt` | Pending | — |
+| 26.5 | Add `OLLAMA_VISION_MODEL` to `.env.sample` | Pending | — |
+| 26.6 | Move wake word tuning constants to `config.py` + `.env.sample` | Pending | — |
+| 27.1 | Add `delete_task` to `memory.py`, `agent.py`, and tests | Pending | — |
+| 28.1 | Debounce `export_memory_md` — remove from `_build_system_prompt`, trigger async | Pending | — |
+| 29.1 | Add `sse-starlette>=1.6.5` to `requirements.txt` | Pending | — |
+| 29.2 | Add `_stream_rounds` generator + `stream_chat` entry point to `agent.py` | Pending | — |
+| 29.3 | Add `POST /chat/stream` SSE endpoint to `main.py` | Pending | — |
+| 29.4 | Add `streamMessage()` async generator + streaming UI to frontend | Pending | — |
+
+**Note:** Tasks 29.2–29.4 are sequentially dependent (backend streaming must exist before the frontend consumer). All other tasks are independent.
+
+**Pre-existing staged changes (commit separately):** `CLAUDE.md` and `frontend/tsconfig.json` were already staged before this improvement sprint. They need their own commit, separate from any improvement task commits.
+
+---
+
 ## Bugs Fixed This Session (context for "why does the code look like this")
 
 1. **`CORS_ORIGINS` needed JSON-list format.** `cors_origins: list[str]` in `config.py` is parsed by pydantic-settings as JSON from the env var â€” a bare `http://localhost:3000` crashes on startup. Must be `["http://localhost:3000"]`.
@@ -716,7 +755,8 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 ## What's Next
 
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
-- **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** â€” 40/40 tests cover the tool-call/approval state machine and memory persistence; not wired into CI, so this is a manual habit.
+- **Phase 26.1 is done** (commit `0ad72df`): `_MAX_ROUNDS = 6` fix for browser automation. **Phases 26.2–29.4 are pending** — see the “Phases 26–29” section above and the full plan at `docs/superpowers/plans/2026-07-05-improvements.md`.
+- **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** â€” 40/40 tests cover the tool-call/approval state machine and memory persistence; not wired into CI, so this is a manual habit. (Task 27.1 will add 2 more tests when landed.)
 - **`ollama pull llava` to enable vision features** â€” Phase 16's `screenshot` tool and Phase 22's `watch_screen` both need the `llava` model. Neither is currently installed (only `llama3.1:8b` and `qwen2.5:14b` are pulled). This is a pre-existing gap, not a new bug.
 - **Phase 25 (JARVIS holographic avatar) is done** — canvas orb with rotating rings, audio waveform, and two-column HUD layout. `npx tsc --noEmit` clean; `npm run dev` at 596 modules confirmed.
 - **Phase 24 (browser automation) is done** â€” `browser_navigate`, `browser_click`, `browser_fill`, `browser_submit`, `browser_get_text`, `browser_close` verified directly; 40/40 tests pass. `playwright install chromium` required as a one-time setup step if not already done.

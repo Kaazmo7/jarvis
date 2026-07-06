@@ -35,3 +35,6 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Transfer archives — not part of the repo
+jarvis-transfer.zip

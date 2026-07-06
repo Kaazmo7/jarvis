@@ -78,7 +78,11 @@ backend/
 | 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Done |
 | 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Done |
 | 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Done |
-| 25 | JARVIS holographic avatar — animated canvas orb, state-aware rings/waveform, two-column layout | Planned |
+| 25 | JARVIS holographic avatar — animated canvas orb, state-aware rings/waveform, two-column layout | Done |
+| 26 | Bug fixes & cleanup — `_MAX_ROUNDS=6`, config defaults, dep hygiene, wake word config | In progress |
+| 27 | `delete_task` — permanently remove tasks by ID (only `complete_task` exists today) | Planned |
+| 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Planned |
+| 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Planned |
 
 ## Security rules
 
@@ -239,6 +243,28 @@ Two new tools in `tools/document.py`, registered in `tools/__init__.py`, dispatc
 **`read_document(path)`**: reads any file, extracting text via `pypdf` when the extension is `.pdf` (pages joined with `\n\n`), plain text read otherwise. Truncates at 8000 chars (same `_MAX_READ_CHARS` convention as `read_file`). `pypdf` is pure Python — no native extensions, works on Windows/Python 3.12.
 
 **No new test file**: per Phase 14's convention, `tools/` filesystem implementations are out of automated pytest scope. Direct verification was done via throwaway script; 39/39 existing tests pass.
+
+## JARVIS holographic avatar (Phase 25)
+
+`frontend/app/components/JarvisOrb.tsx` — new canvas component. `frontend/app/page.tsx` — two-column layout, `handleSpeak` upgraded with Web Audio API, `orbAnalyser` state, derived `orbState`. `frontend/app/globals.css` — two new keyframe/class pairs for orb-container glow.
+
+**Layout**: the page is now two columns. Left (220px, hidden below sm): `JarvisOrb` canvas + HUD readout rows (`SYSTEM · ONLINE`, `NEURAL LINK · ACTIVE`, etc., plus a dynamic `STATUS` row). Right: the existing messages panel. Voice console / image preview / input form remain at the bottom, spanning full width.
+
+**Canvas drawing** (180px, 60fps rAF loop):
+- 5 concentric rings at radii 42/60/80/102/122px, each rotating at its own speed/direction with dashed or solid strokes
+- 20 ambient particles orbiting between the rings, distributed via golden-angle spread, angles stored in a `useRef` to persist across re-renders
+- `ringAngles` also a `useRef` so ring positions don't jump on state transitions
+- Core radial gradient that pulses based on state; crosshair and compass tick marks on ring D
+
+**State-aware animation** (`orbState` derived from existing state, never a separate `setState`):
+- `idle` — slow rotation, gentle 6% core breathe
+- `thinking` (when `loading`) — 3× ring speed, ring C becomes 3 chasing arcs
+- `speaking` (when `orbAnalyser !== null`) — 128 radial frequency bars burst from ring B, length/brightness driven by `AnalyserNode.getByteFrequencyData`
+- `listening` (push-to-talk recording or wake-word `awake`) — circular oscilloscope on ring A, amber color, driven by `getByteTimeDomainData`
+
+**Web Audio pipeline** (in `handleSpeak`): `HTMLAudioElement → createMediaElementSource → AnalyserNode (fftSize=256) → ctx.destination`. New `AudioContext` per playback, closed in `audio.onended` — never accumulates more than one live context.
+
+No new npm packages. No backend changes.
 
 ## Browser automation (Phase 24)
 

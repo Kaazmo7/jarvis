@@ -79,10 +79,10 @@ backend/
 | 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Done |
 | 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Done |
 | 25 | JARVIS holographic avatar — animated canvas orb, state-aware rings/waveform, two-column layout | Done |
-| 26 | Bug fixes & cleanup — `_MAX_ROUNDS=6`, config defaults, dep hygiene, wake word config | In progress |
-| 27 | `delete_task` — permanently remove tasks by ID (only `complete_task` exists today) | Planned |
-| 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Planned |
-| 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Planned |
+| 26 | Bug fixes & cleanup — `_MAX_ROUNDS=6`, config defaults, dep hygiene, wake word config | Done |
+| 27 | `delete_task` — permanently remove tasks by ID (only `complete_task` exists today) | Done |
+| 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Done |
+| 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Done |
 
 ## Security rules
 

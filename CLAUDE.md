@@ -83,6 +83,17 @@ backend/
 | 27 | `delete_task` — permanently remove tasks by ID (only `complete_task` exists today) | Done |
 | 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Done |
 | 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Done |
+| 30 | Weather — current conditions + forecast via Open-Meteo (free, no API key) | Planned |
+| 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Planned |
+| 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Planned |
+| 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Planned |
+| 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Planned |
+| 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Planned |
+| 36 | Clipboard integration — read/summarize current clipboard contents | Planned |
+| 37 | Finance tracking — bank/card transaction import, spending summaries by category | Planned |
+| 38 | Messaging platforms — send/receive WhatsApp, SMS, Slack, or Discord messages | Planned |
+| 39 | Image generation — generate images from text prompts (local Stable Diffusion or API) | Planned |
+| 40 | Multi-step autonomous tasks — chain tools across multiple rounds without per-step prompts | Planned |
 
 ## Security rules
 

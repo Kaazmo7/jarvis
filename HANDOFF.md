@@ -741,6 +741,225 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 ---
 
+## Phases 30–34 — Planned Features
+
+Five independently shippable features identified on 2026-07-06. Each follows the established pattern: new tool file in `backend/tools/`, registered in `tools/__init__.py`, dispatched in `agent.py`'s `_run_tool`, schema added to `_TOOLS`, sentence added to `_TOOL_INSTRUCTIONS`. None require frontend changes unless otherwise noted.
+
+---
+
+### Phase 30 — Weather
+
+**Goal:** `get_weather(location, when)` returns current conditions and a short forecast as plain text Jarvis can include in replies or a scheduled briefing.
+
+**Approach:** Open-Meteo (`https://api.open-meteo.com/v1/forecast`) — free, no API key, no account. Two-step fetch: geocode the location string via Open-Meteo's geocoding API (`https://geocoding-api.open-meteo.com/v1/search`), then fetch forecast for the resulting lat/lng. Return a short human-readable summary (temperature, condition, high/low) rather than raw JSON.
+
+**Files:**
+- Create `backend/tools/weather.py` — `get_weather(location: str, when: str = "now") -> str`. `when` accepts `"now"`, `"today"`, `"tomorrow"`, `"this week"`. Uses `requests` (already in requirements from Phase 17).
+- Register in `backend/tools/__init__.py`
+- Dispatch + schema + instruction in `backend/agent.py`
+
+**Config:** No new settings required — Open-Meteo is keyless. Optionally add `DEFAULT_LOCATION` to `config.py` + `.env.sample` so Jarvis can answer "what's the weather?" without always asking for a location.
+
+**Gating:** Not approval-gated (read-only, same tier as `web_search`).
+
+**Tests:** Live network calls are out of scope per Phase 14 convention (same as `web_search`). No new test file needed.
+
+---
+
+### Phase 31 — Spotify Control
+
+**Goal:** Control the Spotify desktop app — play, pause, skip, set volume, report what's playing — so Jarvis can manage music on request.
+
+**Approach:** Spotify Web API with OAuth2. Requires a one-time free app registration at developer.spotify.com to get a `client_id` + `client_secret`, and an initial browser OAuth flow to get a refresh token. After that, token refresh is automatic. Use `spotipy` rather than raw httpx to avoid reimplementing OAuth.
+
+**Files:**
+- Create `backend/tools/spotify.py` — `spotify_play(query)`, `spotify_pause()`, `spotify_next()`, `spotify_volume(level: int)`, `spotify_now_playing() -> str`. Auth via stored refresh token + `spotipy.oauth2.SpotifyOAuth` for auto-refresh.
+- Add to `backend/requirements.txt`: `spotipy>=2.24.0`
+- Add to `backend/config.py` + `.env.sample`: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`
+- Register in `backend/tools/__init__.py` — skip registration if `SPOTIFY_CLIENT_ID` is empty (same pattern as Gmail)
+- Dispatch + schema + instruction in `backend/agent.py`
+
+**One-time setup:** A small helper script `backend/tools/spotify_auth.py` opens the browser OAuth flow and prints the refresh token to paste into `.env`. No re-auth after that.
+
+**Gating:** Not approval-gated — play/pause/skip are harmless and an approval prompt would kill the UX for music control.
+
+---
+
+### Phase 32 — GitHub Integration
+
+**Goal:** Jarvis can answer questions about your GitHub repos — open PRs, recent issues, PR review status — and optionally create issues on request.
+
+**Approach:** GitHub REST API via `httpx` (already in requirements as a test dep) with a personal access token (PAT). No OAuth needed for a single-user tool. PAT scoped to `repo` read + `issues` write.
+
+**Tools:** `github_list_prs(repo)`, `github_get_pr(repo, number)`, `github_list_issues(repo, state)`, `github_create_issue(repo, title, body)`. `repo` is `owner/name` format; `GITHUB_DEFAULT_REPO` config lets the user omit it for their primary repo.
+
+**Files:**
+- Create `backend/tools/github.py`
+- Add to `backend/config.py` + `.env.sample`: `GITHUB_TOKEN`, `GITHUB_DEFAULT_REPO`
+- Register in `backend/tools/__init__.py` — skip if `GITHUB_TOKEN` is empty
+- Dispatch + schema + instruction in `backend/agent.py`
+
+**Gating:** Read operations (`list_prs`, `get_pr`, `list_issues`) are not gated. `create_issue` is approval-gated — it writes to a shared repo visible to others.
+
+---
+
+### Phase 33 — System Monitoring
+
+**Goal:** Jarvis can report current CPU/RAM/disk usage and top processes on demand, and set a condition-based watch that alerts when a threshold is crossed (e.g. "tell me when the build finishes" = CPU drops below 20%).
+
+**Approach:** `psutil` for stats. Watch loop follows the same pattern as Phase 22's `watch_screen`: a module-level `_SYSTEM_WATCH` dict, a background `asyncio` task on a configurable interval that checks the condition and fires a notification when triggered. Condition is a natural-language string the LLM evaluates against the current stats snapshot — same pattern as `watch_screen`'s `condition` parameter.
+
+**Tools:** `get_system_stats() -> str` (formatted CPU/RAM/disk/top-processes snapshot), `watch_system(condition: str, interval_seconds: int)`, `clear_system_watch()`.
+
+**Files:**
+- Create `backend/tools/system_monitor.py` — `get_stats() -> str` using `psutil`
+- Add to `backend/requirements.txt`: `psutil>=6.0.0`
+- Inline dispatch + schema + instruction in `backend/agent.py` (same as `watch_screen`/`clear_screen_watch` — no separate tool file registration needed for the watch state)
+
+**Gating:** `get_system_stats` and `clear_system_watch` are not gated. `watch_system` is approval-gated (starts a persistent background loop).
+
+**Tests:** Add `test_get_system_stats_inline_tool` to `backend/tests/test_agent_chat.py`. `psutil` calls are real and fast; no mock needed.
+
+---
+
+### Phase 34 — Scheduled Briefings
+
+**Goal:** Jarvis delivers a proactive daily summary at a configured time — calendar events for the day, pending tasks, unread email count, and weather — without the user having to ask.
+
+**Approach:** A background `asyncio` task in `main.py`'s `lifespan()` checks the configured briefing time once per minute. When it fires, it calls `agent.chat()` with a fixed briefing prompt ("Generate a morning briefing. Include: today's calendar events, pending tasks, unread email count, and current weather for [location].") and stores the result in a new `briefings` SQLite table. The frontend polls `GET /briefings/due` on the same 30s interval as reminders and surfaces the result as a Jarvis chat bubble + Web Notification. Marks delivered on read, same as reminders.
+
+**Config:** Add to `backend/config.py` + `.env.sample`: `BRIEFING_ENABLED=false`, `BRIEFING_TIME=08:00` (24h local time), `BRIEFING_TIMEZONE=America/New_York`.
+
+**Files:**
+- Add `briefings` table + `create_briefing(content)` + `get_due_briefings() -> list` to `backend/memory.py`
+- Add `GET /briefings/due` endpoint to `backend/main.py`
+- Add briefing scheduler `asyncio.create_task` to `lifespan()` in `main.py` — only if `BRIEFING_ENABLED`
+- Frontend `frontend/app/page.tsx`: poll `/briefings/due` in the existing reminder `useEffect`, render as a Jarvis chat bubble
+
+**Prerequisite:** Phase 30 (weather) should land first so the briefing includes weather. Phases 15 (calendar), 18 (tasks), and 2 (email) are already done.
+
+**Gating:** The briefing generation call runs with tools enabled so it can call `list_events`, `list_tasks`, `list_inbox`, `get_weather`. Any approval-gated tool that fires during a briefing is skipped gracefully — background tasks can't block waiting for user input.
+
+---
+
+## Phases 35–40 — Planned Features (continued)
+
+---
+
+### Phase 35 — Conditional Reminders
+
+**Goal:** Reminders that fire based on a condition rather than (or in addition to) a fixed time. "Remind me to take an umbrella if it's going to rain tomorrow morning" — checks weather at the scheduled time and only notifies if the condition holds.
+
+**Approach:** Extend the existing `reminders` table with an optional `condition` text column. The reminder poller in `main.py` evaluates any condition by running a quick `agent.chat()` call with a yes/no prompt ("Given the current context, is this condition true: [condition]? Answer only yes or no.") before marking it delivered. If the condition is false the reminder is re-queued for the next poll interval. Condition evaluation uses no approval-gated tools.
+
+**Files:**
+- `backend/memory.py` — add `condition` column to `reminders` schema; update `create_reminder`, `get_due_reminders`; add `requeue_reminder(id, next_check_at)`
+- `backend/main.py` — update the reminder polling loop to evaluate conditions before delivering
+- `backend/agent.py` — update `create_reminder` tool schema + instruction to accept optional `condition` param
+
+**Prerequisite:** Phase 30 (weather) unlocks weather-based conditions. Phase 33 (system monitoring) unlocks resource-based conditions. Works without either — just fewer useful condition types.
+
+---
+
+### Phase 36 — Clipboard Integration
+
+**Goal:** Jarvis can read the current clipboard and act on it — summarize, translate, reformat — without the user having to paste manually. Can also write back to clipboard.
+
+**Approach:** `pyperclip` for cross-platform clipboard read/write.
+
+**Tools:** `get_clipboard() -> str`, `set_clipboard(text: str)`.
+
+**Files:**
+- Create `backend/tools/clipboard.py`
+- Add to `backend/requirements.txt`: `pyperclip>=1.9.0`
+- Register in `backend/tools/__init__.py`
+- Dispatch + schema + instruction in `backend/agent.py`
+
+**Gating:** `get_clipboard` is not gated (read-only). `set_clipboard` is approval-gated — it silently overwrites whatever is on the clipboard.
+
+---
+
+### Phase 37 — Finance Tracking
+
+**Goal:** Jarvis can answer spending questions ("how much did I spend on food this month?") from imported bank/card transaction data.
+
+**Approach:** File-import based — no bank credentials or OAuth. User exports a CSV from their bank; Jarvis imports it via `import_transactions(file_path)`. Transactions stored in SQLite. Categorization is LLM-driven on import — model assigns each transaction to a category (food, transport, utilities, etc.) from the description. Query tools answer spending questions directly from the DB.
+
+**Tools:** `import_transactions(file_path)` (approval-gated), `get_spending_summary(period, category)`, `list_transactions(period, category, limit)`.
+
+**Files:**
+- Create `backend/tools/finance.py`
+- `backend/memory.py` — add `transactions` table + CRUD functions
+- Register + dispatch + schema + instruction in `backend/agent.py`
+
+**Gating:** `import_transactions` is approval-gated. Query tools are not.
+
+---
+
+### Phase 38 — Messaging Platforms
+
+**Goal:** Jarvis can send messages on at least one modern platform beyond email.
+
+**Approach:** One platform at a time, each opt-in (only registered if configured). Recommended priority:
+
+1. **Discord** — easiest: `discord.py` bot token, no phone number needed, works in DMs or a private server. `discord_send(channel_or_user, message)`.
+2. **Slack** — `slack_sdk`, workspace bot token. Useful if you use Slack for work.
+3. **SMS** — Twilio API (paid Twilio number required). `sms_send(to, message)`.
+4. **WhatsApp** — no official personal API; Meta's Cloud API requires a business account. Consider last.
+
+**Files (per platform):**
+- Create `backend/tools/discord.py` (or `slack.py`, `sms.py`)
+- Add config to `config.py` + `.env.sample` (bot token / API keys)
+- Register conditionally in `backend/tools/__init__.py` (skip if token empty)
+- Dispatch + schema + instruction in `backend/agent.py`
+
+**Gating:** All send operations are approval-gated — messages go to real people.
+
+---
+
+### Phase 39 — Image Generation
+
+**Goal:** Jarvis can generate images from text prompts and display them inline in the chat.
+
+**Approach:** Two options; implement whichever is available at runtime:
+1. **Local — Stable Diffusion via `diffusers`** — fully private, no API key, requires CUDA GPU (~4 GB VRAM). Skip registration if no GPU detected (`torch.cuda.is_available()`).
+2. **API — OpenAI DALL-E 3** — fast, ~$0.04/image, uses `OPENAI_API_KEY` already in config.
+
+Tool returns base64 PNG. Frontend needs to render it inline in the chat bubble (new message content type, similar to how image uploads are displayed today).
+
+**Files:**
+- Create `backend/tools/image_gen.py` — `generate_image(prompt: str) -> str` (returns base64 PNG)
+- Add to `backend/requirements.txt`: `diffusers>=0.30.0`, `torch>=2.0.0` (GPU path — optional/documented)
+- Register in `backend/tools/__init__.py` — skip if neither GPU nor `OPENAI_API_KEY`
+- Dispatch + schema + instruction in `backend/agent.py`
+- Frontend `page.tsx` — detect base64 image in tool result and render `<img>` in the chat bubble
+
+**Gating:** Not approval-gated — image generation is harmless and the UX delay of an approval prompt would be jarring.
+
+---
+
+### Phase 40 — Multi-Step Autonomous Tasks
+
+**Goal:** "Research X, write a summary, save it as a note, and email it to me" executes as one instruction unattended. Jarvis works through a plan and reports back when done.
+
+**Approach:** A new `run_task(goal: str)` tool launches a sub-agent loop: `_run_rounds` with a higher round limit (e.g. 20) and all non-destructive tools available. The outer `chat()` call returns immediately with a "task started" acknowledgement. The sub-agent runs in a background `asyncio.Task`, writes its final report to a new `task_results` table in SQLite, and the frontend polls for it (same delivery pattern as briefings — Phase 34).
+
+**Design constraints:**
+- Sub-agent uses a separate task-scoped history so it doesn't pollute the main conversation log until it's done.
+- Hard timeout (configurable, default 5 minutes) to prevent runaway loops.
+- Approval-gated tools within the sub-agent pause and surface a single consolidated approval prompt to the user rather than blocking the background task indefinitely.
+- Sub-agent system prompt includes: "When all steps are complete, output a concise summary of what you did and the results. Do not ask follow-up questions."
+
+**Files:**
+- `backend/agent.py` — add `_run_autonomous_task(goal, session_id)` async function + `run_task` dispatch
+- `backend/memory.py` — add `task_results` table (goal, result, delivered flag — same pattern as `briefings`)
+- `backend/main.py` — add `GET /task-results/due` endpoint
+- Frontend `page.tsx` — poll `/task-results/due` in the existing reminder/briefing `useEffect`
+
+**Gating:** `run_task` itself is approval-gated — it's a broad "go do things" instruction that could trigger many downstream actions.
+
+---
+
 ## Bugs Fixed This Session (context for "why does the code look like this")
 
 1. **`CORS_ORIGINS` needed JSON-list format.** `cors_origins: list[str]` in `config.py` is parsed by pydantic-settings as JSON from the env var â€” a bare `http://localhost:3000` crashes on startup. Must be `["http://localhost:3000"]`.
@@ -756,6 +975,7 @@ Two independent pieces, built together: a visual theme overhaul of the login/cha
 
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
 - **Phases 26–29 are fully done** — all 12 tasks shipped on 2026-07-06. See the “Phases 26–29” section above for commit hashes.
+- **Phases 30–34 are planned** (weather, Spotify, GitHub, system monitoring, scheduled briefings) and **Phases 35–40 are planned** (conditional reminders, clipboard, finance, messaging platforms, image generation, multi-step tasks) — see their sections above. Implement in any order; each is independently shippable. Phase 34 (briefings) depends on Phase 30 (weather) being done first.
 - **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** — 35 tests cover the tool-call/approval state machine and memory persistence; not wired into CI, so this is a manual habit.
 - **`ollama pull llava` to enable vision features** â€” Phase 16's `screenshot` tool and Phase 22's `watch_screen` both need the `llava` model. Neither is currently installed (only `llama3.1:8b` and `qwen2.5:14b` are pulled). This is a pre-existing gap, not a new bug.
 - **Phase 25 (JARVIS holographic avatar) is done** — canvas orb with rotating rings, audio waveform, and two-column HUD layout. `npx tsc --noEmit` clean; `npm run dev` at 596 modules confirmed.

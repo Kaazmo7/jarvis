@@ -838,9 +838,11 @@ async def _run_tool(name: str, args: dict) -> str:
     try:
         if name == "save_fact":
             await memory.save_fact(args["key"], args["value"])
+            await memory.export_memory_md("main")
             return f"Saved: {args['key']} = {args['value']}"
         if name == "forget_fact":
             await memory.forget_fact(args["key"])
+            await memory.export_memory_md("main")
             return f"Forgotten: {args['key']}"
         if name == "create_reminder":
             reminder_id = await memory.create_reminder(args["message"], args["fire_at"])
@@ -999,6 +1001,7 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
     response = await litellm.acompletion(**kwargs)
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
+    await memory.export_memory_md(session_id)
 
 
 async def _build_system_prompt(session_id: str, include_tools: bool = True) -> str:
@@ -1012,7 +1015,6 @@ async def _build_system_prompt(session_id: str, include_tools: bool = True) -> s
         parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
     if summary:
         parts.append("Summary of earlier conversation:\n" + summary)
-    await memory.export_memory_md(session_id)
     return "\n\n".join(parts)
 
 

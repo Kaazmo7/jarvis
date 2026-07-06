@@ -53,7 +53,7 @@ _TOOL_INSTRUCTIONS = (
     "cancel_event to remove one by its event_id. "
     "Use create_task to add a to-do item with a title and optional description; list_tasks to "
     "see pending or completed tasks (pass status='all' to see everything); complete_task to "
-    "mark one done by its id. "
+    "mark one done by its id; delete_task to permanently remove a task by its id. "
     "Use create_note to save a longer-form note with a title and content (the title is its "
     "identifier — calling create_note again with the same title overwrites it); list_notes to "
     "see all note titles; read_note to fetch a note's full content by title; delete_note to "
@@ -527,6 +527,20 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "delete_task",
+            "description": "Permanently delete a task by its id (whether pending or done).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "integer", "description": "The task id to delete"},
+                },
+                "required": ["task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "create_note",
             "description": "Save a note with a title and content. If a note with that title already exists, it is overwritten.",
             "parameters": {
@@ -854,6 +868,9 @@ async def _run_tool(name: str, args: dict) -> str:
         if name == "complete_task":
             done = await memory.complete_task(args["task_id"])
             return f"Task {args['task_id']} marked done." if done else f"No pending task with id {args['task_id']}."
+        if name == "delete_task":
+            deleted = await memory.delete_task(args["task_id"])
+            return f"Task {args['task_id']} deleted." if deleted else f"No task with id {args['task_id']}."
         if name == "create_note":
             await memory.create_note(args["title"], args.get("body", ""))
             return f"Note saved: {args['title']}"

@@ -1,4 +1,5 @@
 import agent
+import memory
 from tests.conftest import make_text_response, make_tool_call_response
 
 
@@ -111,3 +112,18 @@ async def test_chat_four_tool_rounds_succeeds(fake_acompletion):
 
     assert result.reply == "All done, sir."
     assert len(fake_acompletion.calls) == 5
+
+
+async def test_delete_task_inline_tool(fake_acompletion):
+    task_id = await memory.create_task("to remove")
+    fake_acompletion.responses.append(
+        make_tool_call_response("delete_task", {"task_id": task_id}, call_id="call_1")
+    )
+    fake_acompletion.responses.append(make_text_response("Task deleted, sir."))
+
+    result = await agent.chat("delete that task", session_id="test-session")
+
+    assert result.reply == "Task deleted, sir."
+    assert result.tools_used == ["delete_task"]
+    tasks = await memory.list_tasks("all")
+    assert not any(t["id"] == task_id for t in tasks)

@@ -249,6 +249,13 @@ async def complete_task(task_id: int) -> bool:
         return cursor.rowcount > 0
 
 
+async def delete_task(task_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
 async def create_note(title: str, body: str = "") -> None:
     async with aiosqlite.connect(_db_path()) as db:
         await db.execute(

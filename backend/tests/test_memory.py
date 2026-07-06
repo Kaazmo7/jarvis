@@ -110,6 +110,19 @@ async def test_list_tasks_all_and_empty_description():
     assert [t["title"] for t in pending] == ["task two"]
 
 
+async def test_delete_task_removes_task(isolated_db):
+    task_id = await memory.create_task("Delete me")
+    deleted = await memory.delete_task(task_id)
+    assert deleted is True
+    tasks = await memory.list_tasks("all")
+    assert not any(t["id"] == task_id for t in tasks)
+
+
+async def test_delete_task_returns_false_for_missing_id(isolated_db):
+    deleted = await memory.delete_task(99999)
+    assert deleted is False
+
+
 async def test_create_list_read_delete_note():
     await memory.create_note("shopping list", "milk, eggs, bread")
     notes = await memory.list_notes()

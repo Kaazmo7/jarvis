@@ -957,6 +957,7 @@ def _append_tool_result(state: _ChatState, tc, name: str, result: str) -> None:
 
 _KEEP_RAW = 20  # matches memory.get_history's default limit
 _SUMMARIZE_TRIGGER = 10  # fold once at least this many messages have aged past the keep window
+_MAX_ROUNDS = 6  # raised from 3 — browser automation needs navigate/fill/submit + final reply
 
 
 async def _maybe_summarize(session_id: str, settings: Settings) -> None:
@@ -1023,7 +1024,7 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
 
 
 async def _run_rounds(state: _ChatState) -> ChatResult:
-    while state.rounds_done < 3:
+    while state.rounds_done < _MAX_ROUNDS:
         state.rounds_done += 1
         response = await litellm.acompletion(**state.kwargs)
         msg = response.choices[0].message

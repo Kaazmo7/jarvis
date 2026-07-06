@@ -25,16 +25,15 @@ async def test_chat_runs_a_non_gated_tool_then_replies(fake_acompletion):
 
 
 async def test_chat_round_exhaustion_fails_clean(fake_acompletion):
-    # All 3 rounds keep returning tool calls for a non-approval-gated tool so
-    # the loop never produces a final text reply.
-    for i in range(3):
+    # All 6 rounds keep returning tool calls so the loop never produces text.
+    for i in range(6):
         fake_acompletion.responses.append(make_tool_call_response("list_reminders", {}, call_id=f"call_{i}"))
 
     result = await agent.chat("loop forever", session_id="test-session")
 
     assert result.reply == "I wasn't able to complete that — could you try rephrasing?"
     assert result.approval is None
-    assert len(fake_acompletion.calls) == 3
+    assert len(fake_acompletion.calls) == 6
 
 
 async def test_chat_list_contacts_inline_tool(fake_acompletion):
@@ -98,3 +97,17 @@ async def test_clear_screen_watch_runs_inline(fake_acompletion):
     result = await agent.chat("Cancel the watch", session_id="test-session")
     assert agent._SCREEN_WATCH is None
     assert result.reply == "Watch cancelled, sir."
+
+
+async def test_chat_four_tool_rounds_succeeds(fake_acompletion):
+    # Previously failed at round 3 with the "couldn't complete" message.
+    for i in range(4):
+        fake_acompletion.responses.append(
+            make_tool_call_response("list_reminders", {}, call_id=f"call_{i}")
+        )
+    fake_acompletion.responses.append(make_text_response("All done, sir."))
+
+    result = await agent.chat("do a lot", session_id="test-session")
+
+    assert result.reply == "All done, sir."
+    assert len(fake_acompletion.calls) == 5

@@ -1,0 +1,3 @@
+# Phase 6 — Desktop packaging (build the Windows installer, not needed to run the dev server)
+# Usage: pip install -r requirements-build.txt
+pyinstaller>=6.21.0

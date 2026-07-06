@@ -16,10 +16,13 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+import json
+
 import agent
 import memory
 import voice
 from agent import setup_llm
+from sse_starlette.sse import EventSourceResponse
 from auth import get_current_user, router as auth_router, verify_token
 from config import Settings, get_settings
 
@@ -217,6 +220,25 @@ async def chat_image(
         return _to_response(result)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.post("/chat/stream")
+@limiter.limit("30/minute")
+async def chat_stream(
+    request: Request,
+    body: ChatRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    session_id = body.session_id or DEFAULT_SESSION_ID
+
+    async def generate():
+        try:
+            async for event in agent.stream_chat(body.message, session_id):
+                yield {"data": json.dumps(event)}
+        except Exception as e:
+            yield {"data": json.dumps({"type": "error", "message": str(e), "session_id": session_id})}
+
+    return EventSourceResponse(generate())
 
 
 @app.post("/chat/approve", response_model=ChatResponse)

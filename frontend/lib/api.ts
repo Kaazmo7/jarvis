@@ -105,6 +105,53 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
   return res.blob();
 }
 
+export type StreamEvent =
+  | { type: "token"; text: string }
+  | { type: "tool"; name: string }
+  | { type: "approval"; id: string; description: string }
+  | { type: "done"; session_id: string; tools_used: string[] }
+  | { type: "error"; message: string; session_id: string };
+
+export async function* streamMessage(
+  message: string,
+  sessionId: string | null,
+  token: string
+): AsyncGenerator<StreamEvent> {
+  const res = await fetch(`${apiBase()}/chat/stream`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ message, session_id: sessionId }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Stream request failed");
+
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+
+    for (const line of lines) {
+      if (line.startsWith("data: ")) {
+        try {
+          yield JSON.parse(line.slice(6)) as StreamEvent;
+        } catch {
+          // malformed SSE line — skip
+        }
+      }
+    }
+  }
+}
+
 export type DueReminder = { id: number; message: string; fire_at: string };
 
 export async function getDueReminders(token: string): Promise<DueReminder[]> {

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, getDueReminders, sendMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, getDueReminders, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
 const REMINDER_POLL_MS = 30000;
@@ -165,20 +165,52 @@ export default function ChatPage() {
 
   async function sendUserMessage(text: string, autoSpeak = false) {
     if (!token) return;
-    setMessages((prev) => [...prev, { role: "user", text, time: Date.now() }]);
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text, time: Date.now() },
+      { role: "jarvis", text: "", time: Date.now() },
+    ]);
     setLoading(true);
 
     try {
-      const res = await sendMessage(text, sessionId, token);
-      handleChatResponse(res);
-      if (autoSpeak && !res.approval_id && res.response) {
-        handleSpeak(res.response);
+      let fullText = "";
+      let toolsUsed: string[] = [];
+
+      for await (const event of streamMessage(text, sessionId, token)) {
+        if (event.type === "token") {
+          fullText += event.text;
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { ...next[next.length - 1], text: fullText };
+            return next;
+          });
+        } else if (event.type === "tool") {
+          toolsUsed = [...toolsUsed, event.name];
+        } else if (event.type === "approval") {
+          setMessages((prev) => prev.slice(0, -1));
+          setPendingApproval({ id: event.id, description: event.description });
+        } else if (event.type === "done") {
+          setSessionId(event.session_id);
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { ...next[next.length - 1], tools: event.tools_used };
+            return next;
+          });
+          if (autoSpeak && fullText) handleSpeak(fullText);
+        } else if (event.type === "error") {
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { ...next[next.length - 1], text: "Error — is the backend running?" };
+            return next;
+          });
+        }
       }
     } catch {
-      setMessages((prev) => [
-        ...prev,
-        { role: "jarvis", text: "Error — is the backend running?", time: Date.now() },
-      ]);
+      setMessages((prev) => {
+        const next = [...prev];
+        next[next.length - 1] = { ...next[next.length - 1], text: "Error — is the backend running?" };
+        return next;
+      });
     } finally {
       setLoading(false);
       inputRef.current?.focus();

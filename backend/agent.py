@@ -700,6 +700,22 @@ _TOOLS = [
 
 
 @dataclass
+class _StreamedFunction:
+    """Reconstructed tool-call function from a streaming delta accumulation."""
+    name: str
+    arguments: str
+
+
+@dataclass
+class _StreamedToolCall:
+    """Drop-in replacement for LiteLLM's non-streaming tool call object, built
+    from streaming deltas. Has the same .id and .function.name/.arguments
+    interface that _run_tool, _append_tool_result, and resolve_approval expect."""
+    id: str
+    function: _StreamedFunction
+
+
+@dataclass
 class _ChatState:
     session_id: str
     kwargs: dict
@@ -1064,6 +1080,135 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
     reply = "I wasn't able to complete that — could you try rephrasing?"
     await memory.save_message(state.session_id, "assistant", reply)
     return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used)
+
+
+async def _stream_rounds(state: _ChatState):
+    """Streaming variant of _run_rounds. Yields event dicts instead of a ChatResult.
+
+    Tool-call rounds accumulate deltas internally to keep _run_tool and
+    _append_tool_result reusable. Only the final text-only round streams tokens.
+    """
+    while state.rounds_done < _MAX_ROUNDS:
+        state.rounds_done += 1
+
+        streaming_resp = await litellm.acompletion(**state.kwargs, stream=True)
+
+        accumulated: dict[int, _StreamedToolCall] = {}
+        full_text = ""
+        saw_tool_calls = False
+
+        async for chunk in streaming_resp:
+            delta = chunk.choices[0].delta
+
+            if delta.tool_calls:
+                saw_tool_calls = True
+                for tc_delta in delta.tool_calls:
+                    idx = tc_delta.index
+                    if idx not in accumulated:
+                        fn_name = ""
+                        if tc_delta.function and tc_delta.function.name:
+                            fn_name = tc_delta.function.name
+                        accumulated[idx] = _StreamedToolCall(
+                            id=tc_delta.id or "",
+                            function=_StreamedFunction(name=fn_name, arguments=""),
+                        )
+                    entry = accumulated[idx]
+                    if tc_delta.id:
+                        entry.id = tc_delta.id
+                    if tc_delta.function:
+                        if tc_delta.function.name:
+                            entry.function.name = tc_delta.function.name
+                        if tc_delta.function.arguments:
+                            entry.function.arguments += tc_delta.function.arguments
+
+            elif delta.content:
+                full_text += delta.content
+                yield {"type": "token", "text": delta.content}
+
+        if not saw_tool_calls:
+            await memory.save_message(state.session_id, "assistant", full_text)
+            yield {"type": "done", "session_id": state.session_id, "tools_used": state.tools_used}
+            return
+
+        tool_calls = [accumulated[i] for i in sorted(accumulated) if accumulated[i].function.name]
+
+        state.kwargs["messages"].append({
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+                }
+                for tc in tool_calls
+            ],
+        })
+
+        for i, tc in enumerate(tool_calls):
+            name = tc.function.name
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}
+
+            if name in _APPROVAL_REQUIRED:
+                approval_id = str(uuid.uuid4())
+                _PENDING[approval_id] = _PendingApproval(
+                    state=state,
+                    tool_call=tc,
+                    remaining=tool_calls[i + 1:],
+                )
+                yield {
+                    "type": "approval",
+                    "id": approval_id,
+                    "description": _describe_action(name, args),
+                }
+                return
+
+            result = await _run_tool(name, args)
+            state.tools_used.append(name)
+            _append_tool_result(state, tc, name, result)
+            yield {"type": "tool", "name": name}
+
+    msg = "I wasn't able to complete that — could you try rephrasing?"
+    await memory.save_message(state.session_id, "assistant", msg)
+    yield {"type": "error", "message": msg, "session_id": state.session_id}
+
+
+async def stream_chat(message: str, session_id: str, image_b64: str | None = None):
+    """Like chat() but yields SSE-style event dicts. See _stream_rounds for event shapes."""
+    settings = get_settings()
+
+    history = await memory.get_history(session_id)
+    saved_text = message + _IMAGE_MARKER if image_b64 else message
+    await memory.save_message(session_id, "user", saved_text)
+    await _maybe_summarize(session_id, settings)
+    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
+
+    if image_b64:
+        user_content = [
+            {"type": "text", "text": message},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+        ]
+    else:
+        user_content = message
+
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
+
+    kwargs: dict = {
+        "model": _resolve_model(settings, has_image=image_b64 is not None),
+        "messages": messages,
+    }
+    if not image_b64:
+        kwargs["tools"] = _TOOLS
+        kwargs["tool_choice"] = "auto"
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+
+    state = _ChatState(session_id=session_id, kwargs=kwargs)
+    async for event in _stream_rounds(state):
+        yield event
 
 
 _IMAGE_MARKER = "\n[image attached]"

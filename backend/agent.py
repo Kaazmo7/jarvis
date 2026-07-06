@@ -75,7 +75,11 @@ _TOOL_INSTRUCTIONS = (
     "close the session. Use CSS selectors (e.g. '#id', 'input[name=\"q\"]', "
     "'button[type=\"submit\"]'). All browser actions except browser_close require user approval. "
     "Use get_weather(location, when) for weather questions — when is 'now', 'today', 'tomorrow', "
-    "or 'this week'; omit location to use the user's default. Do not use web_search for weather."
+    "or 'this week'; omit location to use the user's default. Do not use web_search for weather. "
+    "Use get_system_stats() to report current CPU/RAM/disk usage and top processes. Use "
+    "watch_system(condition, interval_seconds) to alert when a system condition is met (e.g. "
+    "'CPU below 20%' to know a build finished — minimum 60s interval, one-shot, requires "
+    "approval); clear_system_watch() cancels it."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -88,6 +92,7 @@ _PROVIDER_MODELS: dict[str, str] = {
 _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
+    "watch_system",
 }
 
 _TOOLS = [
@@ -718,6 +723,43 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "get_system_stats",
+            "description": (
+                "Get current CPU, RAM, and disk usage plus the top processes by CPU."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "watch_system",
+            "description": (
+                "Periodically check system stats (CPU/RAM/disk/processes); fire an alert "
+                "notification when the condition is met. One-shot: clears itself after firing. "
+                "Minimum 60s interval enforced. Requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "condition": {"type": "string", "description": "What to watch for (e.g. 'CPU drops below 20%', 'RAM usage above 90%')"},
+                    "interval_seconds": {"type": "integer", "description": "Check interval in seconds (minimum 60 enforced)"},
+                },
+                "required": ["condition"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clear_system_watch",
+            "description": "Cancel the active system watch without firing an alert.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "screenshot",
             "description": "Capture a screenshot of the current desktop. Requires user approval.",
             "parameters": {"type": "object", "properties": {}},
@@ -782,6 +824,15 @@ _SCREEN_WATCH: dict | None = None  # {condition: str, interval_seconds: int, las
 def _set_screen_watch(value: dict | None) -> None:
     global _SCREEN_WATCH
     _SCREEN_WATCH = value
+
+
+# One active system watch at a time — same pattern as _SCREEN_WATCH (Phase 33).
+_SYSTEM_WATCH: dict | None = None  # {condition: str, interval_seconds: int, last_checked: float}
+
+
+def _set_system_watch(value: dict | None) -> None:
+    global _SYSTEM_WATCH
+    _SYSTEM_WATCH = value
 
 
 def setup_llm(settings: Settings) -> None:
@@ -850,6 +901,57 @@ def start_screen_monitor() -> asyncio.Task:
     return asyncio.create_task(_screen_monitor_loop())
 
 
+async def _check_system_condition(condition: str, stats: str, settings: Settings) -> str:
+    kwargs: dict = {
+        "model": _resolve_model(settings),
+        "messages": [{
+            "role": "user",
+            "content": (
+                "Here is a snapshot of the current system stats:\n\n"
+                f"{stats}\n\n"
+                f"Answer only YES or NO: Is the following condition currently true? Condition: {condition}"
+            ),
+        }],
+    }
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+    response = await litellm.acompletion(**kwargs)
+    return response.choices[0].message.content or ""
+
+
+async def _system_monitor_loop() -> None:
+    from tools.system_monitor import get_stats
+    while True:
+        try:
+            watch = _SYSTEM_WATCH
+            if watch is None:
+                await asyncio.sleep(10)
+                continue
+            now = time.time()
+            if now - watch["last_checked"] < watch["interval_seconds"]:
+                await asyncio.sleep(10)
+                continue
+            # Update before inference so a slow completion can't stack with the next tick.
+            watch["last_checked"] = now
+            settings = get_settings()
+            stats = await get_stats()
+            result = await _check_system_condition(watch["condition"], stats, settings)
+            if "YES" in result.upper():
+                _set_system_watch(None)
+                await memory.create_reminder(
+                    f"System alert: {watch['condition']}",
+                    datetime.now().isoformat(),
+                )
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            await asyncio.sleep(10)
+
+
+def start_system_monitor() -> asyncio.Task:
+    return asyncio.create_task(_system_monitor_loop())
+
+
 def _describe_action(name: str, args: dict) -> str:
     if name == "run_shell":
         return f"Run shell command: {args.get('command')}"
@@ -864,6 +966,9 @@ def _describe_action(name: str, args: dict) -> str:
     if name == "watch_screen":
         interval = max(300, args.get("interval_seconds", 300))
         return f"Start screen monitoring: check every {interval}s for: {args.get('condition')}"
+    if name == "watch_system":
+        interval = max(60, args.get("interval_seconds", 60))
+        return f"Start system monitoring: check every {interval}s for: {args.get('condition')}"
     if name == "browser_navigate":
         return f"Navigate browser to: {args.get('url')}"
     if name == "browser_click":
@@ -979,6 +1084,18 @@ async def _run_tool(name: str, args: dict) -> str:
                 return "No active screen watch to clear."
             _set_screen_watch(None)
             return "Screen watch cleared."
+        if name == "get_system_stats":
+            from tools.system_monitor import get_stats
+            return await get_stats()
+        if name == "watch_system":
+            interval = max(60, int(args.get("interval_seconds", 60)))
+            _set_system_watch({"condition": args["condition"], "interval_seconds": interval, "last_checked": 0.0})
+            return f"System watch started. Checking every {interval}s for: {args['condition']}"
+        if name == "clear_system_watch":
+            if _SYSTEM_WATCH is None:
+                return "No active system watch to clear."
+            _set_system_watch(None)
+            return "System watch cleared."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

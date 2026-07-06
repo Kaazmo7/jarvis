@@ -86,7 +86,7 @@ backend/
 | 30 | Weather — current conditions + forecast via Open-Meteo (free, no API key) | Done |
 | 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Planned |
 | 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Planned |
-| 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Planned |
+| 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Done |
 | 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Planned |
 | 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Planned |
 | 36 | Clipboard integration — read/summarize current clipboard contents | Planned |

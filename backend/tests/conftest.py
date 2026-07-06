@@ -77,6 +77,8 @@ async def isolated_db(tmp_path, monkeypatch):
 def clear_pending():
     agent._PENDING.clear()
     agent._SCREEN_WATCH = None
+    agent._SYSTEM_WATCH = None
     yield
     agent._PENDING.clear()
     agent._SCREEN_WATCH = None
+    agent._SYSTEM_WATCH = None

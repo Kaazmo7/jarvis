@@ -100,6 +100,13 @@ async def test_clear_screen_watch_runs_inline(fake_acompletion):
     assert result.reply == "Watch cancelled, sir."
 
 
+async def test_get_system_stats_inline_tool():
+    # psutil calls are real and fast — no mock needed.
+    result = await agent._run_tool("get_system_stats", {})
+    assert "CPU:" in result
+    assert "RAM:" in result
+
+
 async def test_chat_four_tool_rounds_succeeds(fake_acompletion):
     # Previously failed at round 3 with the "couldn't complete" message.
     for i in range(4):

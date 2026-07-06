@@ -807,6 +807,8 @@ Five independently shippable features identified on 2026-07-06. Each follows the
 
 ### Phase 33 — System Monitoring
 
+**Status: Done (2026-07-06).** Implemented as designed: `tools/system_monitor.py` (`get_stats` primes per-process CPU counters before sampling — the first `cpu_percent()` per process always reads 0.0), inline `get_system_stats`/`watch_system`/`clear_system_watch` in `agent.py` mirroring the screen-watch trio, `_system_monitor_loop` started/cancelled in `lifespan()` alongside the screen monitor. Minimum interval is 60s (text-only LLM check — cheaper than Phase 22's vision floor of 300s). Verified directly; 45/45 tests pass.
+
 **Goal:** Jarvis can report current CPU/RAM/disk usage and top processes on demand, and set a condition-based watch that alerts when a threshold is crossed (e.g. "tell me when the build finishes" = CPU drops below 20%).
 
 **Approach:** `psutil` for stats. Watch loop follows the same pattern as Phase 22's `watch_screen`: a module-level `_SYSTEM_WATCH` dict, a background `asyncio` task on a configurable interval that checks the condition and fires a notification when triggered. Condition is a natural-language string the LLM evaluates against the current stats snapshot — same pattern as `watch_screen`'s `condition` parameter.

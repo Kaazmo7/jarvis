@@ -867,6 +867,8 @@ Five independently shippable features identified on 2026-07-06. Each follows the
 
 ### Phase 36 — Clipboard Integration
 
+**Status: Done (2026-07-06).** Implemented as designed. `get_clipboard` truncates at 8000 chars (same convention as `read_file`); `set_clipboard` is approval-gated and its approval prompt shows an 80-char preview of the text. Verified directly (write → read-back → empty case, original clipboard restored); 45/45 tests pass.
+
 **Goal:** Jarvis can read the current clipboard and act on it — summarize, translate, reformat — without the user having to paste manually. Can also write back to clipboard.
 
 **Approach:** `pyperclip` for cross-platform clipboard read/write.

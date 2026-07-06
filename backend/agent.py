@@ -79,7 +79,9 @@ _TOOL_INSTRUCTIONS = (
     "Use get_system_stats() to report current CPU/RAM/disk usage and top processes. Use "
     "watch_system(condition, interval_seconds) to alert when a system condition is met (e.g. "
     "'CPU below 20%' to know a build finished — minimum 60s interval, one-shot, requires "
-    "approval); clear_system_watch() cancels it."
+    "approval); clear_system_watch() cancels it. "
+    "Use get_clipboard() when the user refers to something they copied ('summarize what's on my "
+    "clipboard'); use set_clipboard(text) to copy text for them to paste (requires approval)."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -92,7 +94,7 @@ _PROVIDER_MODELS: dict[str, str] = {
 _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
-    "watch_system",
+    "watch_system", "set_clipboard",
 }
 
 _TOOLS = [
@@ -760,6 +762,28 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "get_clipboard",
+            "description": "Read the current text content of the clipboard.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_clipboard",
+            "description": "Replace the clipboard contents with the given text. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "The text to place on the clipboard"},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "screenshot",
             "description": "Capture a screenshot of the current desktop. Requires user approval.",
             "parameters": {"type": "object", "properties": {}},
@@ -969,6 +993,10 @@ def _describe_action(name: str, args: dict) -> str:
     if name == "watch_system":
         interval = max(60, args.get("interval_seconds", 60))
         return f"Start system monitoring: check every {interval}s for: {args.get('condition')}"
+    if name == "set_clipboard":
+        text = args.get("text", "")
+        preview = text[:80] + ("…" if len(text) > 80 else "")
+        return f"Overwrite the clipboard with: {preview}"
     if name == "browser_navigate":
         return f"Navigate browser to: {args.get('url')}"
     if name == "browser_click":

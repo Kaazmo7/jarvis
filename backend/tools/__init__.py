@@ -6,6 +6,7 @@ from tools.browser_automation import (
     browser_get_text, browser_navigate, browser_submit,
 )
 from tools.calendar import cancel_event, create_event, list_events
+from tools.clipboard import get_clipboard, set_clipboard
 from tools.computer import list_dir, open_app, read_file, run_code, run_shell, screenshot, write_file
 from tools.document import read_document, search_files
 from tools.email import draft_email, list_inbox, read_email, send_email
@@ -40,4 +41,6 @@ TOOLS: dict[str, Callable] = {
     "create_event": create_event,
     "list_events": list_events,
     "cancel_event": cancel_event,
+    "get_clipboard": get_clipboard,
+    "set_clipboard": set_clipboard,
 }

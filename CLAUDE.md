@@ -89,7 +89,7 @@ backend/
 | 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Done |
 | 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Planned |
 | 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Planned |
-| 36 | Clipboard integration — read/summarize current clipboard contents | Planned |
+| 36 | Clipboard integration — read/summarize current clipboard contents | Done |
 | 37 | Finance tracking — bank/card transaction import, spending summaries by category | Planned |
 | 38 | Messaging platforms — send/receive WhatsApp, SMS, Slack, or Discord messages | Planned |
 | 39 | Image generation — generate images from text prompts (local Stable Diffusion or API) | Planned |

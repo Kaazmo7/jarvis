@@ -29,9 +29,6 @@ _EMBEDDING_MODEL_PATH = _VOICE_MODELS_DIR / "embedding_model.onnx"
 # Only "hey_jarvis" exists as a pretrained model — a bare "Jarvis" wake word
 # would need custom training, deferred to a future phase.
 WAKEWORD_NAME = "hey_jarvis_v0.1"
-# Tuned against a "hey jarviss"-ish near-miss phrase scoring ~0.5 in testing,
-# vs. ~0.99 for the real phrase — comfortably above the near-miss, below the hit.
-WAKEWORD_THRESHOLD = 0.6
 SAMPLE_RATE = 16000
 FRAME_SAMPLES = 1280  # 80ms at 16kHz — openWakeWord's recommended chunk size
 

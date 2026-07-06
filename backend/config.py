@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     # Phase 23 — Local file search
     file_search_root: str = str(Path.home())
 
+    # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
+    wakeword_threshold: float = 0.6
+    silence_rms_threshold: int = 500
+    silence_frames_to_stop: int = 15
+    max_command_frames: int = 100
+
 
 @lru_cache
 def get_settings() -> Settings:

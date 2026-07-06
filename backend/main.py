@@ -25,12 +25,6 @@ from config import Settings, get_settings
 
 limiter = Limiter(key_func=get_remote_address)
 
-# Phase 10 — always-listening voice tuning. Likely needs real-world adjustment
-# once tested with a live mic (see HANDOFF.md).
-_SILENCE_RMS_THRESHOLD = 500  # int16 RMS energy below this counts as silence
-_SILENCE_FRAMES_TO_STOP = 15  # ~1.2s of silence (at 80ms/frame) ends a command
-_MAX_COMMAND_FRAMES = 100  # ~8s safety cap so a stuck command can't buffer forever
-
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).
 DEFAULT_SESSION_ID = "main"
@@ -297,7 +291,7 @@ async def voice_listen(websocket: WebSocket):
                 continue
 
             if state == "listening":
-                if voice.predict_wakeword(samples) > voice.WAKEWORD_THRESHOLD:
+                if voice.predict_wakeword(samples) > settings.wakeword_threshold:
                     state = "awake"
                     command_buffer = bytearray()
                     silence_frames = 0
@@ -307,9 +301,9 @@ async def voice_listen(websocket: WebSocket):
                 command_buffer += chunk
                 command_frames += 1
                 rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
-                silence_frames = silence_frames + 1 if rms < _SILENCE_RMS_THRESHOLD else 0
+                silence_frames = silence_frames + 1 if rms < settings.silence_rms_threshold else 0
 
-                if silence_frames >= _SILENCE_FRAMES_TO_STOP or command_frames >= _MAX_COMMAND_FRAMES:
+                if silence_frames >= settings.silence_frames_to_stop or command_frames >= settings.max_command_frames:
                     await websocket.send_json({"type": "state", "value": "processing"})
                     text = await voice.transcribe_pcm(bytes(command_buffer))
                     if text.strip():

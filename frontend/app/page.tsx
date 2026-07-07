@@ -28,25 +28,8 @@ const VOICE_DOT_CLASS: Record<VoiceState, string> = {
   disconnected: "bg-red-500",
 };
 
-// Decorative scrolling telemetry — deterministic values so SSR and client agree.
-const TELEMETRY_LINES = Array.from({ length: 14 }, (_, i) => {
-  const hex = (((i + 3) * 2654435761) % 0xffff).toString(16).padStart(4, "0").toUpperCase();
-  const val = ((((i * 7919) % 900) / 10) + 10).toFixed(1);
-  return `0x${hex} · ${val} ▸ OK`;
-});
-
 function formatTime(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function HudRow({ label, value, color }: { label: string; value: string; color: "cyan" | "amber" | "green" }) {
-  const cls = color === "amber" ? "text-amber-400" : color === "green" ? "text-emerald-400" : "text-cyan-400";
-  return (
-    <div className="flex justify-between items-center">
-      <span className="text-gray-500">{label}</span>
-      <span className={`${cls} font-medium`}>{value}</span>
-    </div>
-  );
 }
 
 function MicIcon() {
@@ -102,14 +85,6 @@ export default function ChatPage() {
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
   const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
-  const [clock, setClock] = useState("--:--:--");
-
-  useEffect(() => {
-    const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
-    tick();
-    const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
-  }, []);
 
   const attachedImagePreviewUrl = useMemo(
     () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
@@ -460,10 +435,7 @@ export default function ChatPage() {
     <div className="flex flex-col h-full text-gray-100 font-hudmono">
       {/* Header */}
       <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3 shrink-0">
-        <span className="flex items-baseline gap-3">
-          <span className="font-orbitron holo-chroma holo-glitch text-base tracking-widest text-cyan-400">JARVIS</span>
-          <span className="text-[10px] text-cyan-800 tracking-[0.25em] uppercase hidden sm:inline">MK VII // holographic interface</span>
-        </span>
+        <span className="font-orbitron holo-chroma holo-glitch text-base tracking-widest text-cyan-400">JARVIS</span>
         <button
           onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
           className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
@@ -472,63 +444,22 @@ export default function ChatPage() {
         </button>
       </header>
 
-      {/* Main — two columns */}
-      <div className="flex-1 flex overflow-hidden">
+      {/* Main — hologram centered behind the messages */}
+      <div className="flex-1 relative overflow-hidden">
 
-        {/* Left: orb + HUD readouts */}
-        <div className="hidden sm:flex flex-col items-center justify-start pt-6 pb-4 px-3 w-[220px] shrink-0 border-r border-cyan-900/30 gap-4">
-          <div className="holo-projector holo-float mb-8">
-            <div className={`rounded-full ${orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}`}>
-              <JarvisOrb state={orbState} analyser={orbAnalyser} size={180} />
-            </div>
-          </div>
-          <div className="w-full font-hudmono text-[10px] tracking-wide space-y-1.5 px-1">
-            <HudRow label="SYSTEM"      value="ONLINE"  color="cyan" />
-            <HudRow label="NEURAL LINK" value="ACTIVE"  color="cyan" />
-            <HudRow label="NETWORK"     value="SECURE"  color="cyan" />
-            <HudRow label="AUDIO"       value="READY"   color="cyan" />
-            <HudRow label="TIME"        value={clock}   color="cyan" />
-            <div className="pt-1 space-y-1.5">
-              <div className="flex items-center gap-2">
-                <span className="text-gray-500 w-8 shrink-0">CORE</span>
-                <span className="flex-1 h-[3px] bg-cyan-950/60 overflow-hidden">
-                  <span className="hud-meter-a block h-full bg-cyan-400/70" />
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-gray-500 w-8 shrink-0">PWR</span>
-                <span className="flex-1 h-[3px] bg-cyan-950/60 overflow-hidden">
-                  <span className="hud-meter-b block h-full bg-cyan-400/70" />
-                </span>
-              </div>
-            </div>
-            <div className="border-t border-cyan-900/40 pt-1.5">
-              <HudRow
-                label="STATUS"
-                value={
-                  orbState === "thinking"  ? "PROCESSING"
-                  : orbState === "speaking"  ? "TRANSMITTING"
-                  : orbState === "listening" ? "LISTENING"
-                  : "NOMINAL"
-                }
-                color={orbState === "idle" ? "green" : "amber"}
-              />
-            </div>
-            <div className="border-t border-cyan-900/40 pt-1.5">
-              <p className="text-gray-500 mb-1">TELEMETRY</p>
-              <div className="h-16 overflow-hidden">
-                <div className="telemetry-scroll space-y-0.5 text-cyan-700/80">
-                  {[...TELEMETRY_LINES, ...TELEMETRY_LINES].map((line, i) => (
-                    <div key={i}>{line}</div>
-                  ))}
-                </div>
-              </div>
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-60">
+          <div className="holo-projector holo-float">
+            <div
+              className={`rounded-full ${orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"} ${
+                orbState === "speaking" ? "orb-speak" : ""
+              }`}
+            >
+              <JarvisOrb state={orbState} analyser={orbAnalyser} size={380} />
             </div>
           </div>
         </div>
 
-        {/* Right: messages */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        <div className="relative h-full overflow-y-auto px-4 py-4 space-y-3">
           {messages.length === 0 && (
             <p className="text-center text-cyan-800 text-sm mt-20 uppercase tracking-[0.25em]">
               Awaiting input, sir.<span className="hud-blink text-cyan-500">▌</span>

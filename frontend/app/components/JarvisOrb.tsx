@@ -66,6 +66,18 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
 
       ctx.clearRect(0, 0, size, size);
 
+      // — radar sweep wedge (slow rotating sector, like a scanning pass) —
+      const sweepAngle = t * 0.006 * mult;
+      const sweepGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, 118);
+      sweepGrad.addColorStop(0, "rgba(0,210,255,0.10)");
+      sweepGrad.addColorStop(1, "rgba(0,210,255,0)");
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, 118, sweepAngle, sweepAngle + 0.7);
+      ctx.closePath();
+      ctx.fillStyle = sweepGrad;
+      ctx.fill();
+
       // — particles —
       PARTICLES.forEach((p, i) => {
         particleAngles.current[i] += p.speed * mult;
@@ -100,14 +112,15 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
           ctx.setLineDash([dashOn, dashOff]);
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(0,210,255,${opacity})`;
+          // Outer rings shift toward deeper blue for holographic depth.
+          ctx.strokeStyle = idx >= 3 ? `rgba(0,160,255,${opacity})` : `rgba(0,210,255,${opacity})`;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.setLineDash([]);
         } else {
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(0,210,255,${opacity})`;
+          ctx.strokeStyle = idx >= 3 ? `rgba(0,160,255,${opacity})` : `rgba(0,210,255,${opacity})`;
           ctx.lineWidth = 1;
           ctx.stroke();
         }
@@ -129,6 +142,21 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
           }
         }
       });
+
+      // — gauge ticks (60 fine ticks at r=92, every 5th longer — Stark dial) —
+      const gaugeAngle = -t * 0.0008 * mult;
+      for (let k = 0; k < 60; k++) {
+        const a     = gaugeAngle + (k * Math.PI * 2) / 60;
+        const major = k % 5 === 0;
+        const inner = 92 - (major ? 4 : 2);
+        const outer = 92 + (major ? 4 : 2);
+        ctx.beginPath();
+        ctx.moveTo(cx + inner * Math.cos(a), cy + inner * Math.sin(a));
+        ctx.lineTo(cx + outer * Math.cos(a), cy + outer * Math.sin(a));
+        ctx.strokeStyle = major ? "rgba(0,220,255,0.55)" : "rgba(0,210,255,0.25)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
 
       // — frequency / time-domain bars —
       if (analyser && (state === "speaking" || state === "listening")) {
@@ -182,14 +210,19 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
       const coreR  = 18 * pulse;
       const coreAlpha = state === "speaking" ? 0.95 : 0.85;
       const grad   = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 3);
-      grad.addColorStop(0,   `rgba(180,240,255,${coreAlpha})`);
-      grad.addColorStop(0.3, "rgba(0,200,255,0.55)");
-      grad.addColorStop(0.7, "rgba(0,180,255,0.15)");
-      grad.addColorStop(1,   "transparent");
+      grad.addColorStop(0,    `rgba(235,250,255,${coreAlpha})`);
+      grad.addColorStop(0.15, `rgba(160,235,255,${coreAlpha * 0.9})`);
+      grad.addColorStop(0.35, "rgba(0,200,255,0.5)");
+      grad.addColorStop(0.7,  "rgba(0,140,255,0.14)");
+      grad.addColorStop(1,    "transparent");
+      ctx.save();
+      ctx.shadowColor = "rgba(0,210,255,0.8)";
+      ctx.shadowBlur = 18;
       ctx.beginPath();
       ctx.arc(cx, cy, coreR * 3, 0, Math.PI * 2);
       ctx.fillStyle = grad;
       ctx.fill();
+      ctx.restore();
 
       // — crosshair —
       const CH = 6;

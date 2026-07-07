@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiBase, approveAction, ChatResponse, getDueBriefings, getDueReminders, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
@@ -436,12 +437,20 @@ export default function ChatPage() {
       {/* Header */}
       <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3 shrink-0">
         <span className="font-orbitron holo-chroma holo-glitch text-base tracking-widest text-cyan-400">JARVIS</span>
-        <button
-          onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
-          className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
-        >
-          sign out
-        </button>
+        <div className="flex items-center gap-4">
+          <Link
+            href="/settings"
+            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide"
+          >
+            settings
+          </Link>
+          <button
+            onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
+          >
+            sign out
+          </button>
+        </div>
       </header>
 
       {/* Main — hologram centered behind the messages */}

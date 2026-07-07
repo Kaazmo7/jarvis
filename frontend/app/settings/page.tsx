@@ -1,0 +1,491 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  connectSpotify,
+  getInstallStatus,
+  getSetupConfig,
+  getSetupStatus,
+  login,
+  putSetupConfig,
+  secureCredentials,
+  startInstall,
+  type InstallJob,
+  type SetupField,
+  type SetupStatus,
+} from "@/lib/api";
+
+type FieldDef = {
+  name: string;
+  label: string;
+  kind: "text" | "password" | "select" | "checkbox";
+  options?: string[];
+};
+
+type SectionDef = { title: string; fields: FieldDef[]; spotify?: boolean };
+
+const SECTIONS: SectionDef[] = [
+  {
+    title: "LLM",
+    fields: [
+      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "ollama"] },
+      { name: "anthropic_api_key", label: "Anthropic API key", kind: "password" },
+      { name: "openai_api_key", label: "OpenAI API key", kind: "password" },
+      { name: "google_api_key", label: "Google API key", kind: "password" },
+      { name: "ollama_base_url", label: "Ollama base URL", kind: "text" },
+      { name: "ollama_model", label: "Ollama chat model", kind: "text" },
+      { name: "ollama_vision_model", label: "Ollama vision model", kind: "text" },
+    ],
+  },
+  {
+    title: "Email",
+    fields: [
+      { name: "gmail_email", label: "Gmail address", kind: "text" },
+      { name: "gmail_app_password", label: "Gmail app password", kind: "password" },
+    ],
+  },
+  {
+    title: "GitHub",
+    fields: [
+      { name: "github_token", label: "Personal access token", kind: "password" },
+      { name: "github_default_repo", label: "Default repo (owner/name)", kind: "text" },
+    ],
+  },
+  {
+    title: "Spotify",
+    spotify: true,
+    fields: [
+      { name: "spotify_client_id", label: "Client ID", kind: "text" },
+      { name: "spotify_client_secret", label: "Client secret", kind: "password" },
+    ],
+  },
+  {
+    title: "Weather",
+    fields: [{ name: "default_location", label: "Default location", kind: "text" }],
+  },
+  {
+    title: "Calendar",
+    fields: [
+      { name: "calendar_password", label: "CalDAV password", kind: "password" },
+      { name: "calendar_port", label: "Radicale port", kind: "text" },
+    ],
+  },
+  {
+    title: "Briefings",
+    fields: [
+      { name: "briefing_enabled", label: "Daily briefing enabled", kind: "checkbox" },
+      { name: "briefing_time", label: "Briefing time (HH:MM)", kind: "text" },
+    ],
+  },
+  {
+    title: "Advanced",
+    fields: [
+      { name: "file_search_root", label: "File search root", kind: "text" },
+      { name: "wakeword_threshold", label: "Wake word threshold", kind: "text" },
+      { name: "silence_rms_threshold", label: "Silence RMS threshold", kind: "text" },
+      { name: "silence_frames_to_stop", label: "Silence frames to stop", kind: "text" },
+      { name: "max_command_frames", label: "Max command frames", kind: "text" },
+    ],
+  },
+];
+
+const INSTALLERS: { name: string; label: string; installed: (s: SetupStatus) => boolean; needsOllama?: boolean }[] = [
+  { name: "ollama_model", label: "Ollama chat model", installed: (s) => s.ollama.chat_model_pulled, needsOllama: true },
+  { name: "ollama_vision_model", label: "Ollama vision model", installed: (s) => s.ollama.vision_model_pulled, needsOllama: true },
+  { name: "kokoro_model", label: "Kokoro TTS voice", installed: (s) => s.voice.kokoro },
+  { name: "piper_voice", label: "Piper TTS voice (fallback)", installed: (s) => s.voice.piper },
+  { name: "wakeword_model", label: "“Hey Jarvis” wake word", installed: (s) => s.voice.wakeword },
+  { name: "playwright_chromium", label: "Playwright Chromium", installed: (s) => s.playwright.chromium },
+];
+
+const INPUT_CLASS =
+  "w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-3 py-2 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 placeholder-cyan-800 transition-all";
+
+const BUTTON_CLASS =
+  "bg-cyan-500/20 hover:bg-cyan-400/30 disabled:opacity-40 border border-cyan-300/60 rounded-sm px-4 py-2 text-xs font-medium text-cyan-100 uppercase tracking-[0.2em] transition-colors cursor-pointer";
+
+function Pill({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-[10px] uppercase tracking-wider ${
+        ok ? "border-cyan-400/50 text-cyan-300" : "border-gray-700 text-gray-500"
+      }`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-cyan-400" : "bg-gray-600"}`} />
+      {label}
+    </span>
+  );
+}
+
+export default function SettingsPage() {
+  const router = useRouter();
+  const [token, setToken] = useState<string | null>(null);
+  const [status, setStatus] = useState<SetupStatus | null>(null);
+  const [config, setConfig] = useState<Record<string, SetupField> | null>(null);
+  const [jobs, setJobs] = useState<Record<string, InstallJob>>({});
+  const [edited, setEdited] = useState<Record<string, string | boolean>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [restartFields, setRestartFields] = useState<string[]>([]);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [securing, setSecuring] = useState(false);
+  const [secureNote, setSecureNote] = useState("");
+
+  useEffect(() => {
+    const t = localStorage.getItem("token");
+    if (!t) {
+      router.replace("/login");
+      return;
+    }
+    setToken(t);
+  }, [router]);
+
+  useEffect(() => {
+    if (!token) return;
+    // Set each piece as it arrives — a slow /setup/status (integration probes)
+    // must not delay the jobs snapshot, or a stale snapshot can land after an
+    // Install click and clobber its "running" state.
+    getSetupStatus(token).then(setStatus).catch(() => setError("Failed to load settings"));
+    getSetupConfig(token).then(setConfig).catch(() => setError("Failed to load settings"));
+    getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
+  }, [token]);
+
+  // Poll install jobs every 2s only while one is running.
+  const anyRunning = Object.values(jobs).some((j) => j.status === "running");
+  useEffect(() => {
+    if (!token || !anyRunning) return;
+    const timer = setInterval(async () => {
+      try {
+        const j = await getInstallStatus(token);
+        setJobs(j);
+        if (!Object.values(j).some((x) => x.status === "running")) {
+          setStatus(await getSetupStatus(token));
+        }
+      } catch {
+        // transient — next tick retries
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [token, anyRunning]);
+
+  function fieldValue(f: FieldDef): string | boolean {
+    if (f.name in edited) return edited[f.name];
+    const cfg = config?.[f.name];
+    if (!cfg) return f.kind === "checkbox" ? false : "";
+    if (f.kind === "checkbox") return Boolean(cfg.value);
+    if (cfg.secret) return ""; // secrets render as placeholder mask only
+    return String(cfg.value ?? "");
+  }
+
+  async function handleSave(section: SectionDef) {
+    if (!token) return;
+    const values: Record<string, unknown> = {};
+    for (const f of section.fields) {
+      if (f.name in edited) values[f.name] = edited[f.name];
+    }
+    if (Object.keys(values).length === 0) return;
+    setSaving(section.title);
+    setError("");
+    try {
+      const res = await putSetupConfig(values, token);
+      setRestartFields((prev) => [...new Set([...prev, ...res.restart_required])]);
+      setEdited((prev) => {
+        const next = { ...prev };
+        for (const k of Object.keys(values)) delete next[k];
+        return next;
+      });
+      const [c, s] = await Promise.all([getSetupConfig(token), getSetupStatus(token)]);
+      setConfig(c);
+      setStatus(s);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function handleSecure(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token) return;
+    setSecureNote("");
+    if (newPassword.length < 8) {
+      setSecureNote("Password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setSecureNote("Passwords do not match.");
+      return;
+    }
+    setSecuring(true);
+    try {
+      await secureCredentials(newPassword, token);
+      // Old tokens are dead (fresh JWT secret) — re-login silently.
+      const username = localStorage.getItem("username");
+      if (!username) {
+        localStorage.removeItem("token");
+        router.replace("/login");
+        return;
+      }
+      const fresh = await login(username, newPassword);
+      localStorage.setItem("token", fresh);
+      setToken(fresh);
+      setNewPassword("");
+      setConfirmPassword("");
+      setSecureNote("Credentials updated. A fresh JWT secret was generated.");
+      setStatus(await getSetupStatus(fresh));
+    } catch {
+      setSecureNote("Failed to update credentials.");
+    } finally {
+      setSecuring(false);
+    }
+  }
+
+  async function handleInstall(name: string) {
+    if (!token) return;
+    setError("");
+    try {
+      await startInstall(name, token);
+      // Optimistic — the 2s poll takes over from here.
+      setJobs((prev) => ({ ...prev, [name]: { status: "running", progress: null, detail: "" } }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to start install");
+    }
+  }
+
+  async function handleSpotifyConnect() {
+    if (!token) return;
+    setError("");
+    try {
+      await connectSpotify(token);
+      setJobs((prev) => ({
+        ...prev,
+        spotify_oauth: { status: "running", progress: null, detail: "" },
+      }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to start Spotify connect");
+    }
+  }
+
+  if (!token) return null;
+
+  return (
+    <main className="min-h-screen font-hudmono text-gray-100">
+      <div className="mx-auto max-w-3xl px-4 py-6 space-y-4">
+        <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3">
+          <span className="font-orbitron holo-chroma text-base tracking-widest text-cyan-400">
+            JARVIS <span className="text-cyan-700">// SETTINGS</span>
+          </span>
+          <Link
+            href="/"
+            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide"
+          >
+            back to chat
+          </Link>
+        </header>
+
+        {restartFields.length > 0 && (
+          <div className="holo-panel-amber holo-brackets holo-brackets-amber px-4 py-3 text-xs text-amber-200">
+            <span className="uppercase tracking-[0.2em] glow-text-amber">Restart required</span>
+            <span className="text-amber-200/80"> — restart the backend for these to take effect: {restartFields.join(", ")}</span>
+          </div>
+        )}
+
+        {error && (
+          <div className="holo-panel-amber holo-brackets holo-brackets-amber px-4 py-3 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+
+        {/* Integration status */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// System status</h2>
+          {status ? (
+            <div className="flex flex-wrap gap-2">
+              <Pill ok={status.llm.credentials} label={`LLM · ${status.llm.provider}`} />
+              <Pill ok={status.ollama.reachable} label="Ollama" />
+              <Pill ok={status.email.configured} label="Email" />
+              <Pill ok={status.github.configured} label="GitHub" />
+              <Pill ok={status.spotify.connected} label="Spotify" />
+              <Pill ok={status.calendar.configured} label="Calendar" />
+              <Pill ok={status.weather.configured} label="Weather" />
+              <Pill ok={status.voice.kokoro || status.voice.piper} label="Voice" />
+              <Pill ok={status.voice.wakeword} label="Wake word" />
+              <Pill ok={status.playwright.chromium} label="Browser" />
+            </div>
+          ) : (
+            <div className="hud-loader h-1.5 w-full rounded-sm" />
+          )}
+        </section>
+
+        {/* Security */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Security</h2>
+          {status?.needs_onboarding && (
+            <p className="text-xs text-amber-300 glow-text-amber">
+              Default credentials are still active — set a real password.
+            </p>
+          )}
+          <form onSubmit={handleSecure} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="password"
+                placeholder="New password (min 8 chars)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className={INPUT_CLASS}
+              />
+              <input
+                type="password"
+                placeholder="Confirm new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+            {secureNote && <p className="text-xs text-cyan-300">{secureNote}</p>}
+            <button type="submit" disabled={securing || !newPassword} className={BUTTON_CLASS}>
+              {securing ? "Updating..." : "Update password + JWT secret"}
+            </button>
+          </form>
+        </section>
+
+        {/* Config sections */}
+        {SECTIONS.map((section) => (
+          <section key={section.title} className="holo-panel holo-brackets p-5 space-y-3">
+            <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// {section.title}</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {section.fields.map((f) => {
+                const cfg = config?.[f.name];
+                const restart = cfg?.restart_required;
+                return (
+                  <label key={f.name} className="block space-y-1">
+                    <span className="text-[10px] text-cyan-700 uppercase tracking-wider">
+                      {f.label}
+                      {restart && <span className="text-amber-400/80"> · restart</span>}
+                    </span>
+                    {f.kind === "select" ? (
+                      <select
+                        value={String(fieldValue(f))}
+                        onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                        className={INPUT_CLASS}
+                      >
+                        {f.options!.map((o) => (
+                          <option key={o} value={o} className="bg-slate-900">
+                            {o}
+                          </option>
+                        ))}
+                      </select>
+                    ) : f.kind === "checkbox" ? (
+                      <span className="flex h-9 items-center">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(fieldValue(f))}
+                          onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.checked }))}
+                          className="h-4 w-4 accent-cyan-400"
+                        />
+                      </span>
+                    ) : (
+                      <input
+                        type={f.kind}
+                        value={String(fieldValue(f))}
+                        placeholder={cfg?.secret ? String(cfg.value || "not set") : undefined}
+                        onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                        className={INPUT_CLASS}
+                      />
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => handleSave(section)}
+                disabled={saving !== null || !section.fields.some((f) => f.name in edited)}
+                className={BUTTON_CLASS}
+              >
+                {saving === section.title ? "Saving..." : "Save"}
+              </button>
+              {section.spotify && (
+                <>
+                  <button
+                    onClick={handleSpotifyConnect}
+                    disabled={!status?.spotify.credentials || jobs.spotify_oauth?.status === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    {jobs.spotify_oauth?.status === "running"
+                      ? "Waiting for browser..."
+                      : status?.spotify.connected
+                        ? "Reconnect Spotify"
+                        : "Connect Spotify"}
+                  </button>
+                  {jobs.spotify_oauth?.status === "error" && (
+                    <span className="text-xs text-red-300">{jobs.spotify_oauth.detail}</span>
+                  )}
+                  {jobs.spotify_oauth?.status === "done" && (
+                    <span className="text-xs text-cyan-300">connected</span>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+        ))}
+
+        {/* Installers */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Components</h2>
+          <div className="space-y-2">
+            {INSTALLERS.map((inst) => {
+              const job = jobs[inst.name];
+              const installed = status ? inst.installed(status) : false;
+              const running = job?.status === "running";
+              const blocked = inst.needsOllama && status ? !status.ollama.reachable : false;
+              return (
+                <div key={inst.name} className="border border-cyan-900/40 rounded-sm px-3 py-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-cyan-100">{inst.label}</span>
+                    {installed && !running ? (
+                      <span className="text-[10px] text-cyan-400 uppercase tracking-wider">✓ installed</span>
+                    ) : running ? (
+                      <span className="text-[10px] text-cyan-300 uppercase tracking-wider">
+                        {job.progress != null ? `${job.progress}%` : "working..."}
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => handleInstall(inst.name)}
+                        disabled={blocked}
+                        title={blocked ? "Ollama is not reachable" : undefined}
+                        className={BUTTON_CLASS}
+                      >
+                        {job?.status === "error" ? "Retry" : "Install"}
+                      </button>
+                    )}
+                  </div>
+                  {running &&
+                    (job.progress != null ? (
+                      <div className="h-1.5 w-full rounded-sm bg-cyan-950/60">
+                        <div
+                          className="h-full rounded-sm bg-cyan-400/80 shadow-[0_0_8px_rgba(56,189,248,0.5)] transition-all"
+                          style={{ width: `${job.progress}%` }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="hud-loader h-1.5 w-full rounded-sm" />
+                    ))}
+                  {running && job.detail && (
+                    <p className="text-[10px] text-cyan-700 truncate">{job.detail}</p>
+                  )}
+                  {job?.status === "error" && (
+                    <p className="text-[10px] text-red-300 truncate">{job.detail}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

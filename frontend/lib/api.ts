@@ -163,6 +163,104 @@ export async function getDueReminders(token: string): Promise<DueReminder[]> {
   return res.json();
 }
 
+export type SetupStatus = {
+  needs_onboarding: boolean;
+  llm: { provider: string; credentials: boolean };
+  ollama: { reachable: boolean; chat_model_pulled: boolean; vision_model_pulled: boolean };
+  email: { configured: boolean };
+  github: { configured: boolean };
+  spotify: { credentials: boolean; connected: boolean };
+  calendar: { configured: boolean };
+  weather: { configured: boolean };
+  voice: { piper: boolean; kokoro: boolean; wakeword: boolean };
+  playwright: { chromium: boolean };
+};
+
+export type SetupField = {
+  value: string | number | boolean | string[];
+  secret: boolean;
+  restart_required: boolean;
+};
+
+export type SaveResult = { saved: string[]; restart_required: string[] };
+
+export type InstallJob = {
+  status: "running" | "done" | "error";
+  progress: number | null;
+  detail: string;
+};
+
+async function getAuthed(path: string, token: string): Promise<Response> {
+  const res = await fetch(`${apiBase()}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Request failed");
+  return res;
+}
+
+export async function getSetupStatus(token: string): Promise<SetupStatus> {
+  return (await getAuthed("/setup/status", token)).json();
+}
+
+export async function getSetupConfig(token: string): Promise<Record<string, SetupField>> {
+  const { fields } = await (await getAuthed("/setup/config", token)).json();
+  return fields;
+}
+
+export async function putSetupConfig(
+  values: Record<string, unknown>,
+  token: string
+): Promise<SaveResult> {
+  const res = await fetch(`${apiBase()}/setup/config`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ values }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Save failed");
+  }
+  return res.json();
+}
+
+export async function secureCredentials(newPassword: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/setup/secure`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ new_password: newPassword }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to update credentials");
+}
+
+export async function startInstall(name: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/setup/install/${name}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok && res.status !== 409) throw new Error("Failed to start install");
+}
+
+export async function getInstallStatus(token: string): Promise<Record<string, InstallJob>> {
+  const { jobs } = await (await getAuthed("/setup/install/status", token)).json();
+  return jobs;
+}
+
+export async function connectSpotify(token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/setup/spotify/connect`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok && res.status !== 409) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to start Spotify connect");
+  }
+}
+
 export type DueBriefing = { id: number; content: string; created_at: string };
 
 export async function getDueBriefings(token: string): Promise<DueBriefing[]> {

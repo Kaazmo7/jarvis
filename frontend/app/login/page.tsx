@@ -19,6 +19,8 @@ export default function LoginPage() {
     try {
       const token = await login(username, password);
       localStorage.setItem("token", token);
+      // Kept for the Settings page's silent re-login after a password change.
+      localStorage.setItem("username", username);
       router.replace("/");
     } catch {
       setError("Invalid username or password");

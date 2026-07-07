@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     discord_bot_token: str = ""
     discord_default_channel_id: str = ""
 
+    # Phase 39 — Image generation
+    image_gen_model: str = "stabilityai/sd-turbo"
+
     # Phase 34 — Scheduled briefings
     briefing_enabled: bool = False
     briefing_time: str = "08:00"  # 24h local time, zero-padded HH:MM

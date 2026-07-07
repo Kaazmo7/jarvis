@@ -156,7 +156,13 @@ export default function ChatPage() {
     } else {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: res.response, time: Date.now(), tools: res.tools_used },
+        {
+          role: "jarvis",
+          text: res.response,
+          time: Date.now(),
+          tools: res.tools_used,
+          imageUrl: res.images?.length ? `data:image/png;base64,${res.images[0]}` : undefined,
+        },
       ]);
     }
   }
@@ -189,9 +195,14 @@ export default function ChatPage() {
           setPendingApproval({ id: event.id, description: event.description });
         } else if (event.type === "done") {
           setSessionId(event.session_id);
+          const doneImages = event.images;
           setMessages((prev) => {
             const next = [...prev];
-            next[next.length - 1] = { ...next[next.length - 1], tools: event.tools_used };
+            next[next.length - 1] = {
+              ...next[next.length - 1],
+              tools: event.tools_used,
+              imageUrl: doneImages?.length ? `data:image/png;base64,${doneImages[0]}` : undefined,
+            };
             return next;
           });
           if (autoSpeak && fullText) handleSpeak(fullText);

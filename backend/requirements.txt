@@ -66,3 +66,10 @@ pyperclip>=1.9.0
 
 # Phase 31 — Spotify control
 spotipy>=2.24.0
+
+# Phase 39 — Image generation (PyPI torch is the CPU build; on a CUDA machine
+# reinstall with: pip install torch --index-url https://download.pytorch.org/whl/cu124)
+torch
+diffusers>=0.30.0
+transformers
+accelerate

@@ -95,7 +95,9 @@ _TOOL_INSTRUCTIONS = (
     "resolved from the current date below; use list_transactions(period, category) to see "
     "individual transactions. "
     "Use discord_send(message, channel_id) to send a Discord message (requires approval); "
-    "omit channel_id for the default channel."
+    "omit channel_id for the default channel. "
+    "Use generate_image(prompt) when the user asks you to draw, create, or generate a picture — "
+    "the image is shown to them automatically; just confirm it in your reply."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -848,6 +850,23 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "generate_image",
+            "description": (
+                "Generate an image from a text prompt with local Stable Diffusion and show it "
+                "to the user in chat. Slow (can take minutes on CPU)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "What the image should depict, e.g. 'a red apple on a wooden table'"},
+                },
+                "required": ["prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "spotify_play",
             "description": (
                 "Play music on Spotify. With a query, searches for the track and plays it; "
@@ -1015,6 +1034,7 @@ class _ChatState:
     kwargs: dict
     rounds_done: int = 0
     tools_used: list[str] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)  # base64 PNGs for the frontend, never the model
 
 
 @dataclass
@@ -1029,6 +1049,7 @@ class ChatResult:
     reply: str | None = None
     approval: ApprovalRequest | None = None
     tools_used: list[str] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1480,6 +1501,19 @@ def _append_tool_result(state: _ChatState, tc, name: str, result: str) -> None:
     image payload can't go there — a short text confirmation goes in the
     normal tool-result slot, and the actual image is injected as a synthetic
     follow-up user message so the next round's completion call can see it."""
+    if name == "generate_image":
+        # Success is a raw base64 payload (no spaces); failures are short prose
+        # (not-installed guidance or _run_tool's error string) and fall through
+        # as a normal tool result. The image itself goes to the frontend via
+        # state.images — the model never needs to see (or pay tokens for) it.
+        if " " not in result:
+            state.images.append(result)
+            state.kwargs["messages"].append(
+                {"role": "tool", "tool_call_id": tc.id, "content": "Image generated and shown to the user."}
+            )
+            return
+        state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+        return
     if name == "screenshot":
         state.kwargs["messages"].append(
             {"role": "tool", "tool_call_id": tc.id, "content": "Screenshot captured."}
@@ -1563,6 +1597,7 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
                 session_id=state.session_id,
                 approval=ApprovalRequest(id=approval_id, description=_describe_action(name, args)),
                 tools_used=state.tools_used,
+                images=state.images,
             )
 
         result = await _run_tool(name, args)
@@ -1580,7 +1615,7 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
         if not msg.tool_calls:
             reply = msg.content or ""
             await memory.save_message(state.session_id, "assistant", reply)
-            return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used)
+            return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used, images=state.images)
 
         state.kwargs["messages"].append(msg)
         pending = await _process_tool_calls(state, list(msg.tool_calls))
@@ -1592,7 +1627,7 @@ async def _run_rounds(state: _ChatState) -> ChatResult:
     # so fail cleanly instead.
     reply = "I wasn't able to complete that — could you try rephrasing?"
     await memory.save_message(state.session_id, "assistant", reply)
-    return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used)
+    return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used, images=state.images)
 
 
 async def _stream_rounds(state: _ChatState):
@@ -1640,7 +1675,7 @@ async def _stream_rounds(state: _ChatState):
 
         if not saw_tool_calls:
             await memory.save_message(state.session_id, "assistant", full_text)
-            yield {"type": "done", "session_id": state.session_id, "tools_used": state.tools_used}
+            yield {"type": "done", "session_id": state.session_id, "tools_used": state.tools_used, "images": state.images}
             return
 
         tool_calls = [accumulated[i] for i in sorted(accumulated) if accumulated[i].function.name]

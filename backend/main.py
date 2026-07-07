@@ -207,6 +207,7 @@ class ChatResponse(BaseModel):
     approval_id: str | None = None
     approval_description: str | None = None
     tools_used: list[str] = []
+    images: list[str] = []  # base64 PNGs from generate_image
 
 
 def _to_response(result: agent.ChatResult) -> ChatResponse:
@@ -217,7 +218,10 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
             approval_description=result.approval.description,
             tools_used=result.tools_used,
         )
-    return ChatResponse(response=result.reply or "", session_id=result.session_id, tools_used=result.tools_used)
+    return ChatResponse(
+        response=result.reply or "", session_id=result.session_id,
+        tools_used=result.tools_used, images=result.images,
+    )
 
 
 @app.get("/health")

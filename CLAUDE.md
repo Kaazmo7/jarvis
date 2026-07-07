@@ -92,7 +92,7 @@ backend/
 | 36 | Clipboard integration — read/summarize current clipboard contents | Done |
 | 37 | Finance tracking — bank/card transaction import, spending summaries by category | Done |
 | 38 | Messaging platforms — Discord send (bot token via REST); other platforms opt-in later | Done — needs `DISCORD_BOT_TOKEN` in Settings for use via chat |
-| 39 | Image generation — generate images from text prompts (local Stable Diffusion or API) | Planned |
+| 39 | Image generation — local Stable Diffusion (sd-turbo), GPU-ready with CPU fallback, inline in chat | Done |
 | 40 | Multi-step autonomous tasks — chain tools across multiple rounds without per-step prompts | Planned |
 | 41 | Settings tab + first-run onboarding wizard — in-app config editing, one-click installers, in-app Spotify OAuth | Done |
 

@@ -66,6 +66,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Discord
     "discord_bot_token": _FieldMeta(secret=True),
     "discord_default_channel_id": _FieldMeta(),
+    # Image generation
+    "image_gen_model": _FieldMeta(),
     # Briefings — scheduler task is created (or not) in lifespan
     "briefing_enabled": _FieldMeta(restart_required=True),
     "briefing_time": _FieldMeta(restart_required=True),

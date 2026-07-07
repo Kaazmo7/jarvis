@@ -20,6 +20,7 @@ export type ChatResponse = {
   approval_id?: string | null;
   approval_description?: string | null;
   tools_used?: string[];
+  images?: string[];
 };
 
 function handleUnauthorized(res: Response) {
@@ -109,7 +110,7 @@ export type StreamEvent =
   | { type: "token"; text: string }
   | { type: "tool"; name: string }
   | { type: "approval"; id: string; description: string }
-  | { type: "done"; session_id: string; tools_used: string[] }
+  | { type: "done"; session_id: string; tools_used: string[]; images?: string[] }
   | { type: "error"; message: string; session_id: string };
 
 export async function* streamMessage(

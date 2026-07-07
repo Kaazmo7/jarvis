@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { login } from "@/lib/api";
+import JarvisOrb from "@/app/components/JarvisOrb";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -27,23 +28,30 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-gray-950">
-      <div className="w-full max-w-sm space-y-6 px-4 font-hudmono">
-        <div className="text-center">
-          <h1 className="font-orbitron glow-text text-3xl tracking-widest text-cyan-400">JARVIS</h1>
-          <p className="text-cyan-700 text-xs mt-1.5 tracking-wide uppercase">personal AI assistant</p>
+    <main className="min-h-screen flex items-center justify-center">
+      <div className="w-full max-w-sm space-y-5 px-4 font-hudmono">
+        <div className="boot-in flex justify-center">
+          <div className="orb-glow-idle rounded-full">
+            <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={150} />
+          </div>
+        </div>
+
+        <div className="boot-in boot-in-delay-1 text-center">
+          <h1 className="font-orbitron glow-text text-3xl tracking-widest text-cyan-400 holo-flicker">JARVIS</h1>
+          <p className="text-cyan-700 text-xs mt-1.5 tracking-[0.3em] uppercase">personal AI assistant</p>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="hud-corner glow-border space-y-3 bg-gray-900/60 p-5 border border-cyan-900/40"
+          className="boot-in boot-in-delay-2 holo-panel holo-brackets space-y-3 p-5"
         >
+          <p className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Identity verification</p>
           <input
             type="text"
             placeholder="Username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            className="w-full bg-gray-800/80 rounded-md px-4 py-3 text-sm text-cyan-100 outline-none focus:ring-1 focus:ring-cyan-400 placeholder-gray-500"
+            className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
             required
           />
           <input
@@ -51,16 +59,16 @@ export default function LoginPage() {
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full bg-gray-800/80 rounded-md px-4 py-3 text-sm text-cyan-100 outline-none focus:ring-1 focus:ring-cyan-400 placeholder-gray-500"
+            className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
             required
           />
-          {error && <p className="text-red-400 text-xs text-center">{error}</p>}
+          {error && <p className="text-red-400 glow-text-amber text-xs text-center uppercase tracking-wide">{error}</p>}
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 rounded-md py-3 text-sm font-medium text-white tracking-wide transition-colors cursor-pointer"
+            className="holo-sweep w-full bg-cyan-600/80 hover:bg-cyan-500/80 disabled:opacity-40 border border-cyan-400/50 rounded-sm py-3 text-sm font-medium text-white uppercase tracking-[0.25em] transition-colors cursor-pointer"
           >
-            {loading ? "Signing in..." : "Sign in"}
+            {loading ? "Authenticating..." : "Authenticate"}
           </button>
         </form>
       </div>

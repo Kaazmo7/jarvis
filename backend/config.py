@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     spotify_client_secret: str = ""
     spotify_refresh_token: str = ""
 
+    # Phase 32 — GitHub
+    github_token: str = ""
+    github_default_repo: str = ""
+
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500

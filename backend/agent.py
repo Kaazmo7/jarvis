@@ -83,7 +83,10 @@ _TOOL_INSTRUCTIONS = (
     "Use get_clipboard() when the user refers to something they copied ('summarize what's on my "
     "clipboard'); use set_clipboard(text) to copy text for them to paste (requires approval). "
     "For music, use spotify_play(query) to play a track (or resume with no query), spotify_pause, "
-    "spotify_next, spotify_volume(level 0-100), and spotify_now_playing to see what's on."
+    "spotify_next, spotify_volume(level 0-100), and spotify_now_playing to see what's on. "
+    "For GitHub, use github_list_prs(repo) and github_get_pr(repo, number) for pull requests, "
+    "github_list_issues(repo, state) for issues, and github_create_issue(title, body, repo) to "
+    "open a new issue (requires approval); repo is owner/name, omit it for the default repo."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -96,7 +99,7 @@ _PROVIDER_MODELS: dict[str, str] = {
 _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
-    "watch_system", "set_clipboard",
+    "watch_system", "set_clipboard", "github_create_issue",
 }
 
 _TOOLS = [
@@ -819,6 +822,66 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "github_list_prs",
+            "description": "List open pull requests in a GitHub repository.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "Repository in owner/name format. Omit to use the configured default repo."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "github_get_pr",
+            "description": "Get details of a specific GitHub pull request — title, author, branches, change stats, description.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "Repository in owner/name format. Omit to use the configured default repo."},
+                    "number": {"type": "integer", "description": "The pull request number"},
+                },
+                "required": ["number"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "github_list_issues",
+            "description": "List issues in a GitHub repository (excludes pull requests).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "Repository in owner/name format. Omit to use the configured default repo."},
+                    "state": {"type": "string", "enum": ["open", "closed", "all"], "description": "Issue state filter. Defaults to 'open'."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "github_create_issue",
+            "description": "Create a new issue in a GitHub repository. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Issue title"},
+                    "body": {"type": "string", "description": "Issue body/description"},
+                    "repo": {"type": "string", "description": "Repository in owner/name format. Omit to use the configured default repo."},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_clipboard",
             "description": "Read the current text content of the clipboard.",
             "parameters": {"type": "object", "properties": {}},
@@ -1054,6 +1117,9 @@ def _describe_action(name: str, args: dict) -> str:
         text = args.get("text", "")
         preview = text[:80] + ("…" if len(text) > 80 else "")
         return f"Overwrite the clipboard with: {preview}"
+    if name == "github_create_issue":
+        repo = args.get("repo") or "the default repo"
+        return f"Create GitHub issue in {repo}: {args.get('title')}"
     if name == "browser_navigate":
         return f"Navigate browser to: {args.get('url')}"
     if name == "browser_click":

@@ -10,6 +10,7 @@ from tools.clipboard import get_clipboard, set_clipboard
 from tools.computer import list_dir, open_app, read_file, run_code, run_shell, screenshot, write_file
 from tools.document import read_document, search_files
 from tools.email import draft_email, list_inbox, read_email, send_email
+from tools.github import github_create_issue, github_get_pr, github_list_issues, github_list_prs
 from tools.search import web_search
 from tools.spotify import (
     spotify_next, spotify_now_playing, spotify_pause, spotify_play, spotify_volume,
@@ -51,4 +52,8 @@ TOOLS: dict[str, Callable] = {
     "spotify_next": spotify_next,
     "spotify_volume": spotify_volume,
     "spotify_now_playing": spotify_now_playing,
+    "github_list_prs": github_list_prs,
+    "github_get_pr": github_get_pr,
+    "github_list_issues": github_list_issues,
+    "github_create_issue": github_create_issue,
 }

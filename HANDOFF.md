@@ -791,6 +791,8 @@ Five independently shippable features identified on 2026-07-06. Each follows the
 
 ### Phase 32 — GitHub Integration
 
+**Status: Done (2026-07-06).** 4 tools in `tools/github.py` via async httpx (httpx promoted from test-only to runtime dep). Gmail-style lazy config (`GITHUB_TOKEN`/`GITHUB_DEFAULT_REPO`); `github_create_issue` approval-gated. Verified live against the real `Kaazmo7/jarvis` repo using the local `gh` CLI token in a throwaway script (list_prs/list_issues returned real authenticated responses; nonexistent repo degraded to a graceful error string) — chat usage still needs `GITHUB_TOKEN` set in `.env`. 45/45 tests pass.
+
 **Goal:** Jarvis can answer questions about your GitHub repos — open PRs, recent issues, PR review status — and optionally create issues on request.
 
 **Approach:** GitHub REST API via `httpx` (already in requirements as a test dep) with a personal access token (PAT). No OAuth needed for a single-user tool. PAT scoped to `repo` read + `issues` write.

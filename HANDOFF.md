@@ -856,6 +856,8 @@ Five independently shippable features identified on 2026-07-06. Each follows the
 
 ### Phase 35 — Conditional Reminders
 
+**Status: Done (2026-07-06).** `condition` column added to `reminders` (with an idempotent `PRAGMA table_info` + `ALTER TABLE` migration in `init_db`, verified against a copy of the real DB). Conditional reminders flow through new `get_due_conditional_reminders`/`mark_reminder_delivered`/`requeue_reminder` — the `/reminders/due` endpoint evaluates each due condition via `agent.evaluate_condition()` (a small standalone tool loop offering only ungated tools, so it can call `get_weather`/`get_system_stats` but can never block on approval; returns False if no verdict within 3 rounds) and either delivers or requeues **+300s** (`_CONDITION_RECHECK_SECONDS` — re-evaluating on every 30s frontend poll would hammer the local model). **Known behavior, per design:** a never-true condition requeues indefinitely; the user cancels it via `cancel_reminder` if it goes stale. 48/48 tests pass (3 new).
+
 **Goal:** Reminders that fire based on a condition rather than (or in addition to) a fixed time. "Remind me to take an umbrella if it's going to rain tomorrow morning" — checks weather at the scheduled time and only notifies if the condition holds.
 
 **Approach:** Extend the existing `reminders` table with an optional `condition` text column. The reminder poller in `main.py` evaluates any condition by running a quick `agent.chat()` call with a yes/no prompt ("Given the current context, is this condition true: [condition]? Answer only yes or no.") before marking it delivered. If the condition is false the reminder is re-queued for the next poll interval. Condition evaluation uses no approval-gated tools.

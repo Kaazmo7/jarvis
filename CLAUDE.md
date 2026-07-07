@@ -88,7 +88,7 @@ backend/
 | 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Done — needs `GITHUB_TOKEN` in `.env` for use via chat |
 | 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Done |
 | 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Planned |
-| 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Planned |
+| 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Done |
 | 36 | Clipboard integration — read/summarize current clipboard contents | Done |
 | 37 | Finance tracking — bank/card transaction import, spending summaries by category | Planned |
 | 38 | Messaging platforms — send/receive WhatsApp, SMS, Slack, or Discord messages | Planned |

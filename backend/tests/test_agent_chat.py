@@ -100,6 +100,24 @@ async def test_clear_screen_watch_runs_inline(fake_acompletion):
     assert result.reply == "Watch cancelled, sir."
 
 
+async def test_evaluate_condition_yes_no(fake_acompletion):
+    fake_acompletion.responses.append(make_text_response("YES"))
+    assert await agent.evaluate_condition("it is raining") is True
+
+    fake_acompletion.responses.append(make_text_response("No, it is not."))
+    assert await agent.evaluate_condition("it is raining") is False
+
+
+async def test_evaluate_condition_uses_tools_then_answers(fake_acompletion):
+    fake_acompletion.responses.append(make_tool_call_response("list_reminders", {}, call_id="call_1"))
+    fake_acompletion.responses.append(make_text_response("YES"))
+    assert await agent.evaluate_condition("there is at least one reminder") is True
+    # Approval-gated tools must not be offered to the background evaluator.
+    for call in fake_acompletion.calls:
+        offered = {t["function"]["name"] for t in call.get("tools", [])}
+        assert not (offered & agent._APPROVAL_REQUIRED)
+
+
 async def test_get_system_stats_inline_tool():
     # psutil calls are real and fast — no mock needed.
     result = await agent._run_tool("get_system_stats", {})

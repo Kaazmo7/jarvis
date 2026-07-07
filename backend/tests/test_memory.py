@@ -68,7 +68,7 @@ async def test_save_summary_upsert_overwrites():
 async def test_create_list_cancel_reminder():
     reminder_id = await memory.create_reminder("buy milk", "2026-01-01T09:00:00")
     reminders = await memory.list_reminders()
-    assert reminders == [{"id": reminder_id, "message": "buy milk", "fire_at": "2026-01-01T09:00:00"}]
+    assert reminders == [{"id": reminder_id, "message": "buy milk", "fire_at": "2026-01-01T09:00:00", "condition": ""}]
 
     assert await memory.cancel_reminder(reminder_id) is True
     assert await memory.list_reminders() == []
@@ -86,6 +86,28 @@ async def test_get_due_reminders_returns_and_marks_delivered_once():
     assert await memory.get_due_reminders() == []
     remaining = await memory.list_reminders()
     assert [r["message"] for r in remaining] == ["far future"]
+
+
+async def test_conditional_reminder_flow():
+    reminder_id = await memory.create_reminder("umbrella", "2000-01-01T00:00:00", "it is raining")
+
+    # Conditional reminders never come back from the unconditional path.
+    assert await memory.get_due_reminders() == []
+
+    # Returned without being marked delivered — caller decides.
+    due = await memory.get_due_conditional_reminders()
+    assert [r["id"] for r in due] == [reminder_id]
+    assert due[0]["condition"] == "it is raining"
+    assert [r["id"] for r in await memory.get_due_conditional_reminders()] == [reminder_id]
+
+    # Requeued into the future → no longer due.
+    await memory.requeue_reminder(reminder_id, "2999-01-01T00:00:00")
+    assert await memory.get_due_conditional_reminders() == []
+
+    # Due again and delivered → gone for good.
+    await memory.requeue_reminder(reminder_id, "2000-01-01T00:00:00")
+    await memory.mark_reminder_delivered(reminder_id)
+    assert await memory.get_due_conditional_reminders() == []
 
 
 async def test_create_list_complete_task():

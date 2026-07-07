@@ -43,6 +43,7 @@ async def init_db() -> None:
                 message     TEXT NOT NULL,
                 fire_at     TIMESTAMP NOT NULL,
                 delivered   BOOLEAN NOT NULL DEFAULT 0,
+                condition   TEXT NOT NULL DEFAULT '',
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -76,6 +77,12 @@ async def init_db() -> None:
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name);
         """)
+        # Phase 35 migration — reminders tables created before the condition
+        # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
+        async with db.execute("PRAGMA table_info(reminders)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "condition" not in columns:
+            await db.execute("ALTER TABLE reminders ADD COLUMN condition TEXT NOT NULL DEFAULT ''")
         await db.commit()
 
 
@@ -189,10 +196,11 @@ async def export_memory_md(session_id: str) -> None:
     _MEMORY_MD_PATH.write_text("\n".join(lines), encoding="utf-8")
 
 
-async def create_reminder(message: str, fire_at: str) -> int:
+async def create_reminder(message: str, fire_at: str, condition: str = "") -> int:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute(
-            "INSERT INTO reminders (message, fire_at) VALUES (?, ?)", (message, fire_at)
+            "INSERT INTO reminders (message, fire_at, condition) VALUES (?, ?, ?)",
+            (message, fire_at, condition),
         )
         await db.commit()
         return cursor.lastrowid
@@ -202,10 +210,13 @@ async def list_reminders() -> list[dict]:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, message, fire_at FROM reminders WHERE delivered = 0 ORDER BY fire_at"
+            "SELECT id, message, fire_at, condition FROM reminders WHERE delivered = 0 ORDER BY fire_at"
         ) as cursor:
             rows = await cursor.fetchall()
-    return [{"id": r["id"], "message": r["message"], "fire_at": r["fire_at"]} for r in rows]
+    return [
+        {"id": r["id"], "message": r["message"], "fire_at": r["fire_at"], "condition": r["condition"]}
+        for r in rows
+    ]
 
 
 async def cancel_reminder(reminder_id: int) -> bool:
@@ -362,11 +373,15 @@ async def get_due_reminders() -> list[dict]:
     # the model is told to produce (agent.py's system prompt) — SQLite's
     # CURRENT_TIMESTAMP is UTC and space-separated, not lexicographically
     # comparable to that format.
+    # Only unconditional reminders — conditional ones go through
+    # get_due_conditional_reminders so the caller can evaluate the condition
+    # before deciding to deliver or requeue.
     now = datetime.now().isoformat()
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, message, fire_at FROM reminders WHERE delivered = 0 AND fire_at <= ?", (now,)
+            "SELECT id, message, fire_at FROM reminders WHERE delivered = 0 AND condition = '' AND fire_at <= ?",
+            (now,),
         ) as cursor:
             rows = await cursor.fetchall()
         due = [{"id": r["id"], "message": r["message"], "fire_at": r["fire_at"]} for r in rows]
@@ -376,3 +391,33 @@ async def get_due_reminders() -> list[dict]:
             await db.execute(f"UPDATE reminders SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+async def get_due_conditional_reminders() -> list[dict]:
+    # Does NOT mark delivered — the caller evaluates the condition and then
+    # either mark_reminder_delivered()s or requeue_reminder()s each one.
+    now = datetime.now().isoformat()
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, message, fire_at, condition FROM reminders "
+            "WHERE delivered = 0 AND condition != '' AND fire_at <= ?",
+            (now,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        {"id": r["id"], "message": r["message"], "fire_at": r["fire_at"], "condition": r["condition"]}
+        for r in rows
+    ]
+
+
+async def mark_reminder_delivered(reminder_id: int) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("UPDATE reminders SET delivered = 1 WHERE id = ?", (reminder_id,))
+        await db.commit()
+
+
+async def requeue_reminder(reminder_id: int, next_check_at: str) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("UPDATE reminders SET fire_at = ? WHERE id = ?", (next_check_at, reminder_id))
+        await db.commit()

@@ -3,6 +3,7 @@ import base64
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -185,10 +186,23 @@ async def me(username: Annotated[str, Depends(get_current_user)]):
     return {"username": username}
 
 
+# How far a conditional reminder is pushed back when its condition isn't true
+# yet — re-evaluating an LLM call on every 30s frontend poll would be wasteful.
+_CONDITION_RECHECK_SECONDS = 300
+
+
 @app.get("/reminders/due")
 @limiter.limit("30/minute")
 async def reminders_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
-    return await memory.get_due_reminders()
+    due = await memory.get_due_reminders()
+    for r in await memory.get_due_conditional_reminders():
+        if await agent.evaluate_condition(r["condition"]):
+            await memory.mark_reminder_delivered(r["id"])
+            due.append({"id": r["id"], "message": r["message"], "fire_at": r["fire_at"]})
+        else:
+            next_check = (datetime.now() + timedelta(seconds=_CONDITION_RECHECK_SECONDS)).isoformat()
+            await memory.requeue_reminder(r["id"], next_check)
+    return due
 
 
 @app.post("/chat", response_model=ChatResponse)

@@ -47,7 +47,9 @@ _TOOL_INSTRUCTIONS = (
     "absolute fire_at timestamp (ISO 8601) resolved from the current date/time given below — "
     "the user may say things like 'in 30 minutes' or 'tomorrow at 9am', so compute the real "
     "timestamp yourself. Use list_reminders to check upcoming reminders and cancel_reminder to "
-    "remove one. "
+    "remove one. For conditional reminders ('remind me to take an umbrella if it rains "
+    "tomorrow'), also pass condition — a plain-language statement checked when the reminder "
+    "comes due; it only fires if the condition is then true. "
     "Use create_event to add a calendar event with a title, start and end (ISO 8601 resolved "
     "from current date/time), and optional description; list_events to see upcoming events; "
     "cancel_event to remove one by its event_id. "
@@ -440,12 +442,16 @@ _TOOLS = [
         "type": "function",
         "function": {
             "name": "create_reminder",
-            "description": "Schedule a reminder to notify the user at a specific future time.",
+            "description": (
+                "Schedule a reminder to notify the user at a specific future time. Optionally "
+                "conditional: it then only fires if the condition holds when checked at that time."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "message": {"type": "string", "description": "What to remind the user of"},
                     "fire_at": {"type": "string", "description": "Absolute ISO 8601 timestamp to fire at"},
+                    "condition": {"type": "string", "description": "Optional condition that must be true for the reminder to fire, e.g. 'it is going to rain today in New York'"},
                 },
                 "required": ["message", "fire_at"],
             },
@@ -1096,6 +1102,39 @@ def start_system_monitor() -> asyncio.Task:
     return asyncio.create_task(_system_monitor_loop())
 
 
+async def evaluate_condition(condition: str) -> bool:
+    """Phase 35 — decide whether a conditional reminder's condition currently
+    holds. Small standalone tool loop: only ungated tools (a background check
+    can't block on an approval prompt), never touches conversation history."""
+    settings = get_settings()
+    ungated = [t for t in _TOOLS if t["function"]["name"] not in _APPROVAL_REQUIRED]
+    messages: list = [
+        {
+            "role": "user",
+            "content": (
+                f"Current date and time: {datetime.now().isoformat()}\n"
+                "Determine whether this condition is currently true. Use tools if needed "
+                "(e.g. get_weather for weather conditions, get_system_stats for system ones). "
+                f"Condition: {condition}\n"
+                "Reply with only YES or NO."
+            ),
+        },
+    ]
+    kwargs: dict = {"model": _resolve_model(settings), "messages": messages, "tools": ungated}
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+    for _ in range(3):
+        response = await litellm.acompletion(**kwargs)
+        msg = response.choices[0].message
+        if not msg.tool_calls:
+            return "YES" in (msg.content or "").upper()
+        messages.append(msg)
+        for tc in msg.tool_calls:
+            result = await _run_tool(tc.function.name, json.loads(tc.function.arguments))
+            messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+    return False  # never produced a verdict — don't fire on uncertainty
+
+
 def _describe_action(name: str, args: dict) -> str:
     if name == "run_shell":
         return f"Run shell command: {args.get('command')}"
@@ -1144,13 +1183,19 @@ async def _run_tool(name: str, args: dict) -> str:
             await memory.export_memory_md("main")
             return f"Forgotten: {args['key']}"
         if name == "create_reminder":
-            reminder_id = await memory.create_reminder(args["message"], args["fire_at"])
-            return f"Reminder {reminder_id} scheduled for {args['fire_at']}: {args['message']}"
+            condition = args.get("condition", "")
+            reminder_id = await memory.create_reminder(args["message"], args["fire_at"], condition)
+            suffix = f" (only if: {condition})" if condition else ""
+            return f"Reminder {reminder_id} scheduled for {args['fire_at']}: {args['message']}{suffix}"
         if name == "list_reminders":
             reminders = await memory.list_reminders()
             if not reminders:
                 return "No upcoming reminders."
-            return "\n".join(f"#{r['id']} at {r['fire_at']}: {r['message']}" for r in reminders)
+            return "\n".join(
+                f"#{r['id']} at {r['fire_at']}: {r['message']}"
+                + (f" (only if: {r['condition']})" if r["condition"] else "")
+                for r in reminders
+            )
         if name == "cancel_reminder":
             cancelled = await memory.cancel_reminder(args["reminder_id"])
             return f"Cancelled reminder {args['reminder_id']}." if cancelled else f"No reminder with id {args['reminder_id']}."

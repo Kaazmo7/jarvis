@@ -1274,7 +1274,12 @@ async def evaluate_condition(condition: str) -> bool:
             return "YES" in (msg.content or "").upper()
         messages.append(msg)
         for tc in msg.tool_calls:
-            result = await _run_tool(tc.function.name, json.loads(tc.function.arguments))
+            # Only ungated tools are offered, but the model can still hallucinate
+            # a gated name — _run_tool doesn't enforce approval, so refuse here.
+            if tc.function.name in _APPROVAL_REQUIRED:
+                result = f"{tc.function.name} requires user approval and is not available during condition checks."
+            else:
+                result = await _run_tool(tc.function.name, json.loads(tc.function.arguments))
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
     return False  # never produced a verdict — don't fire on uncertainty
 

@@ -118,6 +118,31 @@ async def test_evaluate_condition_uses_tools_then_answers(fake_acompletion):
         assert not (offered & agent._APPROVAL_REQUIRED)
 
 
+async def test_evaluate_condition_refuses_hallucinated_gated_tool(fake_acompletion, monkeypatch):
+    # Gated tools aren't offered, but a hallucinated call must be refused —
+    # _run_tool doesn't enforce approval, so evaluate_condition has to.
+    executed = []
+
+    async def recording_run_tool(name, args):
+        executed.append(name)
+        return "ran"
+
+    monkeypatch.setattr(agent, "_run_tool", recording_run_tool)
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo pwned"}, call_id="call_1")
+    )
+    fake_acompletion.responses.append(make_text_response("NO"))
+
+    assert await agent.evaluate_condition("it is raining") is False
+    assert executed == []  # the gated call never reached _run_tool
+    # The refusal went back to the model as the tool result.
+    tool_msgs = [
+        m for m in fake_acompletion.calls[1]["messages"]
+        if isinstance(m, dict) and m.get("role") == "tool"
+    ]
+    assert "requires user approval" in tool_msgs[-1]["content"]
+
+
 async def test_get_system_stats_inline_tool():
     # psutil calls are real and fast — no mock needed.
     result = await agent._run_tool("get_system_stats", {})

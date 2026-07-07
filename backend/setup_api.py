@@ -63,6 +63,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     # GitHub
     "github_token": _FieldMeta(secret=True),
     "github_default_repo": _FieldMeta(),
+    # Discord
+    "discord_bot_token": _FieldMeta(secret=True),
+    "discord_default_channel_id": _FieldMeta(),
     # Briefings — scheduler task is created (or not) in lifespan
     "briefing_enabled": _FieldMeta(restart_required=True),
     "briefing_time": _FieldMeta(restart_required=True),
@@ -229,6 +232,7 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         "ollama": ollama,
         "email": {"configured": bool(settings.gmail_email and settings.gmail_app_password)},
         "github": {"configured": bool(settings.github_token)},
+        "discord": {"configured": bool(settings.discord_bot_token)},
         "spotify": {
             "credentials": bool(settings.spotify_client_id and settings.spotify_client_secret),
             "connected": bool(settings.spotify_refresh_token),

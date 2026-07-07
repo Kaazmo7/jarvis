@@ -169,6 +169,7 @@ export type SetupStatus = {
   ollama: { reachable: boolean; chat_model_pulled: boolean; vision_model_pulled: boolean };
   email: { configured: boolean };
   github: { configured: boolean };
+  discord: { configured: boolean };
   spotify: { credentials: boolean; connected: boolean };
   calendar: { configured: boolean };
   weather: { configured: boolean };

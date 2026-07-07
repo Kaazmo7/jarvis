@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_default_repo: str = ""
 
+    # Phase 38 — Discord (send-only)
+    discord_bot_token: str = ""
+    discord_default_channel_id: str = ""
+
     # Phase 34 — Scheduled briefings
     briefing_enabled: bool = False
     briefing_time: str = "08:00"  # 24h local time, zero-padded HH:MM

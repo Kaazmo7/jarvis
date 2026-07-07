@@ -54,6 +54,13 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Discord",
+    fields: [
+      { name: "discord_bot_token", label: "Bot token", kind: "password" },
+      { name: "discord_default_channel_id", label: "Default channel ID", kind: "text" },
+    ],
+  },
+  {
     title: "Spotify",
     spotify: true,
     fields: [
@@ -308,6 +315,7 @@ export default function SettingsPage() {
               <Pill ok={status.ollama.reachable} label="Ollama" />
               <Pill ok={status.email.configured} label="Email" />
               <Pill ok={status.github.configured} label="GitHub" />
+              <Pill ok={status.discord.configured} label="Discord" />
               <Pill ok={status.spotify.connected} label="Spotify" />
               <Pill ok={status.calendar.configured} label="Calendar" />
               <Pill ok={status.weather.configured} label="Weather" />

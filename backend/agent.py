@@ -93,7 +93,9 @@ _TOOL_INSTRUCTIONS = (
     "(requires approval; transactions are categorized automatically). For spending questions, "
     "use get_spending_summary(period) — period is 'all', a year 'YYYY', or a month 'YYYY-MM' "
     "resolved from the current date below; use list_transactions(period, category) to see "
-    "individual transactions."
+    "individual transactions. "
+    "Use discord_send(message, channel_id) to send a Discord message (requires approval); "
+    "omit channel_id for the default channel."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -107,6 +109,7 @@ _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
     "watch_system", "set_clipboard", "github_create_issue", "import_transactions",
+    "discord_send",
 }
 
 _TOOLS = [
@@ -830,6 +833,21 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "discord_send",
+            "description": "Send a message to a Discord channel. Requires user approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "The message text to send (max 2000 characters)"},
+                    "channel_id": {"type": "string", "description": "Discord channel ID. Omit to use the default channel."},
+                },
+                "required": ["message"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "spotify_play",
             "description": (
                 "Play music on Spotify. With a query, searches for the track and plays it; "
@@ -1276,6 +1294,9 @@ def _describe_action(name: str, args: dict) -> str:
         return "Get text content of current browser page"
     if name == "import_transactions":
         return f"Import bank transactions from: {args.get('file_path')}"
+    if name == "discord_send":
+        target = args.get("channel_id") or "the default channel"
+        return f"Send Discord message to {target}: {args.get('message')}"
     return f"Run {name} with {args}"
 
 

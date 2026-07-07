@@ -83,3 +83,14 @@ async def test_browser_navigate_requires_approval(fake_acompletion):
     result = await agent.chat("Go to example.com", session_id="test-session")
     assert result.approval is not None
     assert "example.com" in result.approval.description
+
+
+async def test_discord_send_requires_approval(fake_acompletion):
+    fake_acompletion.responses.append(
+        make_tool_call_response("discord_send", {"message": "Dinner at 7?"}, call_id="call_1")
+    )
+    result = await agent.chat("Tell them dinner is at 7", session_id="test-session")
+    assert result.approval is not None
+    # The full message text is what the user approves — it must be visible.
+    assert "Dinner at 7?" in result.approval.description
+    assert "default channel" in result.approval.description

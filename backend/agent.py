@@ -997,7 +997,11 @@ def setup_llm(settings: Settings) -> None:
 def _resolve_model(settings: Settings, has_image: bool = False) -> str:
     if settings.llm_provider == "ollama":
         model = settings.ollama_vision_model if has_image else settings.ollama_model
-        return f"ollama/{model}"
+        # ollama_chat/ (native /api/chat) — the legacy ollama/ generate path hangs
+        # on thinking models (qwen3) when tools are attached. Callers also pass
+        # think=False: thinking tokens multiply CPU latency ~6x per round, and
+        # Ollama silently ignores the flag for non-thinking models (llama3.1).
+        return f"ollama_chat/{model}"
     return _PROVIDER_MODELS.get(settings.llm_provider, "claude-sonnet-4-6")
 
 
@@ -1014,6 +1018,7 @@ async def _check_screen_condition(condition: str, image_b64: str, settings: Sett
     }
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
     response = await litellm.acompletion(**kwargs)
     return response.choices[0].message.content or ""
 
@@ -1065,6 +1070,7 @@ async def _check_system_condition(condition: str, stats: str, settings: Settings
     }
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
     response = await litellm.acompletion(**kwargs)
     return response.choices[0].message.content or ""
 
@@ -1123,6 +1129,7 @@ async def evaluate_condition(condition: str) -> bool:
     kwargs: dict = {"model": _resolve_model(settings), "messages": messages, "tools": ungated}
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
     for _ in range(3):
         response = await litellm.acompletion(**kwargs)
         msg = response.choices[0].message
@@ -1354,6 +1361,7 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
     kwargs: dict = {"model": _resolve_model(settings), "messages": [{"role": "user", "content": prompt}]}
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
     response = await litellm.acompletion(**kwargs)
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
@@ -1545,6 +1553,7 @@ async def stream_chat(message: str, session_id: str, image_b64: str | None = Non
         kwargs["tool_choice"] = "auto"
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
 
     state = _ChatState(session_id=session_id, kwargs=kwargs)
     async for event in _stream_rounds(state):
@@ -1586,6 +1595,7 @@ async def chat(message: str, session_id: str, image_b64: str | None = None) -> C
         kwargs["tool_choice"] = "auto"
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
 
     state = _ChatState(session_id=session_id, kwargs=kwargs)
     return await _run_rounds(state)

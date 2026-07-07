@@ -77,7 +77,7 @@ async def test_chat_with_image_builds_multimodal_content_and_uses_vision_model(f
 
     assert result.reply == "That's a cat, sir."
     call_kwargs = fake_acompletion.calls[0]
-    assert call_kwargs["model"] == f"ollama/{isolated_db.ollama_vision_model}"
+    assert call_kwargs["model"] == f"ollama_chat/{isolated_db.ollama_vision_model}"
     # Local models combine vision + tool-calling unreliably (observed
     # hallucinating tool calls instead of describing the image) — image
     # turns omit tools entirely rather than inherit that flakiness.

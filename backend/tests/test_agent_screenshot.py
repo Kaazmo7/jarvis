@@ -33,7 +33,7 @@ async def test_screenshot_approval_injects_synthetic_image_message(fake_acomplet
     }
     # The round that sees the image switched to the vision model and dropped
     # tools (same vision+tools reliability fix as chat()'s image path).
-    assert fake_acompletion.calls[-1]["model"] == f"ollama/{isolated_db.ollama_vision_model}"
+    assert fake_acompletion.calls[-1]["model"] == f"ollama_chat/{isolated_db.ollama_vision_model}"
     assert "tools" not in fake_acompletion.calls[-1]
     assert "tool_choice" not in fake_acompletion.calls[-1]
 

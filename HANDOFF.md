@@ -57,7 +57,9 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 
 ## Known Issue â€” read this before debugging "broken" chat
 
-**The current model (`llama3.1:8b` via Ollama) frequently calls a tool when it shouldn't, instead of just answering.** With 7 tools registered (web_search, save_fact, forget_fact, list_inbox, read_email, draft_email, send_email), even a plain "hello" can make it call `save_fact` or `web_search` for no reason, loop through all 3 tool-call rounds without ever producing text, and fall through to a hardcoded clean-failure message: *"I wasn't able to complete that â€” could you try rephrasing?"*
+**Update (2026-07-07): the model was swapped to `qwen3:8b`** (`OLLAMA_MODEL` in `.env`). To make it work, `_resolve_model` in `agent.py` now routes Ollama through litellm's `ollama_chat/` prefix (native `/api/chat`) — the legacy `ollama/` generate path hangs on thinking models like qwen3 when tools are attached — and every Ollama completion call passes `think=False` (thinking tokens multiply CPU latency ~6x per round on CPU; Ollama silently ignores the flag for non-thinking models like llama3.1, so switching back is safe). Whether qwen3:8b meaningfully improves the tool-call judgment issue below hasn't been assessed yet — the paragraphs below describe llama3.1:8b behavior.
+
+**The previous model (`llama3.1:8b` via Ollama) frequently calls a tool when it shouldn't, instead of just answering.** With 7 tools registered (web_search, save_fact, forget_fact, list_inbox, read_email, draft_email, send_email), even a plain "hello" can make it call `save_fact` or `web_search` for no reason, loop through all 3 tool-call rounds without ever producing text, and fall through to a hardcoded clean-failure message: *"I wasn't able to complete that â€” could you try rephrasing?"*
 
 This was diagnosed thoroughly this session:
 - It is **not** a bug in `web_search`, `memory.py`, or the email tools â€” all four were tested directly (bypassing the LLM) and work correctly.

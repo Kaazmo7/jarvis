@@ -1,9 +1,11 @@
 """Tests for the /setup API — always against a tmp .env, never the real one."""
 
+import asyncio
 import os
 from functools import lru_cache
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import agent
@@ -181,3 +183,87 @@ def test_status_needs_onboarding_flips_after_secure(setup_env, auth_headers):
         client.post("/setup/secure", json={"new_password": "hunter2hunter2"}, headers=auth_headers)
         after = client.get("/setup/status", headers=auth_headers).json()
     assert after["needs_onboarding"] is False
+
+
+# --- Installer jobs (monkeypatched runners only — no real downloads) ---------
+
+
+@pytest.fixture(autouse=True)
+def clear_jobs():
+    setup_api._JOBS.clear()
+    setup_api._TASKS.clear()
+    yield
+    setup_api._JOBS.clear()
+    setup_api._TASKS.clear()
+
+
+def test_install_unknown_name_404_and_requires_auth(setup_env, auth_headers):
+    with TestClient(main.app) as client:
+        assert client.post("/setup/install/status").status_code == 401
+        resp = client.post("/setup/install/not-a-thing", headers=auth_headers)
+    assert resp.status_code == 404
+
+
+async def test_install_job_lifecycle(monkeypatch):
+    release = asyncio.Event()
+
+    async def fake_runner(job):
+        setup_api._JOBS[job]["progress"] = 42.0
+        setup_api._JOBS[job]["detail"] = "halfway-ish"
+        await release.wait()
+
+    monkeypatch.setitem(setup_api._RUNNERS, "kokoro_model", fake_runner)
+
+    await setup_api.start_install("kokoro_model", user="admin")
+    await asyncio.sleep(0)  # let the task start
+    snap = (await setup_api.install_status(user="admin"))["jobs"]["kokoro_model"]
+    assert snap == {"status": "running", "progress": 42.0, "detail": "halfway-ish"}
+
+    with pytest.raises(HTTPException) as exc:
+        await setup_api.start_install("kokoro_model", user="admin")
+    assert exc.value.status_code == 409
+
+    release.set()
+    await setup_api._TASKS["kokoro_model"]
+    snap = (await setup_api.install_status(user="admin"))["jobs"]["kokoro_model"]
+    assert snap["status"] == "done"
+    assert snap["progress"] == 100.0
+
+    # Finished jobs can be re-run (e.g. retry after fixing the cause).
+    await setup_api.start_install("kokoro_model", user="admin")
+    release.set()
+    await setup_api._TASKS["kokoro_model"]
+
+
+async def test_install_job_error_captured(monkeypatch):
+    async def failing_runner(job):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setitem(setup_api._RUNNERS, "piper_voice", failing_runner)
+    await setup_api.start_install("piper_voice", user="admin")
+    await setup_api._TASKS["piper_voice"]
+    snap = (await setup_api.install_status(user="admin"))["jobs"]["piper_voice"]
+    assert snap["status"] == "error"
+    assert "disk full" in snap["detail"]
+
+
+async def test_two_jobs_run_concurrently(monkeypatch):
+    release = asyncio.Event()
+
+    async def slow_runner(job):
+        await release.wait()
+
+    monkeypatch.setitem(setup_api._RUNNERS, "kokoro_model", slow_runner)
+    monkeypatch.setitem(setup_api._RUNNERS, "wakeword_model", slow_runner)
+
+    await setup_api.start_install("kokoro_model", user="admin")
+    await setup_api.start_install("wakeword_model", user="admin")
+    await asyncio.sleep(0)
+    jobs = (await setup_api.install_status(user="admin"))["jobs"]
+    assert jobs["kokoro_model"]["status"] == "running"
+    assert jobs["wakeword_model"]["status"] == "running"
+
+    release.set()
+    await asyncio.gather(*setup_api._TASKS.values())
+    jobs = (await setup_api.install_status(user="admin"))["jobs"]
+    assert {j["status"] for j in jobs.values()} == {"done"}

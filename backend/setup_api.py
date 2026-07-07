@@ -7,9 +7,11 @@ JARVIS_PASSWORD and JWT_SECRET are deliberately not editable via /setup/config â
 they only change together through POST /setup/secure.
 """
 
+import asyncio
 import os
 import json
 import secrets
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -246,3 +248,140 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         },
         "playwright": {"chromium": _safe(_playwright_chromium_installed)},
     }
+
+
+# --- One-click installers ----------------------------------------------------
+# In-memory job table, same convention as agent._PENDING: lost on restart,
+# which is fine â€” a restarted backend just shows no running jobs.
+_JOBS: dict[str, dict[str, Any]] = {}
+_TASKS: dict[str, asyncio.Task] = {}  # keep refs so fire-and-forget tasks aren't GC'd
+
+
+async def _install_ollama_model(job: str) -> None:
+    settings = get_settings()
+    model = getattr(settings, job)  # job name == the Settings field name
+    async with httpx.AsyncClient(timeout=None) as client:
+        async with client.stream(
+            "POST", f"{settings.ollama_base_url.rstrip('/')}/api/pull", json={"name": model}
+        ) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line:
+                    continue
+                data = json.loads(line)
+                if "error" in data:
+                    raise RuntimeError(data["error"])
+                _JOBS[job]["detail"] = data.get("status", "")
+                total, completed = data.get("total"), data.get("completed")
+                if total:
+                    _JOBS[job]["progress"] = round(completed / total * 100, 1)
+
+
+async def _install_subprocess(job: str, args: list[str]) -> None:
+    """Indeterminate progress; detail follows the tool's own output lines."""
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+    )
+    async for raw in proc.stdout:
+        line = raw.decode(errors="replace").strip()
+        if line:
+            _JOBS[job]["detail"] = line
+    code = await proc.wait()
+    if code != 0:
+        raise RuntimeError(f"exited with code {code}: {_JOBS[job]['detail']}")
+
+
+async def _install_playwright(job: str) -> None:
+    await _install_subprocess(job, [sys.executable, "-m", "playwright", "install", "chromium"])
+
+
+async def _install_piper(job: str) -> None:
+    await _install_subprocess(
+        job,
+        [
+            sys.executable,
+            "-m",
+            "piper.download_voices",
+            "--data-dir",
+            str(voice._VOICE_MODELS_DIR),
+            "en_US-lessac-medium",
+        ],
+    )
+
+
+_KOKORO_FILES = [
+    (
+        voice._KOKORO_MODEL_PATH,
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+    ),
+    (
+        voice._KOKORO_VOICES_PATH,
+        "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+    ),
+]
+
+
+async def _install_kokoro(job: str) -> None:
+    voice._VOICE_MODELS_DIR.mkdir(exist_ok=True)
+    async with httpx.AsyncClient(timeout=None, follow_redirects=True) as client:
+        for i, (path, url) in enumerate(_KOKORO_FILES, 1):
+            if path.exists():
+                continue
+            _JOBS[job]["detail"] = f"{path.name} ({i}/{len(_KOKORO_FILES)})"
+            part = path.with_suffix(path.suffix + ".part")
+            async with client.stream("GET", url) as resp:
+                resp.raise_for_status()
+                total = int(resp.headers.get("content-length", 0))
+                done = 0
+                with part.open("wb") as f:
+                    async for chunk in resp.aiter_bytes():
+                        f.write(chunk)
+                        done += len(chunk)
+                        if total:
+                            _JOBS[job]["progress"] = round(done / total * 100, 1)
+            os.replace(part, path)  # only a fully-downloaded file gets the real name
+
+
+async def _install_wakeword(job: str) -> None:
+    from openwakeword.utils import download_models
+
+    _JOBS[job]["detail"] = "downloading hey_jarvis + shared preprocessing models"
+    await asyncio.to_thread(
+        download_models, model_names=["hey_jarvis"], target_directory=str(voice._VOICE_MODELS_DIR)
+    )
+
+
+_RUNNERS = {
+    "ollama_model": _install_ollama_model,
+    "ollama_vision_model": _install_ollama_model,
+    "playwright_chromium": _install_playwright,
+    "piper_voice": _install_piper,
+    "kokoro_model": _install_kokoro,
+    "wakeword_model": _install_wakeword,
+}
+
+
+async def _run_job(name: str) -> None:
+    try:
+        await _RUNNERS[name](name)
+    except Exception as e:
+        _JOBS[name].update(status="error", detail=str(e) or type(e).__name__)
+    else:
+        _JOBS[name].update(status="done", progress=100.0)
+
+
+@router.post("/install/{name}")
+async def start_install(name: str, user: Annotated[str, Depends(get_current_user)]) -> dict:
+    if name not in _RUNNERS:
+        raise HTTPException(status_code=404, detail=f"Unknown installer: {name}")
+    job = _JOBS.get(name)
+    if job and job["status"] == "running":
+        raise HTTPException(status_code=409, detail=f"{name} is already running")
+    _JOBS[name] = {"status": "running", "progress": None, "detail": ""}
+    _TASKS[name] = asyncio.create_task(_run_job(name))
+    return {"started": name}
+
+
+@router.get("/install/status")
+async def install_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    return {"jobs": _JOBS}

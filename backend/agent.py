@@ -97,7 +97,10 @@ _TOOL_INSTRUCTIONS = (
     "Use discord_send(message, channel_id) to send a Discord message (requires approval); "
     "omit channel_id for the default channel. "
     "Use generate_image(prompt) when the user asks you to draw, create, or generate a picture — "
-    "the image is shown to them automatically; just confirm it in your reply."
+    "the image is shown to them automatically; just confirm it in your reply. "
+    "For compound multi-step requests ('research X, summarize it, and save a note'), use "
+    "run_task(goal) with the user's full goal — it runs in the background and reports when done "
+    "(requires approval). Never use it for a single action a normal tool call can do."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -111,7 +114,7 @@ _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
     "watch_system", "set_clipboard", "github_create_issue", "import_transactions",
-    "discord_send",
+    "discord_send", "run_task",
 }
 
 _TOOLS = [
@@ -867,6 +870,24 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "run_task",
+            "description": (
+                "Start a multi-step autonomous background task that chains several tools toward "
+                "a goal and reports back when done. Use only for compound requests ('research X, "
+                "summarize it, and save a note'), never for single actions. Requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "goal": {"type": "string", "description": "The full goal, including every step the user asked for"},
+                },
+                "required": ["goal"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "spotify_play",
             "description": (
                 "Play music on Spotify. With a query, searches for the track and plays it; "
@@ -1284,6 +1305,64 @@ async def evaluate_condition(condition: str) -> bool:
     return False  # never produced a verdict — don't fire on uncertainty
 
 
+_TASK_MAX_ROUNDS = 20  # autonomous tasks chain many steps; far above chat's _MAX_ROUNDS
+_BACKGROUND_TASKS: set[asyncio.Task] = set()  # strong refs — bare create_task results get GC'd
+
+
+async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
+    """Phase 40 — sub-agent loop for run_task. Task-scoped message list (never
+    saved to conversation history); ungated tools only, and any gated call the
+    model hallucinates anyway is refused, never executed (same guard as
+    evaluate_condition). generate_image is also excluded — its base64 return
+    would flood this loop's context and task results are text-only."""
+    excluded = _APPROVAL_REQUIRED | {"generate_image"}
+    offered = [t for t in _TOOLS if t["function"]["name"] not in excluded]
+    system = await _build_system_prompt("main")
+    system += (
+        "\n\nYou are running an autonomous background task. Work toward the goal step by step, "
+        "calling tools as needed. When all steps are complete, output a concise summary of what "
+        "you did and the results. Do not ask follow-up questions."
+    )
+    messages: list = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": goal},
+    ]
+    kwargs: dict = {"model": _resolve_model(settings), "messages": messages, "tools": offered}
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
+    for _ in range(_TASK_MAX_ROUNDS):
+        response = await litellm.acompletion(**kwargs)
+        msg = response.choices[0].message
+        if not msg.tool_calls:
+            return msg.content or "The task finished without producing a report."
+        messages.append(msg)
+        for tc in msg.tool_calls:
+            name = tc.function.name
+            if name in excluded:
+                result = f"{name} is not available in autonomous background tasks."
+            else:
+                result = await _run_tool(name, json.loads(tc.function.arguments))
+            messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+    return "I ran out of steps before completing the task."
+
+
+async def _run_autonomous_task(goal: str) -> None:
+    """Background wrapper around the task loop — every outcome (report, timeout,
+    crash) lands as a task_results row, so the frontend poll always delivers
+    something."""
+    settings = get_settings()
+    try:
+        report = await asyncio.wait_for(
+            _autonomous_task_loop(goal, settings), timeout=settings.task_timeout_seconds
+        )
+    except asyncio.TimeoutError:
+        report = f"The task hit its {settings.task_timeout_seconds}s time limit before finishing."
+    except Exception as e:
+        report = f"The task failed: {e}"
+    await memory.create_task_result(goal, report)
+
+
 def _describe_action(name: str, args: dict) -> str:
     if name == "run_shell":
         return f"Run shell command: {args.get('command')}"
@@ -1323,6 +1402,8 @@ def _describe_action(name: str, args: dict) -> str:
     if name == "discord_send":
         target = args.get("channel_id") or "the default channel"
         return f"Send Discord message to {target}: {args.get('message')}"
+    if name == "run_task":
+        return f"Start autonomous background task: {args.get('goal')}"
     return f"Run {name} with {args}"
 
 
@@ -1490,6 +1571,11 @@ async def _run_tool(name: str, args: dict) -> str:
                 f"{t['date']}  {t['amount']:+.2f}  [{t['category']}] {t['description']}"
                 for t in txns
             )
+        if name == "run_task":
+            task = asyncio.create_task(_run_autonomous_task(args["goal"]))
+            _BACKGROUND_TASKS.add(task)
+            task.add_done_callback(_BACKGROUND_TASKS.discard)
+            return "Autonomous task started — I'll report the results when it finishes."
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

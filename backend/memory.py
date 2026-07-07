@@ -92,6 +92,14 @@ async def init_db() -> None:
                 category    TEXT NOT NULL DEFAULT 'other',
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS task_results (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                goal        TEXT NOT NULL,
+                content     TEXT NOT NULL,
+                delivered   BOOLEAN NOT NULL DEFAULT 0,
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -460,6 +468,36 @@ async def get_due_briefings() -> list[dict]:
             ids = [r["id"] for r in due]
             placeholders = ",".join("?" * len(ids))
             await db.execute(f"UPDATE briefings SET delivered = 1 WHERE id IN ({placeholders})", ids)
+            await db.commit()
+    return due
+
+
+async def create_task_result(goal: str, content: str) -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO task_results (goal, content) VALUES (?, ?)", (goal, content)
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def get_due_task_results() -> list[dict]:
+    # Marks delivered in the same call that returns them — same pattern as
+    # get_due_briefings.
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, goal, content, created_at FROM task_results WHERE delivered = 0"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        due = [
+            {"id": r["id"], "goal": r["goal"], "content": r["content"], "created_at": r["created_at"]}
+            for r in rows
+        ]
+        if due:
+            ids = [r["id"] for r in due]
+            placeholders = ",".join("?" * len(ids))
+            await db.execute(f"UPDATE task_results SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
 

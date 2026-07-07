@@ -259,6 +259,12 @@ async def briefings_due(request: Request, username: Annotated[str, Depends(get_c
     return await memory.get_due_briefings()
 
 
+@app.get("/task-results/due")
+@limiter.limit("30/minute")
+async def task_results_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
+    return await memory.get_due_task_results()
+
+
 @app.post("/chat", response_model=ChatResponse)
 @limiter.limit("30/minute")
 async def chat(

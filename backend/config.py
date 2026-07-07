@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     # Phase 39 — Image generation
     image_gen_model: str = "stabilityai/sd-turbo"
 
+    # Phase 40 — Autonomous tasks. Default sized for local CPU inference: one
+    # qwen3:8b round with all tool schemas attached measured ~220s.
+    task_timeout_seconds: int = 900
+
     # Phase 34 — Scheduled briefings
     briefing_enabled: bool = False
     briefing_time: str = "08:00"  # 24h local time, zero-padded HH:MM

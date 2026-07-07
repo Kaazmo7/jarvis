@@ -68,6 +68,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     "discord_default_channel_id": _FieldMeta(),
     # Image generation
     "image_gen_model": _FieldMeta(),
+    # Autonomous tasks
+    "task_timeout_seconds": _FieldMeta(),
     # Briefings — scheduler task is created (or not) in lifespan
     "briefing_enabled": _FieldMeta(restart_required=True),
     "briefing_time": _FieldMeta(restart_required=True),

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, getDueBriefings, getDueReminders, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, getDueBriefings, getDueReminders, getDueTaskResults, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
 const REMINDER_POLL_MS = 30000;
@@ -139,6 +139,16 @@ export default function ChatPage() {
             new Notification("Jarvis — Daily Briefing", { body: briefing.content.slice(0, 120) });
           }
           setMessages((prev) => [...prev, { role: "jarvis", text: briefing.content, time: Date.now() }]);
+        }
+        const taskResults = await getDueTaskResults(token!);
+        for (const result of taskResults) {
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification("Jarvis — Task complete", { body: result.goal.slice(0, 120) });
+          }
+          setMessages((prev) => [
+            ...prev,
+            { role: "jarvis", text: `Task complete: ${result.goal}\n\n${result.content}`, time: Date.now() },
+          ]);
         }
       } catch {
         // Silently skip — a failed poll just means we'll catch up next interval.

@@ -91,6 +91,7 @@ const SECTIONS: SectionDef[] = [
     fields: [
       { name: "file_search_root", label: "File search root", kind: "text" },
       { name: "image_gen_model", label: "Image generation model (Hugging Face id)", kind: "text" },
+      { name: "task_timeout_seconds", label: "Autonomous task timeout (seconds)", kind: "text" },
       { name: "wakeword_threshold", label: "Wake word threshold", kind: "text" },
       { name: "silence_rms_threshold", label: "Silence RMS threshold", kind: "text" },
       { name: "silence_frames_to_stop", label: "Silence frames to stop", kind: "text" },

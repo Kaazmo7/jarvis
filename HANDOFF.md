@@ -1025,6 +1025,7 @@ Key mechanics, in the order they'll bite you:
 
 ## What's Next
 
+- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). Read it before starting new work.
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
 - **Phases 26–29 are fully done** — all 12 tasks shipped on 2026-07-06. See the “Phases 26–29” section above for commit hashes.
 - **Phases 30, 31, 32, 33, 34, 35, and 36 shipped on 2026-07-06** (weather, Spotify, GitHub, system monitoring, briefings, conditional reminders, clipboard) — one commit each, see their sections above for status notes. Spotify and GitHub-via-chat still need credentials in `.env` (see their sections); briefings are off by default (`BRIEFING_ENABLED`).

@@ -770,6 +770,8 @@ Five independently shippable features identified on 2026-07-06. Each follows the
 
 ### Phase 31 — Spotify Control
 
+**Status: Code done (2026-07-06), awaiting credentials.** Implemented as designed: 5 tools in `tools/spotify.py` (module-level access-token cache refreshed from the long-lived refresh token; friendly errors for NO_ACTIVE_DEVICE and Premium-required), `tools/spotify_auth.py` one-time OAuth helper, config keys in `config.py`/`.env.sample`. Registration follows the Gmail pattern (always registered, config checked lazily at call time — all 5 return a setup message when unconfigured, verified directly). **Live playback untested** until the user creates the Spotify app and runs the auth helper — see `.env.sample` for the 3 setup steps. 45/45 tests pass.
+
 **Goal:** Control the Spotify desktop app — play, pause, skip, set volume, report what's playing — so Jarvis can manage music on request.
 
 **Approach:** Spotify Web API with OAuth2. Requires a one-time free app registration at developer.spotify.com to get a `client_id` + `client_secret`, and an initial browser OAuth flow to get a refresh token. After that, token refresh is automatic. Use `spotipy` rather than raw httpx to avoid reimplementing OAuth.

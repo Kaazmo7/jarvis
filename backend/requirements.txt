@@ -61,3 +61,6 @@ psutil>=6.0.0
 
 # Phase 36 — Clipboard integration
 pyperclip>=1.9.0
+
+# Phase 31 — Spotify control
+spotipy>=2.24.0

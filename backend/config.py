@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     # Phase 30 — Weather
     default_location: str = ""
 
+    # Phase 31 — Spotify
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
+    spotify_refresh_token: str = ""
+
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500

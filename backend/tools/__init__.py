@@ -11,6 +11,9 @@ from tools.computer import list_dir, open_app, read_file, run_code, run_shell, s
 from tools.document import read_document, search_files
 from tools.email import draft_email, list_inbox, read_email, send_email
 from tools.search import web_search
+from tools.spotify import (
+    spotify_next, spotify_now_playing, spotify_pause, spotify_play, spotify_volume,
+)
 from tools.weather import get_weather
 
 # Maps tool name → async callable.
@@ -43,4 +46,9 @@ TOOLS: dict[str, Callable] = {
     "cancel_event": cancel_event,
     "get_clipboard": get_clipboard,
     "set_clipboard": set_clipboard,
+    "spotify_play": spotify_play,
+    "spotify_pause": spotify_pause,
+    "spotify_next": spotify_next,
+    "spotify_volume": spotify_volume,
+    "spotify_now_playing": spotify_now_playing,
 }

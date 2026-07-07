@@ -81,7 +81,9 @@ _TOOL_INSTRUCTIONS = (
     "'CPU below 20%' to know a build finished — minimum 60s interval, one-shot, requires "
     "approval); clear_system_watch() cancels it. "
     "Use get_clipboard() when the user refers to something they copied ('summarize what's on my "
-    "clipboard'); use set_clipboard(text) to copy text for them to paste (requires approval)."
+    "clipboard'); use set_clipboard(text) to copy text for them to paste (requires approval). "
+    "For music, use spotify_play(query) to play a track (or resume with no query), spotify_pause, "
+    "spotify_next, spotify_volume(level 0-100), and spotify_now_playing to see what's on."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -756,6 +758,61 @@ _TOOLS = [
         "function": {
             "name": "clear_system_watch",
             "description": "Cancel the active system watch without firing an alert.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_play",
+            "description": (
+                "Play music on Spotify. With a query, searches for the track and plays it; "
+                "without one, resumes paused playback."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Track to search for, e.g. 'Bohemian Rhapsody Queen'. Omit to resume playback."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_pause",
+            "description": "Pause Spotify playback.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_next",
+            "description": "Skip to the next track on Spotify.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_volume",
+            "description": "Set the Spotify playback volume.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "level": {"type": "integer", "description": "Volume percentage, 0-100"},
+                },
+                "required": ["level"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_now_playing",
+            "description": "Report the track currently playing on Spotify.",
             "parameters": {"type": "object", "properties": {}},
         },
     },

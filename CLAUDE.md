@@ -84,7 +84,7 @@ backend/
 | 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Done |
 | 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Done |
 | 30 | Weather — current conditions + forecast via Open-Meteo (free, no API key) | Done |
-| 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Planned |
+| 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Done — needs one-time app registration + `tools/spotify_auth.py` run |
 | 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Planned |
 | 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Done |
 | 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Planned |

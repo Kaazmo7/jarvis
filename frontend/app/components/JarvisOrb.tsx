@@ -54,17 +54,19 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
     canvas.style.height = `${size}px`;
 
     const ctx = canvas.getContext("2d")!;
-    ctx.scale(dpr, dpr);
+    // Draw in a fixed 260-unit space scaled to the canvas size, so the full
+    // ring assembly (max radius ~128) is visible instead of clipped at corners.
+    ctx.scale((size / 260) * dpr, (size / 260) * dpr);
 
-    const cx = size / 2;
-    const cy = size / 2;
+    const cx = 130;
+    const cy = 130;
 
     function draw() {
       tRef.current += 1;
       const t    = tRef.current;
       const mult = SPEED[state];
 
-      ctx.clearRect(0, 0, size, size);
+      ctx.clearRect(0, 0, 260, 260);
 
       // — radar sweep wedge (slow rotating sector, like a scanning pass) —
       const sweepAngle = t * 0.006 * mult;
@@ -77,6 +79,17 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
       ctx.closePath();
       ctx.fillStyle = sweepGrad;
       ctx.fill();
+
+      // — expanding energy ripples —
+      for (let k = 0; k < 2; k++) {
+        const phase = ((t * mult * 0.5 + k * 90) % 180) / 180;
+        const rr    = 30 + phase * 85;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(0,220,255,${0.22 * (1 - phase)})`;
+        ctx.lineWidth = 1.5 * (1 - phase) + 0.5;
+        ctx.stroke();
+      }
 
       // — particles —
       PARTICLES.forEach((p, i) => {
@@ -97,6 +110,9 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(angle);
+        // Soft bloom on the ring strokes.
+        ctx.shadowColor = "rgba(0,210,255,0.55)";
+        ctx.shadowBlur = 6;
 
         if (state === "thinking" && idx === 2) {
           // Ring C: three chasing arcs instead of solid circle
@@ -142,6 +158,30 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
           }
         }
       });
+
+      // — heavy segmented reactor arcs (the mechanical Stark layer) —
+      ctx.save();
+      ctx.shadowColor = "rgba(0,210,255,0.7)";
+      ctx.shadowBlur = 8;
+      const segAngle = t * 0.004 * mult;
+      for (let k = 0; k < 3; k++) {
+        const start = segAngle + k * ((2 * Math.PI) / 3);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 51, start, start + 0.9);
+        ctx.strokeStyle = "rgba(0,215,255,0.6)";
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+      }
+      const segAngle2 = -t * 0.0025 * mult;
+      for (let k = 0; k < 5; k++) {
+        const start = segAngle2 + k * ((2 * Math.PI) / 5);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 112, start, start + 0.55);
+        ctx.strokeStyle = "rgba(0,170,255,0.45)";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+      ctx.restore();
 
       // — gauge ticks (60 fine ticks at r=92, every 5th longer — Stark dial) —
       const gaugeAngle = -t * 0.0008 * mult;

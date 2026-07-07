@@ -28,6 +28,13 @@ const VOICE_DOT_CLASS: Record<VoiceState, string> = {
   disconnected: "bg-red-500",
 };
 
+// Decorative scrolling telemetry — deterministic values so SSR and client agree.
+const TELEMETRY_LINES = Array.from({ length: 14 }, (_, i) => {
+  const hex = (((i + 3) * 2654435761) % 0xffff).toString(16).padStart(4, "0").toUpperCase();
+  const val = ((((i * 7919) % 900) / 10) + 10).toFixed(1);
+  return `0x${hex} · ${val} ▸ OK`;
+});
+
 function formatTime(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
@@ -454,7 +461,7 @@ export default function ChatPage() {
       {/* Header */}
       <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3 shrink-0">
         <span className="flex items-baseline gap-3">
-          <span className="font-orbitron glow-text text-base tracking-widest text-cyan-400 holo-flicker">JARVIS</span>
+          <span className="font-orbitron holo-chroma holo-glitch text-base tracking-widest text-cyan-400">JARVIS</span>
           <span className="text-[10px] text-cyan-800 tracking-[0.25em] uppercase hidden sm:inline">MK VII // holographic interface</span>
         </span>
         <button
@@ -470,8 +477,10 @@ export default function ChatPage() {
 
         {/* Left: orb + HUD readouts */}
         <div className="hidden sm:flex flex-col items-center justify-start pt-6 pb-4 px-3 w-[220px] shrink-0 border-r border-cyan-900/30 gap-4">
-          <div className={`rounded-full ${orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}`}>
-            <JarvisOrb state={orbState} analyser={orbAnalyser} size={180} />
+          <div className="holo-projector holo-float mb-8">
+            <div className={`rounded-full ${orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}`}>
+              <JarvisOrb state={orbState} analyser={orbAnalyser} size={180} />
+            </div>
           </div>
           <div className="w-full font-hudmono text-[10px] tracking-wide space-y-1.5 px-1">
             <HudRow label="SYSTEM"      value="ONLINE"  color="cyan" />
@@ -505,6 +514,16 @@ export default function ChatPage() {
                 color={orbState === "idle" ? "green" : "amber"}
               />
             </div>
+            <div className="border-t border-cyan-900/40 pt-1.5">
+              <p className="text-gray-500 mb-1">TELEMETRY</p>
+              <div className="h-16 overflow-hidden">
+                <div className="telemetry-scroll space-y-0.5 text-cyan-700/80">
+                  {[...TELEMETRY_LINES, ...TELEMETRY_LINES].map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -525,7 +544,7 @@ export default function ChatPage() {
                   className={`rounded-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
                     msg.role === "user"
                       ? "bg-cyan-500/15 border border-cyan-400/40 text-cyan-50 shadow-[0_0_12px_rgba(56,189,248,0.1)]"
-                      : "holo-panel holo-brackets text-gray-100"
+                      : "holo-panel holo-brackets text-cyan-50/95"
                   }`}
                 >
                   {msg.imageUrl && (
@@ -696,7 +715,7 @@ export default function ChatPage() {
           disabled={loading || !!pendingApproval || (!input.trim() && !attachedImage)}
           title="Send"
           aria-label="Send"
-          className="bg-cyan-600/80 hover:bg-cyan-500/80 border border-cyan-400/50 disabled:opacity-40 rounded-sm px-4 py-2.5 text-white transition-colors cursor-pointer"
+          className="bg-cyan-500/20 hover:bg-cyan-400/30 border border-cyan-300/60 shadow-[0_0_14px_rgba(56,189,248,0.25)] disabled:opacity-40 rounded-sm px-4 py-2.5 text-cyan-100 transition-colors cursor-pointer"
         >
           <SendIcon />
         </button>

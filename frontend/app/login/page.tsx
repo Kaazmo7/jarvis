@@ -31,13 +31,15 @@ export default function LoginPage() {
     <main className="min-h-screen flex items-center justify-center">
       <div className="w-full max-w-sm space-y-5 px-4 font-hudmono">
         <div className="boot-in flex justify-center">
-          <div className="orb-glow-idle rounded-full">
-            <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={150} />
+          <div className="holo-projector holo-float mb-9">
+            <div className="orb-glow-idle rounded-full">
+              <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={150} />
+            </div>
           </div>
         </div>
 
         <div className="boot-in boot-in-delay-1 text-center">
-          <h1 className="font-orbitron glow-text text-3xl tracking-widest text-cyan-400 holo-flicker">JARVIS</h1>
+          <h1 className="font-orbitron holo-chroma holo-glitch text-3xl tracking-widest text-cyan-400">JARVIS</h1>
           <p className="text-cyan-700 text-xs mt-1.5 tracking-[0.3em] uppercase">personal AI assistant</p>
         </div>
 
@@ -66,7 +68,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="holo-sweep w-full bg-cyan-600/80 hover:bg-cyan-500/80 disabled:opacity-40 border border-cyan-400/50 rounded-sm py-3 text-sm font-medium text-white uppercase tracking-[0.25em] transition-colors cursor-pointer"
+            className="holo-sweep w-full bg-cyan-500/20 hover:bg-cyan-400/30 disabled:opacity-40 border border-cyan-300/60 shadow-[0_0_16px_rgba(56,189,248,0.25)] rounded-sm py-3 text-sm font-medium text-cyan-100 uppercase tracking-[0.25em] transition-colors cursor-pointer"
           >
             {loading ? "Authenticating..." : "Authenticate"}
           </button>

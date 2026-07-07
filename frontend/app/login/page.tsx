@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { login } from "@/lib/api";
+import { getSetupStatus, login } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
 export default function LoginPage() {
@@ -21,7 +21,11 @@ export default function LoginPage() {
       localStorage.setItem("token", token);
       // Kept for the Settings page's silent re-login after a password change.
       localStorage.setItem("username", username);
-      router.replace("/");
+      // First run (default credentials still active) → onboarding wizard.
+      const needsOnboarding = await getSetupStatus(token)
+        .then((s) => s.needs_onboarding)
+        .catch(() => false);
+      router.replace(needsOnboarding ? "/setup" : "/");
     } catch {
       setError("Invalid username or password");
     } finally {

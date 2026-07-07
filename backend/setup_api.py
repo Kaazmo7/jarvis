@@ -1,0 +1,248 @@
+"""/setup API — config editing, integration status (Settings tab + onboarding wizard).
+
+Every route requires auth (same get_current_user dependency as the rest of the
+app). Secrets are write-only through this API: GET returns a mask, and the
+frontend only sends a secret key in PUT when the user typed a new value.
+JARVIS_PASSWORD and JWT_SECRET are deliberately not editable via /setup/config —
+they only change together through POST /setup/secure.
+"""
+
+import os
+import json
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Any
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, ValidationError
+
+import agent
+import envfile
+import voice
+from auth import get_current_user
+from config import Settings, get_settings
+
+router = APIRouter(prefix="/setup", tags=["setup"])
+
+
+@dataclass(frozen=True)
+class _FieldMeta:
+    secret: bool = False
+    restart_required: bool = False
+
+
+# Allowlist of Settings fields editable through this API. restart_required
+# marks fields whose only consumer runs at startup (lifespan / middleware).
+_FIELDS: dict[str, _FieldMeta] = {
+    # LLM
+    "llm_provider": _FieldMeta(),
+    "anthropic_api_key": _FieldMeta(secret=True),
+    "openai_api_key": _FieldMeta(secret=True),
+    "google_api_key": _FieldMeta(secret=True),
+    "ollama_base_url": _FieldMeta(),
+    "ollama_model": _FieldMeta(),
+    "ollama_vision_model": _FieldMeta(),
+    # Email
+    "gmail_email": _FieldMeta(),
+    "gmail_app_password": _FieldMeta(secret=True),
+    # Calendar — Radicale is started (or not) in lifespan
+    "calendar_password": _FieldMeta(secret=True, restart_required=True),
+    "calendar_port": _FieldMeta(restart_required=True),
+    # File search
+    "file_search_root": _FieldMeta(),
+    # Weather
+    "default_location": _FieldMeta(),
+    # Spotify
+    "spotify_client_id": _FieldMeta(),
+    "spotify_client_secret": _FieldMeta(secret=True),
+    "spotify_refresh_token": _FieldMeta(secret=True),
+    # GitHub
+    "github_token": _FieldMeta(secret=True),
+    "github_default_repo": _FieldMeta(),
+    # Briefings — scheduler task is created (or not) in lifespan
+    "briefing_enabled": _FieldMeta(restart_required=True),
+    "briefing_time": _FieldMeta(restart_required=True),
+    # Voice wake-word tuning
+    "wakeword_threshold": _FieldMeta(),
+    "silence_rms_threshold": _FieldMeta(),
+    "silence_frames_to_stop": _FieldMeta(),
+    "max_command_frames": _FieldMeta(),
+    # CORS middleware is configured at import time
+    "cors_origins": _FieldMeta(restart_required=True),
+}
+
+_LLM_FIELDS = {
+    "llm_provider",
+    "anthropic_api_key",
+    "openai_api_key",
+    "google_api_key",
+    "ollama_base_url",
+    "ollama_model",
+    "ollama_vision_model",
+}
+
+_PROVIDER_KEY_FIELDS = {
+    "claude": "anthropic_api_key",
+    "openai": "openai_api_key",
+    "gemini": "google_api_key",
+}
+
+
+def _mask(value: str) -> str:
+    """Never echo a stored secret back; a last-4 hint only when it's long
+    enough that the hint gives nothing usable away."""
+    if not value:
+        return ""
+    if len(value) >= 8:
+        return "••••" + value[-4:]
+    return "••••"
+
+
+def _serialize(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return json.dumps(value)
+    return str(value)
+
+
+class ConfigUpdate(BaseModel):
+    values: dict[str, Any]
+
+
+class SecureRequest(BaseModel):
+    new_password: str = Field(min_length=8)
+
+
+@router.get("/config")
+async def get_config(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    settings = get_settings()
+    fields = {}
+    for name, meta in _FIELDS.items():
+        raw = getattr(settings, name)
+        fields[name] = {
+            "value": _mask(raw) if meta.secret else raw,
+            "secret": meta.secret,
+            "restart_required": meta.restart_required,
+        }
+    return {"fields": fields}
+
+
+@router.put("/config")
+async def put_config(req: ConfigUpdate, user: Annotated[str, Depends(get_current_user)]) -> dict:
+    unknown = sorted(set(req.values) - set(_FIELDS))
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown fields: {unknown}")
+
+    # Type-check the merged result before touching the file, so a bad value
+    # never lands in .env.
+    merged = get_settings().model_dump()
+    merged.update(req.values)
+    try:
+        validated = Settings.model_validate(merged)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    envfile.write_env_values(
+        {name.upper(): _serialize(getattr(validated, name)) for name in req.values}
+    )
+    get_settings.cache_clear()
+
+    if _LLM_FIELDS & set(req.values):
+        agent.setup_llm(get_settings())
+
+    return {
+        "saved": sorted(req.values),
+        "restart_required": sorted(n for n in req.values if _FIELDS[n].restart_required),
+    }
+
+
+@router.post("/secure")
+async def secure(req: SecureRequest, user: Annotated[str, Depends(get_current_user)]) -> dict:
+    envfile.write_env_values(
+        {
+            "JARVIS_PASSWORD": req.new_password,
+            "JWT_SECRET": secrets.token_hex(32),
+        }
+    )
+    get_settings.cache_clear()
+    # Existing tokens were signed with the old secret — the frontend re-logins
+    # silently with the password it still holds in state.
+    return {"relogin_required": True}
+
+
+def _model_pulled(names: list[str], wanted: str) -> bool:
+    """`llava` matches `llava:latest`, but an explicit tag must match exactly."""
+    return any(n == wanted or (":" not in wanted and n.split(":")[0] == wanted) for n in names)
+
+
+def _playwright_chromium_installed() -> bool:
+    root = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
+    return root.exists() and any(root.glob("chromium-*"))
+
+
+def _safe(check) -> bool:
+    try:
+        return bool(check())
+    except Exception:
+        return False
+
+
+@router.get("/status")
+async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    settings = get_settings()
+
+    # Same default-credentials check as main.py's startup warning.
+    needs_onboarding = (
+        settings.jarvis_password == Settings.model_fields["jarvis_password"].default
+        or settings.jwt_secret == Settings.model_fields["jwt_secret"].default
+    )
+
+    ollama: dict[str, Any] = {
+        "reachable": False,
+        "chat_model_pulled": False,
+        "vision_model_pulled": False,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            resp = await client.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags")
+            names = [m.get("name", "") for m in resp.json().get("models", [])]
+            ollama = {
+                "reachable": True,
+                "chat_model_pulled": _model_pulled(names, settings.ollama_model),
+                "vision_model_pulled": _model_pulled(names, settings.ollama_vision_model),
+            }
+    except Exception:
+        pass
+
+    key_field = _PROVIDER_KEY_FIELDS.get(settings.llm_provider)
+    return {
+        "needs_onboarding": needs_onboarding,
+        "llm": {
+            "provider": settings.llm_provider,
+            "credentials": True if key_field is None else bool(getattr(settings, key_field)),
+        },
+        "ollama": ollama,
+        "email": {"configured": bool(settings.gmail_email and settings.gmail_app_password)},
+        "github": {"configured": bool(settings.github_token)},
+        "spotify": {
+            "credentials": bool(settings.spotify_client_id and settings.spotify_client_secret),
+            "connected": bool(settings.spotify_refresh_token),
+        },
+        "calendar": {"configured": bool(settings.calendar_password)},
+        "weather": {"configured": bool(settings.default_location)},
+        "voice": {
+            "piper": _safe(voice._PIPER_MODEL_PATH.exists),
+            "kokoro": _safe(
+                lambda: voice._KOKORO_MODEL_PATH.exists() and voice._KOKORO_VOICES_PATH.exists()
+            ),
+            "wakeword": _safe(
+                lambda: voice._WAKEWORD_MODEL_PATH.exists()
+                and voice._MELSPEC_MODEL_PATH.exists()
+                and voice._EMBEDDING_MODEL_PATH.exists()
+            ),
+        },
+        "playwright": {"chromium": _safe(_playwright_chromium_installed)},
+    }

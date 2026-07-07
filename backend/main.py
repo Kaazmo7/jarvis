@@ -26,6 +26,7 @@ from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import get_current_user, router as auth_router, verify_token
 from config import Settings, get_settings
+from setup_api import router as setup_router
 
 limiter = Limiter(key_func=get_remote_address)
 
@@ -183,6 +184,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(setup_router)
 
 
 class ChatRequest(BaseModel):

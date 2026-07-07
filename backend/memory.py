@@ -76,6 +76,13 @@ async def init_db() -> None:
                 updated_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name);
+
+            CREATE TABLE IF NOT EXISTS briefings (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                content     TEXT NOT NULL,
+                delivered   BOOLEAN NOT NULL DEFAULT 0,
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -421,3 +428,28 @@ async def requeue_reminder(reminder_id: int, next_check_at: str) -> None:
     async with aiosqlite.connect(_db_path()) as db:
         await db.execute("UPDATE reminders SET fire_at = ? WHERE id = ?", (next_check_at, reminder_id))
         await db.commit()
+
+
+async def create_briefing(content: str) -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("INSERT INTO briefings (content) VALUES (?)", (content,))
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def get_due_briefings() -> list[dict]:
+    # Marks delivered in the same call that returns them — same pattern as
+    # get_due_reminders.
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, content, created_at FROM briefings WHERE delivered = 0"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        due = [{"id": r["id"], "content": r["content"], "created_at": r["created_at"]} for r in rows]
+        if due:
+            ids = [r["id"] for r in due]
+            placeholders = ",".join("?" * len(ids))
+            await db.execute(f"UPDATE briefings SET delivered = 1 WHERE id IN ({placeholders})", ids)
+            await db.commit()
+    return due

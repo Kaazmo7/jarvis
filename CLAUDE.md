@@ -87,7 +87,7 @@ backend/
 | 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Done — needs one-time app registration + `tools/spotify_auth.py` run |
 | 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Done — needs `GITHUB_TOKEN` in `.env` for use via chat |
 | 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Done |
-| 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Planned |
+| 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Done — off by default, enable via `BRIEFING_ENABLED` |
 | 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Done |
 | 36 | Clipboard integration — read/summarize current clipboard contents | Done |
 | 37 | Finance tracking — bank/card transaction import, spending summaries by category | Planned |

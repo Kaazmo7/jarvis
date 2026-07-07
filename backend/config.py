@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     github_token: str = ""
     github_default_repo: str = ""
 
+    # Phase 34 — Scheduled briefings
+    briefing_enabled: bool = False
+    briefing_time: str = "08:00"  # 24h local time, zero-padded HH:MM
+
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500

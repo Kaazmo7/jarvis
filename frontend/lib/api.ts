@@ -162,3 +162,14 @@ export async function getDueReminders(token: string): Promise<DueReminder[]> {
   if (!res.ok) throw new Error("Failed to fetch reminders");
   return res.json();
 }
+
+export type DueBriefing = { id: number; content: string; created_at: string };
+
+export async function getDueBriefings(token: string): Promise<DueBriefing[]> {
+  const res = await fetch(`${apiBase()}/briefings/due`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to fetch briefings");
+  return res.json();
+}

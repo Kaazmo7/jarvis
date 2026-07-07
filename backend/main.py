@@ -62,6 +62,42 @@ def _warn_if_using_default_secrets(settings: Settings) -> None:
         print("WARNING: JARVIS_PASSWORD is still the default — set a real one before exposing this to a network.")
 
 
+_BRIEFING_PROMPT = (
+    "Generate a morning briefing for the user. Include: today's calendar events "
+    "(list_events), pending tasks (list_tasks), unread email (list_inbox), and the "
+    "current weather (get_weather). Keep it concise and readable — a few short "
+    "sections, not a wall of text. Do not ask follow-up questions."
+)
+
+
+async def _briefing_loop() -> None:
+    """Phase 34 — fires once per day at the first minute-check on or after
+    BRIEFING_TIME (local). last_fired starts empty so a backend started after
+    briefing time still delivers that day's briefing (catch-up — the tray app
+    autostarts at login, usually after 08:00)."""
+    last_fired = ""
+    while True:
+        try:
+            await asyncio.sleep(60)
+            settings = get_settings()
+            now = datetime.now()
+            today = now.strftime("%Y-%m-%d")
+            if last_fired == today or now.strftime("%H:%M") < settings.briefing_time:
+                continue
+            last_fired = today
+            result = await agent.chat(_BRIEFING_PROMPT, session_id=DEFAULT_SESSION_ID)
+            # A background task can't wait on a human — deny any approval-gated
+            # tool the model tries so the loop continues without it.
+            while result.approval is not None:
+                result = await agent.resolve_approval(result.approval.id, approved=False)
+            if result.reply:
+                await memory.create_briefing(result.reply)
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            print(f"WARNING: briefing generation failed: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -111,10 +147,16 @@ async def lifespan(app: FastAPI):
 
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
+    app.state.briefing_scheduler = (
+        asyncio.create_task(_briefing_loop()) if settings.briefing_enabled else None
+    )
 
     yield
 
-    for monitor in (app.state.screen_monitor, app.state.system_monitor):
+    monitors = [app.state.screen_monitor, app.state.system_monitor]
+    if app.state.briefing_scheduler is not None:
+        monitors.append(app.state.briefing_scheduler)
+    for monitor in monitors:
         monitor.cancel()
         try:
             await monitor
@@ -203,6 +245,12 @@ async def reminders_due(request: Request, username: Annotated[str, Depends(get_c
             next_check = (datetime.now() + timedelta(seconds=_CONDITION_RECHECK_SECONDS)).isoformat()
             await memory.requeue_reminder(r["id"], next_check)
     return due
+
+
+@app.get("/briefings/due")
+@limiter.limit("30/minute")
+async def briefings_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
+    return await memory.get_due_briefings()
 
 
 @app.post("/chat", response_model=ChatResponse)

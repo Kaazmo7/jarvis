@@ -110,6 +110,14 @@ async def test_conditional_reminder_flow():
     assert await memory.get_due_conditional_reminders() == []
 
 
+async def test_create_and_get_due_briefings_delivers_once():
+    await memory.create_briefing("Good morning, sir. Two meetings today.")
+    due = await memory.get_due_briefings()
+    assert [b["content"] for b in due] == ["Good morning, sir. Two meetings today."]
+    # Marked delivered in the same call — must not redeliver.
+    assert await memory.get_due_briefings() == []
+
+
 async def test_create_list_complete_task():
     task_id = await memory.create_task("buy milk", "from the shop")
     tasks = await memory.list_tasks()

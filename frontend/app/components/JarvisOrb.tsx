@@ -199,26 +199,47 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
       }
 
       // — frequency / time-domain bars —
+      let speakLevel = 0;
       if (analyser && (state === "speaking" || state === "listening")) {
         const N    = analyser.frequencyBinCount;
         const data = new Uint8Array(N);
 
         if (state === "speaking") {
           analyser.getByteFrequencyData(data);
-          const BARS   = Math.min(128, N);
+          // Voice energy sits in the low bins, so a frequency-ordered layout
+          // always clumps activity on one side. Interleave the bins around
+          // the full circle and blend each bar with the overall level so the
+          // whole ring pulses uniformly with the voice.
+          const usable = Math.floor(N * 0.6);
+          let sum = 0;
+          for (let i = 0; i < usable; i++) sum += data[i];
+          speakLevel = sum / usable / 255;
+
+          const BARS   = 64;
           const BASE_R = RINGS[1][0];
+          ctx.save();
+          ctx.shadowColor = "rgba(0,220,255,0.8)";
+          ctx.shadowBlur = 6;
           for (let i = 0; i < BARS; i++) {
-            const amp    = data[Math.floor((i * N) / BARS)] / 255;
+            const bin    = (i * 13) % usable;
+            const amp    = 0.45 * speakLevel + 0.55 * (data[bin] / 255);
+            const barLen = 3 + amp * 45;
+            const bright = Math.round(55 + amp * 45);
             const a      = (i / BARS) * Math.PI * 2 - Math.PI / 2;
-            const barLen = amp * 55;
-            const bright = Math.round(50 + amp * 50);
             ctx.beginPath();
             ctx.moveTo(cx + BASE_R * Math.cos(a), cy + BASE_R * Math.sin(a));
             ctx.lineTo(cx + (BASE_R + barLen) * Math.cos(a), cy + (BASE_R + barLen) * Math.sin(a));
-            ctx.strokeStyle = `hsl(185,100%,${bright}%)`;
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = `hsl(190,100%,${bright}%)`;
+            ctx.lineWidth = 2;
             ctx.stroke();
           }
+          // Uniform breathing ring driven by the overall voice level.
+          ctx.beginPath();
+          ctx.arc(cx, cy, BASE_R + 10 + speakLevel * 34, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(0,225,255,${0.2 + speakLevel * 0.55})`;
+          ctx.lineWidth = 1.5 + speakLevel * 2;
+          ctx.stroke();
+          ctx.restore();
         } else {
           // Circular oscilloscope on ring A
           analyser.getByteTimeDomainData(data);
@@ -244,7 +265,7 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
         state === "thinking"
           ? 1 + 0.18 * Math.sin(t * 0.12)
           : state === "speaking"
-          ? 1 + 0.08 * Math.sin(t * 0.04)
+          ? 1 + 0.04 * Math.sin(t * 0.04) + speakLevel * 0.35
           : 1 + 0.06 * Math.sin(t * 0.018);
 
       const coreR  = 18 * pulse;

@@ -49,6 +49,7 @@ Phase 1 is fully built and verified end-to-end on Windows. Phase 2 (email) has G
 | 23 | Local file search / document Q&A â€” search_files, read_document | Done â€” verified directly; 39 tests pass |
 | 24 | Browser automation â€” browser_navigate/click/fill/submit/get_text/close, Playwright, all approval-gated except browser_close | Done â€” verified directly; 40 tests pass |
 | 25 | JARVIS holographic avatar â€” canvas orb, state-aware rings/waveform, Web Audio API sync, two-column HUD layout | Done â€” tsc clean, dev server confirmed |
+| 41 | Settings tab + first-run onboarding wizard — /setup API, in-app config editing, one-click installers, in-app Spotify OAuth | Done — verified live end-to-end incl. a real password rotation and a real 310MB model download |
 
 **Both backend and frontend were left running at the end of the last session** (`localhost:8000` / `localhost:3000`) â€” check before starting new instances, you may get a port conflict.
 
@@ -974,6 +975,25 @@ Tool returns base64 PNG. Frontend needs to render it inline in the chat bubble (
 
 ---
 
+## Phase 41 — Settings Tab + First-Run Onboarding Wizard (2026-07-07)
+
+Every integration is now configurable from the app itself — no hand-editing `.env`, no one-time shell commands. Backend: `backend/envfile.py` (line-surgery `.env` writer) + `backend/setup_api.py` (`/setup` router, mounted in `main.py` next to `auth_router`). Frontend: `/settings` page (linked from the chat header) + `/setup` onboarding wizard (login auto-redirects there while default credentials are active).
+
+Key mechanics, in the order they'll bite you:
+
+- **`envfile.write_env_values()` also syncs `os.environ`.** litellm's import calls `load_dotenv()`, copying the real `.env` into the process env, and pydantic-settings gives real env vars precedence over the file. Without the sync, a PUT + `get_settings.cache_clear()` would keep returning stale startup-time values. Discovered via a failing test, not speculation.
+- **`_FIELDS` registry in `setup_api.py`** drives the config allowlist, secret masking (GET returns `••••` + last-4 hint only when ≥ 8 chars stored), and `restart_required` reporting (lifespan-only consumers: calendar, briefings, cors_origins). `jarvis_password`/`jwt_secret` are deliberately absent — only `POST /setup/secure` can touch them, writing both the new password and a fresh `token_hex(32)` JWT secret in one shot; the frontend re-logins silently with the username it now keeps in localStorage.
+- **PUT validates before writing**: unknown keys 422, then `Settings.model_validate` on a merged dump so a bad value never lands in `.env`. LLM-field changes re-run `agent.setup_llm()`.
+- **Installer jobs** (`_JOBS`/`_TASKS`, in-memory like `agent._PENDING`): `POST /setup/install/{name}` + snapshot polling via `GET /setup/install/status`. Runners: Ollama `/api/pull` streaming (true %), playwright/piper subprocesses (indeterminate, detail = last output line), Kokoro httpx streaming download (byte %, `.part` → `os.replace`), openwakeword via `to_thread`. 409 while running; finished jobs can re-run.
+- **Spotify OAuth in-app**: `POST /setup/spotify/connect` runs the proven `tools/spotify_auth.py` flow in a thread (browser opens on the backend machine — correct while Phase 5 is paused), writes the refresh token, clears `tools.spotify._token_cache`. The script survives as a fallback.
+- **Frontend race fixed during verification**: initial page-load fetches were gated on one `Promise.all`, so a slow `/setup/status` could land a stale jobs snapshot *after* an Install click and clobber its running state. Loads now set state per-fetch; Install sets the running job optimistically.
+- **Tests**: `tests/test_envfile.py` + `tests/test_setup_api.py` (envfile round-trips, masking, 422s, secure, status flips, job lifecycle with monkeypatched runners, Spotify success/400). The test fixture patches `setup_api.get_settings` with an `lru_cache`d fake (so `cache_clear()` works) and strips Settings keys from `os.environ` — same conftest name-rebind gotcha as everywhere else.
+- **Side effect**: the Kokoro model files (~340MB) are now actually installed on this machine — the "kokoro: false" gap is gone; TTS uses `bm_george` instead of the Piper fallback.
+- **Second side effect**: `llava` is now pulled too — Ollama was down most of the session (status/installer buttons truthfully reflected that), but once started for the final chat regression check, the `ollama_vision_model` install job was run for real and completed. Vision features (Phase 16 screenshot, Phase 22 screen watch) are no longer blocked on a missing model.
+- **Not done**: Electron installer rebuild (explicitly deferred — the packaged static export predates both the HUD redesign and this phase; rebuild frontend + `npm run dist` when packaging next).
+
+---
+
 ## Bugs Fixed This Session (context for "why does the code look like this")
 
 1. **`CORS_ORIGINS` needed JSON-list format.** `cors_origins: list[str]` in `config.py` is parsed by pydantic-settings as JSON from the env var â€” a bare `http://localhost:3000` crashes on startup. Must be `["http://localhost:3000"]`.
@@ -990,10 +1010,11 @@ Tool returns base64 PNG. Frontend needs to render it inline in the chat bubble (
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
 - **Phases 26–29 are fully done** — all 12 tasks shipped on 2026-07-06. See the “Phases 26–29” section above for commit hashes.
 - **Phases 30, 31, 32, 33, 34, 35, and 36 shipped on 2026-07-06** (weather, Spotify, GitHub, system monitoring, briefings, conditional reminders, clipboard) — one commit each, see their sections above for status notes. Spotify and GitHub-via-chat still need credentials in `.env` (see their sections); briefings are off by default (`BRIEFING_ENABLED`).
+- **Phase 41 (Settings tab + onboarding wizard) shipped 2026-07-07** — all integration setup is now in-app; see its section above. The Electron installer rebuild to bundle the new frontend is still pending (see the Phase 13 staleness note).
 - **Phases 37–40 remain planned** (finance tracking, messaging platforms, image generation, multi-step autonomous tasks) — designs in their sections above, implement in that order per the user's instruction. Each is independently shippable with its own commit.
 - **Run `cd backend && pytest` before committing any change to `agent.py`, `memory.py`, or `main.py`** — 49 tests cover the tool-call/approval state machine and memory persistence; not wired into CI, so this is a manual habit.
 - **The backend venv had drifted** — several phases' deps (caldav, kokoro-onnx, pypdf, playwright, sse-starlette) were missing until reinstalled on 2026-07-06. If an import fails on startup, `pip install -r requirements.txt` before debugging further.
-- **`ollama pull llava` to enable vision features** â€” Phase 16's `screenshot` tool and Phase 22's `watch_screen` both need the `llava` model. Neither is currently installed (only `llama3.1:8b` and `qwen2.5:14b` are pulled). This is a pre-existing gap, not a new bug.
+- **`llava` is now pulled (2026-07-07, via the Phase 41 installer)** — Phase 16's `screenshot` tool and Phase 22's `watch_screen` are no longer blocked on a missing vision model.
 - **Phase 25 (JARVIS holographic avatar) is done** — canvas orb with rotating rings, audio waveform, and two-column HUD layout. `npx tsc --noEmit` clean; `npm run dev` at 596 modules confirmed.
 - **Phase 24 (browser automation) is done** â€” `browser_navigate`, `browser_click`, `browser_fill`, `browser_submit`, `browser_get_text`, `browser_close` verified directly; 40/40 tests pass. `playwright install chromium` required as a one-time setup step if not already done.
 - **Phase 11 (custom "Jarvis"-only wake word)** â€” not started, needs training a model from scratch (synthetic speech generation + classifier training). See its section above.

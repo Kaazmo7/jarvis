@@ -95,6 +95,14 @@ export default function ChatPage() {
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
   const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
+  const [clock, setClock] = useState("--:--:--");
+
+  useEffect(() => {
+    const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   const attachedImagePreviewUrl = useMemo(
     () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
@@ -442,10 +450,13 @@ export default function ChatPage() {
   if (!token) return null;
 
   return (
-    <div className="flex flex-col h-full bg-gray-950 text-gray-100 font-hudmono">
+    <div className="flex flex-col h-full text-gray-100 font-hudmono">
       {/* Header */}
-      <header className="hud-corner glow-border flex items-center justify-between px-4 py-3 bg-gray-900/60 border border-cyan-900/40 shrink-0">
-        <span className="font-orbitron glow-text text-base tracking-widest text-cyan-400">JARVIS</span>
+      <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3 shrink-0">
+        <span className="flex items-baseline gap-3">
+          <span className="font-orbitron glow-text text-base tracking-widest text-cyan-400 holo-flicker">JARVIS</span>
+          <span className="text-[10px] text-cyan-800 tracking-[0.25em] uppercase hidden sm:inline">MK VII // holographic interface</span>
+        </span>
         <button
           onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
           className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
@@ -459,7 +470,7 @@ export default function ChatPage() {
 
         {/* Left: orb + HUD readouts */}
         <div className="hidden sm:flex flex-col items-center justify-start pt-6 pb-4 px-3 w-[220px] shrink-0 border-r border-cyan-900/30 gap-4">
-          <div className={orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}>
+          <div className={`rounded-full ${orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"}`}>
             <JarvisOrb state={orbState} analyser={orbAnalyser} size={180} />
           </div>
           <div className="w-full font-hudmono text-[10px] tracking-wide space-y-1.5 px-1">
@@ -467,6 +478,21 @@ export default function ChatPage() {
             <HudRow label="NEURAL LINK" value="ACTIVE"  color="cyan" />
             <HudRow label="NETWORK"     value="SECURE"  color="cyan" />
             <HudRow label="AUDIO"       value="READY"   color="cyan" />
+            <HudRow label="TIME"        value={clock}   color="cyan" />
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-gray-500 w-8 shrink-0">CORE</span>
+                <span className="flex-1 h-[3px] bg-cyan-950/60 overflow-hidden">
+                  <span className="hud-meter-a block h-full bg-cyan-400/70" />
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-gray-500 w-8 shrink-0">PWR</span>
+                <span className="flex-1 h-[3px] bg-cyan-950/60 overflow-hidden">
+                  <span className="hud-meter-b block h-full bg-cyan-400/70" />
+                </span>
+              </div>
+            </div>
             <div className="border-t border-cyan-900/40 pt-1.5">
               <HudRow
                 label="STATUS"
@@ -485,26 +511,33 @@ export default function ChatPage() {
         {/* Right: messages */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
           {messages.length === 0 && (
-            <p className="text-center text-gray-600 text-sm mt-20 uppercase tracking-wide">Awaiting input, sir.</p>
+            <p className="text-center text-cyan-800 text-sm mt-20 uppercase tracking-[0.25em]">
+              Awaiting input, sir.<span className="hud-blink text-cyan-500">▌</span>
+            </p>
           )}
-          {messages.map((msg, i) => (
-            <div key={i} className={`flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+          {messages.map((msg, i) => {
+            // Streaming placeholder — don't render an empty holo panel before the first token.
+            if (msg.role === "jarvis" && !msg.text && !msg.imageUrl) return null;
+            return (
+            <div key={i} className={`msg-in flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
               <div className={`max-w-[75%] flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
                 <div
-                  className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                  className={`rounded-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
                     msg.role === "user"
-                      ? "bg-cyan-600 text-white rounded-br-sm"
-                      : "bg-gray-800/90 border border-cyan-900/30 text-gray-100 rounded-bl-sm"
+                      ? "bg-cyan-500/15 border border-cyan-400/40 text-cyan-50 shadow-[0_0_12px_rgba(56,189,248,0.1)]"
+                      : "holo-panel holo-brackets text-gray-100"
                   }`}
                 >
                   {msg.imageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={msg.imageUrl} alt="Attached" className="rounded-lg mb-1.5 max-h-48 object-contain" />
+                    <img src={msg.imageUrl} alt="Attached" className="rounded-sm mb-1.5 max-h-48 object-contain" />
                   )}
                   {msg.text}
                 </div>
                 <div className="flex items-center gap-2 mt-1 px-1">
-                  <span className="text-[10px] text-gray-600">{formatTime(msg.time)}</span>
+                  <span className="text-[10px] text-cyan-800 uppercase tracking-wider">
+                    {msg.role === "user" ? "You" : "Jarvis"} // {formatTime(msg.time)}
+                  </span>
                   {msg.tools && msg.tools.length > 0 && (
                     <span className="flex gap-1">
                       {msg.tools.map((tool, j) => (
@@ -528,19 +561,20 @@ export default function ChatPage() {
                 </button>
               )}
             </div>
-          ))}
+            );
+          })}
           {loading && (
-            <div className="flex justify-start">
-              <div className="bg-gray-800/90 border border-cyan-900/30 rounded-2xl rounded-bl-sm px-4 py-2.5 flex gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening" />
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.2s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 voice-dot-listening [animation-delay:0.4s]" />
+            <div className="msg-in flex justify-start">
+              <div className="holo-panel holo-brackets rounded-sm px-4 py-2.5 flex items-center gap-3">
+                <span className="text-[10px] text-cyan-500 uppercase tracking-[0.25em]">Processing</span>
+                <span className="hud-loader block w-20 h-[3px]" />
               </div>
             </div>
           )}
           {pendingApproval && (
-            <div className="flex justify-start">
-              <div className="hud-corner max-w-[75%] bg-amber-950/80 border border-amber-700/60 px-4 py-3 text-sm">
+            <div className="msg-in flex justify-start">
+              <div className="holo-panel-amber holo-brackets holo-brackets-amber hazard-top max-w-[75%] rounded-sm px-4 py-3 text-sm">
+                <p className="text-[10px] text-amber-500 uppercase tracking-[0.25em] mb-1.5">⚠ Authorization required</p>
                 <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
                   {pendingApproval.description}
                 </p>
@@ -548,14 +582,14 @@ export default function ChatPage() {
                   <button
                     onClick={() => handleApproval(true)}
                     disabled={loading}
-                    className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer uppercase tracking-wide"
+                    className="bg-amber-600/80 hover:bg-amber-500/80 border border-amber-400/50 disabled:opacity-40 rounded-sm px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer uppercase tracking-wide"
                   >
                     Approve
                   </button>
                   <button
                     onClick={() => handleApproval(false)}
                     disabled={loading}
-                    className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 rounded-lg px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer uppercase tracking-wide"
+                    className="bg-gray-800/80 hover:bg-gray-700/80 border border-gray-600/50 disabled:opacity-40 rounded-sm px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer uppercase tracking-wide"
                   >
                     Deny
                   </button>
@@ -569,15 +603,17 @@ export default function ChatPage() {
       </div>{/* end main row */}
 
       {/* Voice console */}
-      <div className="hud-corner mx-4 mb-2 px-3 py-2 bg-gray-900/50 border border-cyan-900/30 flex items-center gap-3 shrink-0">
+      <div className="holo-panel holo-brackets mx-4 mb-2 px-3 py-2 flex items-center gap-3 shrink-0">
         <button
           type="button"
           onClick={handleMicClick}
           disabled={loading || !!pendingApproval}
           title={recording ? "Stop recording" : "Push to talk"}
           aria-label={recording ? "Stop recording" : "Push to talk"}
-          className={`rounded-lg p-2 transition-colors cursor-pointer disabled:opacity-40 ${
-            recording ? "bg-red-600 hover:bg-red-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-cyan-300"
+          className={`rounded-sm border p-2 transition-colors cursor-pointer disabled:opacity-40 ${
+            recording
+              ? "bg-red-600/80 hover:bg-red-500/80 border-red-400/50 text-white"
+              : "bg-cyan-950/40 hover:bg-cyan-900/40 border-cyan-900/50 text-cyan-300"
           }`}
         >
           <MicIcon />
@@ -587,8 +623,10 @@ export default function ChatPage() {
           onClick={handleToggleAlwaysListening}
           title={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"}
           aria-label={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"}
-          className={`rounded-lg p-2 transition-colors cursor-pointer ${
-            alwaysListening ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-gray-800 hover:bg-gray-700 text-cyan-300"
+          className={`rounded-sm border p-2 transition-colors cursor-pointer ${
+            alwaysListening
+              ? "bg-amber-600/80 hover:bg-amber-500/80 border-amber-400/50 text-white"
+              : "bg-cyan-950/40 hover:bg-cyan-900/40 border-cyan-900/50 text-cyan-300"
           }`}
         >
           <EarIcon />
@@ -606,7 +644,7 @@ export default function ChatPage() {
           disabled={loading || !!pendingApproval}
           title="Attach image"
           aria-label="Attach image"
-          className="rounded-lg p-2 transition-colors cursor-pointer disabled:opacity-40 bg-gray-800 hover:bg-gray-700 text-cyan-300"
+          className="rounded-sm border p-2 transition-colors cursor-pointer disabled:opacity-40 bg-cyan-950/40 hover:bg-cyan-900/40 border-cyan-900/50 text-cyan-300"
         >
           <ImageIcon />
         </button>
@@ -651,14 +689,14 @@ export default function ChatPage() {
           onChange={(e) => setInput(e.target.value)}
           placeholder={recording ? "Listening..." : "Message Jarvis..."}
           disabled={loading || !!pendingApproval}
-          className="flex-1 bg-gray-800 rounded-xl px-4 py-2.5 text-sm text-gray-100 outline-none focus:ring-1 focus:ring-cyan-400 placeholder-gray-500 disabled:opacity-50"
+          className="flex-1 bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-2.5 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 disabled:opacity-50 transition-all"
         />
         <button
           type="submit"
           disabled={loading || !!pendingApproval || (!input.trim() && !attachedImage)}
           title="Send"
           aria-label="Send"
-          className="bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 rounded-xl px-4 py-2.5 text-white transition-colors cursor-pointer"
+          className="bg-cyan-600/80 hover:bg-cyan-500/80 border border-cyan-400/50 disabled:opacity-40 rounded-sm px-4 py-2.5 text-white transition-colors cursor-pointer"
         >
           <SendIcon />
         </button>

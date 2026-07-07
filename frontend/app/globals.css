@@ -280,15 +280,6 @@ body::after {
   100% { background-position: 140% 0; }
 }
 
-/* Speaking pulse — the hologram scales in and out while talking. */
-@keyframes orb-speak {
-  0%, 100% { transform: scale(0.95); }
-  50%      { transform: scale(1.06); }
-}
-
-.orb-speak {
-  animation: orb-speak 1.2s ease-in-out infinite;
-}
 
 /* Blinking cursor block. */
 @keyframes hud-blink {
@@ -318,15 +309,9 @@ body::after {
   animation: hud-pulse-fast 0.9s ease-in-out infinite;
 }
 
-@keyframes orb-glow-idle {
-  0%, 100% { box-shadow: 0 0 18px rgba(0,210,255,0.08); }
-  50%       { box-shadow: 0 0 32px rgba(0,210,255,0.18); }
+@keyframes orb-glow {
+  0%, 100% { box-shadow: 0 0 20px rgba(0,210,255,0.1); }
+  50%       { box-shadow: 0 0 36px rgba(0,210,255,0.22); }
 }
 
-@keyframes orb-glow-active {
-  0%, 100% { box-shadow: 0 0 24px rgba(0,210,255,0.2); }
-  50%       { box-shadow: 0 0 48px rgba(0,210,255,0.45); }
-}
-
-.orb-glow-idle   { animation: orb-glow-idle   3s ease-in-out infinite; }
-.orb-glow-active { animation: orb-glow-active 1s ease-in-out infinite; }
+.orb-glow { animation: orb-glow 3s ease-in-out infinite; }

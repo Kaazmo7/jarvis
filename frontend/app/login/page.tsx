@@ -32,7 +32,7 @@ export default function LoginPage() {
       <div className="w-full max-w-sm space-y-5 px-4 font-hudmono">
         <div className="boot-in flex justify-center">
           <div className="holo-projector holo-float mb-9">
-            <div className="orb-glow-idle rounded-full">
+            <div className="orb-glow rounded-full">
               <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={150} />
             </div>
           </div>

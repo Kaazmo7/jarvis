@@ -36,12 +36,26 @@ const SPEED: Record<OrbState, number> = {
   listening: 1.8,
 };
 
+// Per-frame easing rate for state blends and rotation speed — low enough
+// that idle ↔ thinking ↔ speaking crossfade instead of snapping.
+const EASE = 0.045;
+
 export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
   const canvasRef       = useRef<HTMLCanvasElement>(null);
   const rafRef          = useRef<number>(0);
   const tRef            = useRef(0);
   const ringAngles      = useRef(RINGS.map(() => 0));
   const particleAngles  = useRef(PARTICLES.map((p) => p.angle));
+  // Extra rotating layers accumulate incrementally (not t × speed) so a
+  // changing speed multiplier never kicks their angle.
+  const layerAngles     = useRef({ sweep: 0, gauge: 0, seg1: 0, seg2: 0, ripple: 0 });
+  const speedRef        = useRef(SPEED.idle);
+  const blendRef        = useRef({ thinking: 0, speaking: 0, listening: 0 });
+  const levelRef        = useRef(0);
+  // Last audio data, kept so bars/scope decay away instead of vanishing
+  // the instant the analyser is disconnected.
+  const freqRef         = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(0));
+  const timeRef         = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(0));
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -63,26 +77,73 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
 
     function draw() {
       tRef.current += 1;
-      const t    = tRef.current;
-      const mult = SPEED[state];
+      const t = tRef.current;
+
+      // — ease state blends and rotation speed toward their targets —
+      const b = blendRef.current;
+      b.thinking  += ((state === "thinking"  ? 1 : 0) - b.thinking)  * EASE;
+      b.speaking  += ((state === "speaking"  ? 1 : 0) - b.speaking)  * EASE;
+      b.listening += ((state === "listening" ? 1 : 0) - b.listening) * EASE;
+      speedRef.current += (SPEED[state] - speedRef.current) * EASE;
+      const mult = speedRef.current;
+
+      const la = layerAngles.current;
+      la.sweep  += 0.006  * mult;
+      la.gauge  -= 0.0008 * mult;
+      la.seg1   += 0.004  * mult;
+      la.seg2   -= 0.0025 * mult;
+      la.ripple += 0.5    * mult;
+
+      // — capture or decay audio data —
+      if (analyser) {
+        const N = analyser.frequencyBinCount;
+        if (freqRef.current.length !== N) {
+          freqRef.current = new Uint8Array(N);
+          timeRef.current = new Uint8Array(N).fill(128);
+        }
+        if (state === "speaking")  analyser.getByteFrequencyData(freqRef.current);
+        if (state === "listening") analyser.getByteTimeDomainData(timeRef.current);
+      }
+      const freq = freqRef.current;
+      const time = timeRef.current;
+      if (state !== "speaking")  for (let i = 0; i < freq.length; i++) freq[i] = Math.round(freq[i] * 0.88);
+      if (state !== "listening") for (let i = 0; i < time.length; i++) time[i] = 128 + Math.round((time[i] - 128) * 0.88);
+
+      // Voice energy sits in the low bins; the overall level drives the
+      // uniform core/ring/whole-orb pulse.
+      const usable = Math.floor(freq.length * 0.6);
+      let level = 0;
+      if (usable > 0) {
+        let sum = 0;
+        for (let i = 0; i < usable; i++) sum += freq[i];
+        level = sum / usable / 255;
+      }
+      levelRef.current += (level - levelRef.current) * 0.3;
+      const speakLevel = levelRef.current;
 
       ctx.clearRect(0, 0, 260, 260);
 
+      // — whole hologram breathes with the voice —
+      ctx.save();
+      const breathe = 1 + b.speaking * speakLevel * 0.07;
+      ctx.translate(cx, cy);
+      ctx.scale(breathe, breathe);
+      ctx.translate(-cx, -cy);
+
       // — radar sweep wedge (slow rotating sector, like a scanning pass) —
-      const sweepAngle = t * 0.006 * mult;
       const sweepGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, 118);
       sweepGrad.addColorStop(0, "rgba(0,210,255,0.10)");
       sweepGrad.addColorStop(1, "rgba(0,210,255,0)");
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, 118, sweepAngle, sweepAngle + 0.7);
+      ctx.arc(cx, cy, 118, la.sweep, la.sweep + 0.7);
       ctx.closePath();
       ctx.fillStyle = sweepGrad;
       ctx.fill();
 
       // — expanding energy ripples —
       for (let k = 0; k < 2; k++) {
-        const phase = ((t * mult * 0.5 + k * 90) % 180) / 180;
+        const phase = ((la.ripple + k * 90) % 180) / 180;
         const rr    = 30 + phase * 85;
         ctx.beginPath();
         ctx.arc(cx, cy, rr, 0, Math.PI * 2);
@@ -114,31 +175,29 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
         ctx.shadowColor = "rgba(0,210,255,0.55)";
         ctx.shadowBlur = 6;
 
-        if (state === "thinking" && idx === 2) {
-          // Ring C: three chasing arcs instead of solid circle
+        // Ring C crossfades between its solid circle and three chasing arcs
+        // as the thinking blend moves, instead of flipping between them.
+        if (idx === 2 && b.thinking > 0.01) {
           for (let k = 0; k < 3; k++) {
             const start = k * ((2 * Math.PI) / 3);
             ctx.beginPath();
             ctx.arc(0, 0, r, start, start + 0.5);
-            ctx.strokeStyle = "rgba(0,220,255,0.9)";
+            ctx.strokeStyle = `rgba(0,220,255,${0.9 * b.thinking})`;
             ctx.lineWidth = 2;
             ctx.stroke();
           }
-        } else if (dashOn > 0) {
-          ctx.setLineDash([dashOn, dashOff]);
+        }
+        const fade = idx === 2 ? 1 - b.thinking : 1;
+        if (fade > 0.01) {
+          // Outer rings shift toward deeper blue for holographic depth.
+          const color = idx >= 3 ? "0,160,255" : "0,210,255";
+          if (dashOn > 0) ctx.setLineDash([dashOn, dashOff]);
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
-          // Outer rings shift toward deeper blue for holographic depth.
-          ctx.strokeStyle = idx >= 3 ? `rgba(0,160,255,${opacity})` : `rgba(0,210,255,${opacity})`;
+          ctx.strokeStyle = `rgba(${color},${opacity * fade})`;
           ctx.lineWidth = 1;
           ctx.stroke();
           ctx.setLineDash([]);
-        } else {
-          ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.strokeStyle = idx >= 3 ? `rgba(0,160,255,${opacity})` : `rgba(0,210,255,${opacity})`;
-          ctx.lineWidth = 1;
-          ctx.stroke();
         }
 
         ctx.restore();
@@ -163,18 +222,16 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
       ctx.save();
       ctx.shadowColor = "rgba(0,210,255,0.7)";
       ctx.shadowBlur = 8;
-      const segAngle = t * 0.004 * mult;
       for (let k = 0; k < 3; k++) {
-        const start = segAngle + k * ((2 * Math.PI) / 3);
+        const start = la.seg1 + k * ((2 * Math.PI) / 3);
         ctx.beginPath();
         ctx.arc(cx, cy, 51, start, start + 0.9);
         ctx.strokeStyle = "rgba(0,215,255,0.6)";
         ctx.lineWidth = 3.5;
         ctx.stroke();
       }
-      const segAngle2 = -t * 0.0025 * mult;
       for (let k = 0; k < 5; k++) {
-        const start = segAngle2 + k * ((2 * Math.PI) / 5);
+        const start = la.seg2 + k * ((2 * Math.PI) / 5);
         ctx.beginPath();
         ctx.arc(cx, cy, 112, start, start + 0.55);
         ctx.strokeStyle = "rgba(0,170,255,0.45)";
@@ -184,9 +241,8 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
       ctx.restore();
 
       // — gauge ticks (60 fine ticks at r=92, every 5th longer — Stark dial) —
-      const gaugeAngle = -t * 0.0008 * mult;
       for (let k = 0; k < 60; k++) {
-        const a     = gaugeAngle + (k * Math.PI * 2) / 60;
+        const a     = la.gauge + (k * Math.PI * 2) / 60;
         const major = k % 5 === 0;
         const inner = 92 - (major ? 4 : 2);
         const outer = 92 + (major ? 4 : 2);
@@ -198,78 +254,64 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
         ctx.stroke();
       }
 
-      // — frequency / time-domain bars —
-      let speakLevel = 0;
-      if (analyser && (state === "speaking" || state === "listening")) {
-        const N    = analyser.frequencyBinCount;
-        const data = new Uint8Array(N);
-
-        if (state === "speaking") {
-          analyser.getByteFrequencyData(data);
-          // Voice energy sits in the low bins, so a frequency-ordered layout
-          // always clumps activity on one side. Interleave the bins around
-          // the full circle and blend each bar with the overall level so the
-          // whole ring pulses uniformly with the voice.
-          const usable = Math.floor(N * 0.6);
-          let sum = 0;
-          for (let i = 0; i < usable; i++) sum += data[i];
-          speakLevel = sum / usable / 255;
-
-          const BARS   = 64;
-          const BASE_R = RINGS[1][0];
-          ctx.save();
-          ctx.shadowColor = "rgba(0,220,255,0.8)";
-          ctx.shadowBlur = 6;
-          for (let i = 0; i < BARS; i++) {
-            const bin    = (i * 13) % usable;
-            const amp    = 0.45 * speakLevel + 0.55 * (data[bin] / 255);
-            const barLen = 3 + amp * 45;
-            const bright = Math.round(55 + amp * 45);
-            const a      = (i / BARS) * Math.PI * 2 - Math.PI / 2;
-            ctx.beginPath();
-            ctx.moveTo(cx + BASE_R * Math.cos(a), cy + BASE_R * Math.sin(a));
-            ctx.lineTo(cx + (BASE_R + barLen) * Math.cos(a), cy + (BASE_R + barLen) * Math.sin(a));
-            ctx.strokeStyle = `hsl(190,100%,${bright}%)`;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-          // Uniform breathing ring driven by the overall voice level.
+      // — speaking bars: interleave bins around the full circle and blend
+      //   with the overall level so the whole ring pulses uniformly; the
+      //   speaking blend scales them in and out smoothly —
+      if (b.speaking > 0.02 && usable > 0) {
+        const BARS   = 64;
+        const BASE_R = RINGS[1][0];
+        ctx.save();
+        ctx.shadowColor = "rgba(0,220,255,0.8)";
+        ctx.shadowBlur = 6;
+        for (let i = 0; i < BARS; i++) {
+          const bin    = (i * 13) % usable;
+          const amp    = (0.45 * speakLevel + 0.55 * (freq[bin] / 255)) * b.speaking;
+          const barLen = 3 + amp * 45;
+          const bright = Math.round(55 + amp * 45);
+          const a      = (i / BARS) * Math.PI * 2 - Math.PI / 2;
           ctx.beginPath();
-          ctx.arc(cx, cy, BASE_R + 10 + speakLevel * 34, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(0,225,255,${0.2 + speakLevel * 0.55})`;
-          ctx.lineWidth = 1.5 + speakLevel * 2;
-          ctx.stroke();
-          ctx.restore();
-        } else {
-          // Circular oscilloscope on ring A
-          analyser.getByteTimeDomainData(data);
-          const BASE_R = RINGS[0][0];
-          ctx.beginPath();
-          for (let i = 0; i < N; i++) {
-            const amp = (data[i] - 128) / 128;
-            const a   = (i / N) * Math.PI * 2 - Math.PI / 2;
-            const r   = BASE_R + amp * 20;
-            const x   = cx + r * Math.cos(a);
-            const y   = cy + r * Math.sin(a);
-            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-          }
-          ctx.closePath();
-          ctx.strokeStyle = "rgba(255,180,0,0.85)";
-          ctx.lineWidth = 1.5;
+          ctx.moveTo(cx + BASE_R * Math.cos(a), cy + BASE_R * Math.sin(a));
+          ctx.lineTo(cx + (BASE_R + barLen) * Math.cos(a), cy + (BASE_R + barLen) * Math.sin(a));
+          ctx.strokeStyle = `hsla(190,100%,${bright}%,${0.35 + 0.65 * b.speaking})`;
+          ctx.lineWidth = 2;
           ctx.stroke();
         }
+        // Uniform breathing ring driven by the overall voice level.
+        ctx.beginPath();
+        ctx.arc(cx, cy, BASE_R + 10 + speakLevel * 34, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(0,225,255,${(0.2 + speakLevel * 0.55) * b.speaking})`;
+        ctx.lineWidth = 1.5 + speakLevel * 2;
+        ctx.stroke();
+        ctx.restore();
       }
 
-      // — core orb —
+      // — listening: circular oscilloscope on ring A, faded by its blend —
+      if (b.listening > 0.02 && time.length > 0) {
+        const BASE_R = RINGS[0][0];
+        ctx.beginPath();
+        for (let i = 0; i < time.length; i++) {
+          const amp = (time[i] - 128) / 128;
+          const a   = (i / time.length) * Math.PI * 2 - Math.PI / 2;
+          const r   = BASE_R + amp * 20;
+          const x   = cx + r * Math.cos(a);
+          const y   = cy + r * Math.sin(a);
+          i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = `rgba(255,180,0,${0.85 * b.listening})`;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // — core orb: pulse formulas mixed by the state blends —
+      const idleW = Math.max(0, 1 - b.thinking - b.speaking);
       const pulse =
-        state === "thinking"
-          ? 1 + 0.18 * Math.sin(t * 0.12)
-          : state === "speaking"
-          ? 1 + 0.04 * Math.sin(t * 0.04) + speakLevel * 0.35
-          : 1 + 0.06 * Math.sin(t * 0.018);
+        idleW      * (1 + 0.06 * Math.sin(t * 0.018)) +
+        b.thinking * (1 + 0.18 * Math.sin(t * 0.12)) +
+        b.speaking * (1 + 0.04 * Math.sin(t * 0.04) + speakLevel * 0.35);
 
       const coreR  = 18 * pulse;
-      const coreAlpha = state === "speaking" ? 0.95 : 0.85;
+      const coreAlpha = 0.85 + 0.1 * b.speaking;
       const grad   = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 3);
       grad.addColorStop(0,    `rgba(235,250,255,${coreAlpha})`);
       grad.addColorStop(0.15, `rgba(160,235,255,${coreAlpha * 0.9})`);
@@ -294,12 +336,15 @@ export default function JarvisOrb({ state, analyser, size = 200 }: Props) {
       ctx.moveTo(cx, cy - CH); ctx.lineTo(cx, cy + CH);
       ctx.stroke();
 
+      ctx.restore();  // breathe scale
+
       rafRef.current = requestAnimationFrame(draw);
     }
 
     rafRef.current = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafRef.current);
-    // Ring angles persist in refs across effect restarts — no visual jump on state change.
+    // Angles, blends, and audio buffers persist in refs across effect
+    // restarts — no visual jump on state change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, analyser, size]);
 

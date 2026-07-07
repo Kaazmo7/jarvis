@@ -449,11 +449,7 @@ export default function ChatPage() {
 
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-60">
           <div className="holo-projector holo-float">
-            <div
-              className={`rounded-full ${orbState === "idle" ? "orb-glow-idle" : "orb-glow-active"} ${
-                orbState === "speaking" ? "orb-speak" : ""
-              }`}
-            >
+            <div className="rounded-full orb-glow">
               <JarvisOrb state={orbState} analyser={orbAnalyser} size={380} />
             </div>
           </div>

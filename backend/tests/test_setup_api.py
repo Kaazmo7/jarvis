@@ -267,3 +267,35 @@ async def test_two_jobs_run_concurrently(monkeypatch):
     await asyncio.gather(*setup_api._TASKS.values())
     jobs = (await setup_api.install_status(user="admin"))["jobs"]
     assert {j["status"] for j in jobs.values()} == {"done"}
+
+
+# --- Spotify OAuth ------------------------------------------------------------
+
+
+async def test_spotify_connect_requires_creds(setup_env):
+    # Sample tmp .env has no Spotify client id/secret.
+    with pytest.raises(HTTPException) as exc:
+        await setup_api.spotify_connect(user="admin")
+    assert exc.value.status_code == 400
+
+
+async def test_spotify_connect_writes_token_and_clears_cache(setup_env, monkeypatch):
+    import tools.spotify as spotify_tool
+
+    envfile.write_env_values({"SPOTIFY_CLIENT_ID": "cid", "SPOTIFY_CLIENT_SECRET": "csec"})
+    setup_api.get_settings.cache_clear()
+    spotify_tool._token_cache.update({"access_token": "stale", "expires_at": 0})
+    monkeypatch.setattr(setup_api, "_spotify_oauth_flow", lambda s: "fresh-refresh-token")
+
+    resp = await setup_api.spotify_connect(user="admin")
+    assert resp == {"started": "spotify_oauth"}
+    await setup_api._TASKS["spotify_oauth"]
+
+    job = setup_api._JOBS["spotify_oauth"]
+    assert job["status"] == "done"
+    assert job["detail"] == "connected"
+    lines = setup_env.read_text(encoding="utf-8").splitlines()
+    assert "SPOTIFY_REFRESH_TOKEN=fresh-refresh-token" in lines
+    assert spotify_tool._token_cache == {}
+    # A fresh Settings() sees it, so the spotify tools work without restart.
+    assert setup_api.get_settings().spotify_refresh_token == "fresh-refresh-token"

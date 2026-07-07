@@ -1,6 +1,9 @@
 """One-time helper: runs the Spotify OAuth browser flow and prints the refresh
 token to paste into .env as SPOTIFY_REFRESH_TOKEN.
 
+The Settings tab now runs this same flow in-app (POST /setup/spotify/connect)
+and writes the token to .env itself — this script is kept as a fallback.
+
 Prerequisites:
 1. Create an app at https://developer.spotify.com/dashboard (free).
 2. In the app's settings, add http://127.0.0.1:8888/callback as a Redirect URI.

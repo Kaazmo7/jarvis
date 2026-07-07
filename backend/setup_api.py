@@ -361,27 +361,82 @@ _RUNNERS = {
 }
 
 
-async def _run_job(name: str) -> None:
+async def _run_job(name: str, runner) -> None:
     try:
-        await _RUNNERS[name](name)
+        await runner(name)
     except Exception as e:
         _JOBS[name].update(status="error", detail=str(e) or type(e).__name__)
     else:
         _JOBS[name].update(status="done", progress=100.0)
 
 
-@router.post("/install/{name}")
-async def start_install(name: str, user: Annotated[str, Depends(get_current_user)]) -> dict:
-    if name not in _RUNNERS:
-        raise HTTPException(status_code=404, detail=f"Unknown installer: {name}")
+def _start_job(name: str, runner) -> None:
     job = _JOBS.get(name)
     if job and job["status"] == "running":
         raise HTTPException(status_code=409, detail=f"{name} is already running")
     _JOBS[name] = {"status": "running", "progress": None, "detail": ""}
-    _TASKS[name] = asyncio.create_task(_run_job(name))
+    _TASKS[name] = asyncio.create_task(_run_job(name, runner))
+
+
+@router.post("/install/{name}")
+async def start_install(name: str, user: Annotated[str, Depends(get_current_user)]) -> dict:
+    if name not in _RUNNERS:
+        raise HTTPException(status_code=404, detail=f"Unknown installer: {name}")
+    _start_job(name, _RUNNERS[name])
     return {"started": name}
 
 
 @router.get("/install/status")
 async def install_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
     return {"jobs": _JOBS}
+
+
+# --- Spotify in-app OAuth -----------------------------------------------------
+# Same browser flow tools/spotify_auth.py runs, driven from the Settings tab.
+# The browser opens on the machine running the backend — correct for this
+# single-machine app (Phase 5 remote access is paused).
+
+
+def _spotify_oauth_flow(settings: Settings) -> str:
+    """Blocking: opens the browser, waits for the localhost redirect, returns
+    the refresh token. Runs in a thread via asyncio.to_thread."""
+    from spotipy.cache_handler import MemoryCacheHandler
+    from spotipy.oauth2 import SpotifyOAuth
+
+    from tools.spotify import _REDIRECT_URI, _SCOPE
+
+    oauth = SpotifyOAuth(
+        client_id=settings.spotify_client_id,
+        client_secret=settings.spotify_client_secret,
+        redirect_uri=_REDIRECT_URI,
+        scope=_SCOPE,
+        cache_handler=MemoryCacheHandler(),
+        open_browser=True,
+    )
+    code = oauth.get_auth_response()
+    token_info = oauth.get_access_token(code, as_dict=True, check_cache=False)
+    return token_info["refresh_token"]
+
+
+async def _run_spotify_oauth(job: str) -> None:
+    import tools.spotify as spotify_tool
+
+    _JOBS[job]["detail"] = "waiting for authorization in the browser"
+    refresh_token = await asyncio.to_thread(_spotify_oauth_flow, get_settings())
+    envfile.write_env_values({"SPOTIFY_REFRESH_TOKEN": refresh_token})
+    get_settings.cache_clear()
+    # Drop any access token minted from the old refresh token.
+    spotify_tool._token_cache.clear()
+    _JOBS[job]["detail"] = "connected"
+
+
+@router.post("/spotify/connect")
+async def spotify_connect(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    settings = get_settings()
+    if not (settings.spotify_client_id and settings.spotify_client_secret):
+        raise HTTPException(
+            status_code=400,
+            detail="Save spotify_client_id and spotify_client_secret first",
+        )
+    _start_job("spotify_oauth", _run_spotify_oauth)
+    return {"started": "spotify_oauth"}

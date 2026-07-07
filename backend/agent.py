@@ -88,7 +88,12 @@ _TOOL_INSTRUCTIONS = (
     "spotify_next, spotify_volume(level 0-100), and spotify_now_playing to see what's on. "
     "For GitHub, use github_list_prs(repo) and github_get_pr(repo, number) for pull requests, "
     "github_list_issues(repo, state) for issues, and github_create_issue(title, body, repo) to "
-    "open a new issue (requires approval); repo is owner/name, omit it for the default repo."
+    "open a new issue (requires approval); repo is owner/name, omit it for the default repo. "
+    "Use import_transactions(file_path) to import bank/card transactions from a CSV export "
+    "(requires approval; transactions are categorized automatically). For spending questions, "
+    "use get_spending_summary(period) — period is 'all', a year 'YYYY', or a month 'YYYY-MM' "
+    "resolved from the current date below; use list_transactions(period, category) to see "
+    "individual transactions."
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
@@ -101,7 +106,7 @@ _PROVIDER_MODELS: dict[str, str] = {
 _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
-    "watch_system", "set_clipboard", "github_create_issue",
+    "watch_system", "set_clipboard", "github_create_issue", "import_transactions",
 }
 
 _TOOLS = [
@@ -773,6 +778,58 @@ _TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "import_transactions",
+            "description": (
+                "Import bank/card transactions from a CSV export file. Column layout is "
+                "auto-detected and each transaction is categorized automatically. "
+                "Requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string", "description": "Absolute path to the CSV file"},
+                },
+                "required": ["file_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_spending_summary",
+            "description": (
+                "Summarize imported transactions: spending per category, total income, and net "
+                "for a period."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "period": {"type": "string", "description": "'all', a year 'YYYY', or a month 'YYYY-MM'"},
+                    "category": {"type": "string", "description": "Optional: report a single category (food, groceries, transport, shopping, utilities, entertainment, health, subscriptions, income, other)"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_transactions",
+            "description": "List imported bank transactions, newest first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "period": {"type": "string", "description": "'all', a year 'YYYY', or a month 'YYYY-MM'"},
+                    "category": {"type": "string", "description": "Optional category filter (food, groceries, transport, shopping, utilities, entertainment, health, subscriptions, income, other)"},
+                    "limit": {"type": "integer", "description": "Max transactions to return (default 20)"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "spotify_play",
             "description": (
                 "Play music on Spotify. With a query, searches for the track and plays it; "
@@ -1108,6 +1165,47 @@ def start_system_monitor() -> asyncio.Task:
     return asyncio.create_task(_system_monitor_loop())
 
 
+async def _categorize_transactions(descriptions: list[str], settings: Settings) -> list[str]:
+    """Assign each transaction description a category from the fixed list in
+    tools/finance.py. Batched plain completions (no tools — same reasoning as
+    _maybe_summarize); an unparseable reply degrades the batch to 'other'
+    rather than failing the import."""
+    from tools.finance import CATEGORIES
+    spending_categories = [c for c in CATEGORIES if c != "income"]
+    categories: list[str] = []
+    for start in range(0, len(descriptions), 40):
+        batch = descriptions[start:start + 40]
+        numbered = "\n".join(f"{i + 1}. {d}" for i, d in enumerate(batch))
+        kwargs: dict = {
+            "model": _resolve_model(settings),
+            "messages": [{
+                "role": "user",
+                "content": (
+                    "Categorize each bank transaction below into exactly one of these "
+                    f"categories: {', '.join(spending_categories)}.\n\n{numbered}\n\n"
+                    f"Reply with only a JSON array of {len(batch)} category strings, one per "
+                    "transaction, in order. No other text."
+                ),
+            }],
+        }
+        if settings.llm_provider == "ollama":
+            kwargs["api_base"] = settings.ollama_base_url
+            kwargs["think"] = False
+        response = await litellm.acompletion(**kwargs)
+        content = response.choices[0].message.content or ""
+        # Tolerate code fences / preamble: take the outermost [...] span.
+        content = content[content.find("[") : content.rfind("]") + 1]
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list) and len(parsed) == len(batch):
+            categories.extend(c if c in spending_categories else "other" for c in parsed)
+        else:
+            categories.extend(["other"] * len(batch))
+    return categories
+
+
 async def evaluate_condition(condition: str) -> bool:
     """Phase 35 — decide whether a conditional reminder's condition currently
     holds. Small standalone tool loop: only ungated tools (a background check
@@ -1176,6 +1274,8 @@ def _describe_action(name: str, args: dict) -> str:
         return "Submit current browser form (press Enter)"
     if name == "browser_get_text":
         return "Get text content of current browser page"
+    if name == "import_transactions":
+        return f"Import bank transactions from: {args.get('file_path')}"
     return f"Run {name} with {args}"
 
 
@@ -1299,6 +1399,50 @@ async def _run_tool(name: str, args: dict) -> str:
                 return "No active system watch to clear."
             _set_system_watch(None)
             return "System watch cleared."
+        if name == "import_transactions":
+            from tools.finance import parse_csv
+            rows = await parse_csv(args["file_path"])
+            if not rows:
+                return "No transactions found in the file."
+            settings = get_settings()
+            spending_rows = [r for r in rows if r["amount"] < 0]
+            categories = await _categorize_transactions(
+                [r["description"] for r in spending_rows], settings
+            )
+            for row, category in zip(spending_rows, categories):
+                row["category"] = category
+            for row in rows:
+                if row["amount"] >= 0:
+                    row["category"] = "income"
+            added = await memory.add_transactions(rows)
+            skipped = len(rows) - added
+            result = f"Imported {added} transactions."
+            if skipped:
+                result += f" Skipped {skipped} duplicates."
+            return result
+        if name == "get_spending_summary":
+            period = args.get("period", "all")
+            summary = await memory.get_spending_summary(period)
+            if not summary["spending"] and not summary["income"]:
+                return "No transactions found for that period."
+            category = args.get("category", "")
+            if category and category != "income":
+                return f"{category}: ${summary['spending'].get(category, 0.0):.2f} spent ({period})"
+            lines = [f"{cat}: ${total:.2f}" for cat, total in summary["spending"].items()]
+            lines.append(f"Total spending: ${sum(summary['spending'].values()):.2f}")
+            lines.append(f"Income: ${summary['income']:.2f}")
+            lines.append(f"Net: ${summary['net']:+.2f}")
+            return "\n".join(lines)
+        if name == "list_transactions":
+            txns = await memory.list_transactions(
+                args.get("period", "all"), args.get("category", ""), int(args.get("limit", 20))
+            )
+            if not txns:
+                return "No transactions found."
+            return "\n".join(
+                f"{t['date']}  {t['amount']:+.2f}  [{t['category']}] {t['description']}"
+                for t in txns
+            )
         from tools import TOOLS
         if name in TOOLS:
             return await TOOLS[name](**args)

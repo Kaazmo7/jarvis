@@ -83,6 +83,15 @@ async def init_db() -> None:
                 delivered   BOOLEAN NOT NULL DEFAULT 0,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS transactions (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                date        TEXT NOT NULL,
+                description TEXT NOT NULL,
+                amount      REAL NOT NULL,
+                category    TEXT NOT NULL DEFAULT 'other',
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -453,3 +462,68 @@ async def get_due_briefings() -> list[dict]:
             await db.execute(f"UPDATE briefings SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+async def add_transactions(rows: list[dict]) -> int:
+    """Insert transactions, skipping exact (date, description, amount)
+    duplicates — re-importing the same or an overlapping export is a no-op
+    for rows already stored. Returns the number actually inserted."""
+    added = 0
+    async with aiosqlite.connect(_db_path()) as db:
+        for row in rows:
+            cursor = await db.execute(
+                "SELECT 1 FROM transactions WHERE date = ? AND description = ? AND amount = ?",
+                (row["date"], row["description"], row["amount"]),
+            )
+            if await cursor.fetchone():
+                continue
+            await db.execute(
+                "INSERT INTO transactions (date, description, amount, category) VALUES (?, ?, ?, ?)",
+                (row["date"], row["description"], row["amount"], row.get("category", "other")),
+            )
+            added += 1
+        await db.commit()
+    return added
+
+
+async def list_transactions(period: str = "all", category: str = "", limit: int = 20) -> list[dict]:
+    query = "SELECT id, date, description, amount, category FROM transactions"
+    clauses: list[str] = []
+    params: list = []
+    if period != "all":
+        clauses.append("date LIKE ?")
+        params.append(period + "%")
+    if category:
+        clauses.append("category = ?")
+        params.append(category)
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+    query += " ORDER BY date DESC LIMIT ?"
+    params.append(limit)
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(query, params)
+        rows = await cursor.fetchall()
+    return [
+        {"id": r[0], "date": r[1], "description": r[2], "amount": r[3], "category": r[4]}
+        for r in rows
+    ]
+
+
+async def get_spending_summary(period: str = "all") -> dict:
+    """Per-category spending totals (as positive numbers) plus income and net
+    for the period ('all', 'YYYY', or 'YYYY-MM')."""
+    period_clause = "" if period == "all" else " AND date LIKE ?"
+    params = [] if period == "all" else [period + "%"]
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            f"SELECT category, SUM(amount) FROM transactions WHERE amount < 0{period_clause} "
+            "GROUP BY category ORDER BY SUM(amount)",
+            params,
+        )
+        spending = {r[0]: -r[1] for r in await cursor.fetchall()}
+        cursor = await db.execute(
+            f"SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE amount > 0{period_clause}",
+            params,
+        )
+        income = (await cursor.fetchone())[0]
+    return {"spending": spending, "income": income, "net": income - sum(spending.values())}

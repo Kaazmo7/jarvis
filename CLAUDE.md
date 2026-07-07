@@ -90,7 +90,7 @@ backend/
 | 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Done — off by default, enable via `BRIEFING_ENABLED` |
 | 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Done |
 | 36 | Clipboard integration — read/summarize current clipboard contents | Done |
-| 37 | Finance tracking — bank/card transaction import, spending summaries by category | Planned |
+| 37 | Finance tracking — bank/card transaction import, spending summaries by category | Done |
 | 38 | Messaging platforms — send/receive WhatsApp, SMS, Slack, or Discord messages | Planned |
 | 39 | Image generation — generate images from text prompts (local Stable Diffusion or API) | Planned |
 | 40 | Multi-step autonomous tasks — chain tools across multiple rounds without per-step prompts | Planned |

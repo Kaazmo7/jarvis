@@ -7,6 +7,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel
 
 from config import Settings, get_settings
+from ratelimit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -57,6 +58,7 @@ async def get_current_user(
 
 
 @router.post("/login", response_model=Token)
+@limiter.limit("5/minute")  # the public-facing brute-force surface (Milestone C)
 async def login(
     request: Request,
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],

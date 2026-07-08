@@ -12,9 +12,8 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
 
 import json
 
@@ -27,9 +26,8 @@ from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import get_current_user, router as auth_router, verify_token
 from config import Settings, get_settings
+from ratelimit import limiter
 from setup_api import router as setup_router
-
-limiter = Limiter(key_func=get_remote_address)
 
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).

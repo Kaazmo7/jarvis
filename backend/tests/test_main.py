@@ -27,6 +27,17 @@ def test_chat_rejects_invalid_token():
     assert resp.status_code == 401
 
 
+def test_login_rate_limited_after_five_attempts():
+    with TestClient(main.app) as client:
+        for _ in range(5):
+            resp = client.post(
+                "/auth/login", data={"username": "x", "password": "wrong"}
+            )
+            assert resp.status_code == 401
+        resp = client.post("/auth/login", data={"username": "x", "password": "wrong"})
+    assert resp.status_code == 429
+
+
 def _fake_out_dir(tmp_path, monkeypatch):
     (tmp_path / "index.html").write_text("<h1>index</h1>")
     (tmp_path / "login.html").write_text("<h1>login</h1>")

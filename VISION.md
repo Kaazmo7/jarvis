@@ -115,18 +115,20 @@ is the only gate). Decide explicitly with the user, then harden: real server
 process, strong secrets (startup warning already exists), CORS entry for the
 chosen origin.
 
-**Done (2026-07-08)** — decided with the user: Tailscale + `tailscale serve`
-(network gate in front of a shell-capable backend; no proxy timeouts on the
-minutes-long silent device/SSE streams; E2E-encrypted mic audio). See the
-"Remote access (Milestone C)" sections of CLAUDE.md/HANDOFF.md. Deviations:
+**Done (2026-07-08, revised 2026-07-09)** — Tailscale was decided first, then
+the user pivoted to a **public Cloudflare Tunnel at jarvis.m4tthew.org** (no
+per-device setup; the phone just opens a URL). JWT password is the only gate
+— accepted informed; login is now rate-limited 5/min keyed on
+CF-Connecting-IP, and strong credentials were made a hard prerequisite to the
+DNS record. See the "Remote access (Milestone C)" sections of
+CLAUDE.md/HANDOFF.md and the step-by-step `REMOTE_SETUP.md`. Deviations:
 - No CORS entry for the remote origin — instead `main.py` serves the frontend
-  export, so one `tailscale serve --bg 8000` exposes everything same-origin
-  and the backend keeps its localhost-only bind permanently.
+  export, so the tunnel's one ingress rule exposes everything same-origin and
+  the backend keeps its localhost-only bind permanently.
+- Cloudflare's ~100s idle timeout needed zero code: sse-starlette (15s) and
+  uvicorn's websockets (20s) ping by default.
 - Phase 8's PWA rode along (manifest + icons, no service worker) — the phone
   gets a home-screen app, which was the whole point of deferring it until now.
-- The manual Tailscale install/sign-in (PC + phone) and the ts.net/phone live
-  verification remain user-side to-dos; everything up to that boundary is
-  verified (113 tests + same-origin smoke incl. /device handshake).
 
 ### D — Scene memory skeleton (GPU-gated for real use)
 - `scene_memory` table: `id, source, captured_at, description` (embeddings can

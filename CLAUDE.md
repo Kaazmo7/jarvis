@@ -62,7 +62,7 @@ backend/
 | 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
-| 5 | Remote access | Done as VISION.md Milestone C — Tailscale + `tailscale serve`, see below |
+| 5 | Remote access | Done as VISION.md Milestone C — Cloudflare Tunnel at jarvis.m4tthew.org, see below |
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
 | 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Done via Milestone C — manifest + icons, installable from the phone |
@@ -141,20 +141,20 @@ cd backend
 python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
 ```
 
-## Remote access (Phase 5 / VISION.md Milestone C — Tailscale)
+## Remote access (Phase 5 / VISION.md Milestone C — Cloudflare Tunnel)
 
-Decided explicitly with the user (2026-07-08): **Tailscale private mesh + `tailscale serve`**, over Cloudflare Tunnel. Rationale: a network-level gate in front of a shell-capable backend whose approval prompts travel the same channel (JWT becomes the second layer, not the only one); no proxy idle-timeouts on the minutes-long silent `/device`/SSE streams (a local-CPU chat round ≈ 221s would trip Cloudflare's ~100s quiet-connection limit); end-to-end WireGuard encryption for mic audio; and `serve` + MagicDNS removes the IP-pasting ceremony that soured the first Tailscale attempt.
+**Decision history:** Tailscale + `tailscale serve` was decided first (2026-07-08, explicitly with the user), then **revised the next day at the user's request to a public Cloudflare Tunnel at `https://jarvis.m4tthew.org`** — Tailscale's per-device app-install/sign-in was exactly the ceremony they didn't want, and the m4tthew.org zone was already on their Cloudflare account. The accepted trade-off, made informed: the JWT password is now the only gate in front of a shell-capable backend (mitigations below became mandatory), and TLS terminates at Cloudflare's edge (mic audio is plaintext there). Full setup/operations guide: **`REMOTE_SETUP.md`** at the repo root.
 
-**Single-origin architecture** — `main.py` ends with a catch-all GET route serving the frontend's static export (`frontend/out/`, module constant `_FRONTEND_OUT` with the same `sys.frozen` fallback as `config.py`). Resolution mirrors `desktop/main.js`: exact file → `path + ".html"` (the export emits `login.html` etc.) → `404.html`, with a traversal guard. Consequences, all deliberate:
-- **The backend keeps its localhost-only bind permanently** — `tailscale serve` runs on the same machine and is the only ingress. `--host 0.0.0.0` is never needed; don't add it.
+**Single-origin architecture** (unchanged by the pivot — it was built origin-agnostic) — `main.py` ends with a catch-all GET route serving the frontend's static export (`frontend/out/`, module constant `_FRONTEND_OUT` with the same `sys.frozen` fallback as `config.py`). Resolution mirrors `desktop/main.js`: exact file → `path + ".html"` (the export emits `login.html` etc.) → `404.html`, with a traversal guard. Consequences, all deliberate:
+- **The backend keeps its localhost-only bind permanently** — `cloudflared` dials out from the same machine and is the only ingress. `--host 0.0.0.0` is never needed; don't add it.
 - **No remote CORS entry** — remote requests are same-origin (frontend and API on one origin), so CORS never applies to them. `http://localhost:3000` stays in `CORS_ORIGINS` for `next dev`/Electron only.
-- `apiBase()` (`frontend/lib/api.ts`) returns `window.location.origin` except on port 3000 (dev/Electron → `hostname:8000`). The `/device` URL derives from it, so `https://…ts.net` becomes `wss://…ts.net` automatically.
+- `apiBase()` (`frontend/lib/api.ts`) returns `window.location.origin` except on port 3000 (dev/Electron → `hostname:8000`). The `/device` URL derives from it, so `https://jarvis.m4tthew.org` becomes `wss://jarvis.m4tthew.org` automatically.
 
-**One-time setup (manual, user-side):** install Tailscale on the PC and sign in; enable MagicDNS + HTTPS certificates in the admin console; `tailscale serve --bg 8000` (config persists while tailscaled runs); install the Tailscale app on the phone, sign in, open `https://<machine>.<tailnet>.ts.net`.
+**Cloudflare's ~100s quiet-connection timeout vs. minutes-long silent chat rounds** — handled by library defaults, no code: `sse_starlette`'s `EventSourceResponse` pings every 15s (`/chat/stream` doesn't override it) and uvicorn's websockets implementation protocol-pings every 20s (`ws_ping_interval` default, `websockets` package installed). If a proxied stream is ever observed dropping mid-round, the fallback is a periodic `{"type":"ping"}` send in `device.py` under the per-connection lock — don't add it preemptively.
 
-**Hardening that landed with this:** production run is `python run_packaged.py` (uvicorn, no `--reload`, 127.0.0.1:8000); `ACCESS_TOKEN_EXPIRE_MINUTES=43200` (30 days) in `.env` so the phone isn't re-logging in hourly and the reconnecting `/device` socket doesn't silently die at expiry; strong secrets via the existing Settings → secure-credentials flow (`POST /setup/secure`).
+**Hardening that landed with this:** `/auth/login` is rate-limited **5/minute** — it was the only unlimited endpoint and is now the public brute-force surface. The shared slowapi limiter moved to `backend/ratelimit.py` and keys on **`CF-Connecting-IP`** (falling back to remote address) because behind cloudflared every request reaches uvicorn from 127.0.0.1, which would collapse all buckets into one. Production run is `python run_packaged.py` (uvicorn, no `--reload`, 127.0.0.1:8000); `ACCESS_TOKEN_EXPIRE_MINUTES=43200` (30 days) in `.env`; strong secrets via the existing Settings → secure-credentials flow (`POST /setup/secure`) — **mandatory before the DNS record exists**, and rotating the password there also rotates the JWT secret, logging out every device.
 
-**Accepted notes:** slowapi's rate limiter keys on remote address — behind `tailscale serve` every request is 127.0.0.1 (single user, fine). The process-global wake-word model (`device.py`'s documented limitation) is now practically reachable — only one device should stream mic at a time.
+**Accepted notes:** `/docs`/`/openapi.json` are publicly reachable (unauthenticated FastAPI defaults — API shape only, every real endpoint still requires auth). The process-global wake-word model (`device.py`'s documented limitation) is now practically reachable — only one device should stream mic at a time. Jarvis is only up while this PC runs both the backend and the cloudflared Windows service.
 
 ## Desktop app (Phase 6)
 

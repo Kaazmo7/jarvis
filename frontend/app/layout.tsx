@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Orbitron, Share_Tech_Mono } from "next/font/google";
 import "./globals.css";
+import SwRegister from "./sw-register";
 
 const orbitron = Orbitron({
   subsets: ["latin"],
@@ -29,7 +30,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`h-full ${orbitron.variable} ${shareTechMono.variable}`}>
-      <body className="h-full">{children}</body>
+      <body className="h-full">
+        <SwRegister />
+        {children}
+      </body>
     </html>
   );
 }

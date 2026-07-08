@@ -142,6 +142,76 @@ CLAUDE.md/HANDOFF.md and the step-by-step `REMOTE_SETUP.md`. Deviations:
 - "Where did I leave my keys?" works when frames are frequent enough — i.e.
   when the GPU machine arrives. Until then it works on screen captures.
 
+### E — Native always-on voice (PC as the first ambient device)
+**Chosen as the immediate next after C (2026-07-09), ahead of D** — D (scene
+memory) stays GPU-gated and lower priority.
+
+The browser/PWA can never be an always-on ear: iOS freezes backgrounded web
+apps and reserves wake-word hardware for Siri, and even a native app can't do
+true background wake-word — that capability is OS-reserved. The always-on
+machine that *can* be the ear is the one already running the brain: **this PC.**
+Milestone B already moved the whole loop (wake → STT → chat → TTS) server-side;
+the only reason it still needs a browser is to capture the mic and play the
+reply. So have the backend **open the local microphone and speaker directly** —
+no tab, no app, no WebSocket. The PC becomes a real Jarvis endpoint on its own.
+
+- New `backend/local_voice.py`: a lifespan background task (gated by a new
+  `LOCAL_VOICE_ENABLED` config flag, off by default, started/cancelled like
+  `_briefing_loop`), capturing 16kHz mono int16 in 80ms/1280-sample blocks via
+  `sounddevice` (PortAudio) — the exact frame shape `pcm-worklet.js` produced.
+  It runs the same wake/silence state machine `device.py` uses and calls the
+  same primitives (`voice.predict_wakeword` / `voice.transcribe_pcm` /
+  `agent.chat` / `voice.synthesize`), playing the reply WAV out the local
+  speaker via sounddevice.
+- **Half-duplex is the critical detail, not the plumbing.** A mic and speaker
+  in one room means Jarvis hears its own TTS — and its own wake word inside its
+  own speech. Gate mic capture OFF during playback (and a short tail after) so
+  the reply never retriggers the wake word or gets captured as the next command.
+  Phase 10 flagged this echo risk but never had a co-located speaker; here it's
+  mandatory, and it's the thing most likely to need real tuning.
+- **One mic source at a time.** `voice.predict_wakeword` wraps one
+  process-global openwakeword model with streaming state (documented in
+  `device.py`). The local loop and a browser always-listen session would corrupt
+  each other's detection — they're mutually exclusive. The local ear is the
+  default; the browser toggle is for when you're sitting at the screen.
+- **Thread bridge.** sounddevice callbacks run on a PortAudio thread; `agent.chat`
+  is async. Bridge with a thread-safe queue (audio thread → asyncio consumer),
+  run playback in an executor, `sd.wait()` before re-enabling the mic.
+- Config: `LOCAL_VOICE_ENABLED`, plus optional `AUDIO_INPUT_DEVICE` /
+  `AUDIO_OUTPUT_DEVICE` (index or name — sounddevice enumerates them) for
+  machines with several mics/speakers.
+- Deps/packaging: add `sounddevice` to `requirements.txt`; note for the next
+  Phase 6 rebuild that PyInstaller must bundle the PortAudio native lib
+  (`--collect-all sounddevice`, same class as the Kokoro note).
+- **Reuse-vs-duplicate call to make during build:** `device.py`'s state machine
+  is ~40 lines welded to the WebSocket `DeviceConnection.send_json` shape.
+  Either (a) mirror that small machine in `local_voice.py` reusing only the
+  `voice.*`/`agent.*` primitives (simplest, leaves tested `device.py`
+  untouched), or (b) extract the transport-agnostic core both drive (truer to
+  "one loop, many transports," but churns tested code). Start with (a) unless
+  the duplication turns out uglier than the extraction.
+
+**Verify:** enable the flag, start the backend with nothing else open, say
+"hey jarvis, what time is it" out loud → hear the spoken answer. Confirm the
+reply doesn't retrigger itself (half-duplex holds) and that it isn't run at the
+same time as a browser always-listen session.
+
+### F — Voice satellites (JARVIS in every room) — follow-on
+Once the PC ear proves the pattern, the same loop runs on cheap dedicated
+hardware: a Raspberry Pi (or an ESP32-S3 with mic + speaker) running a tiny
+client that speaks the Milestone B `/device` protocol — stream mic frames in,
+play `speak` audio out. That's the device-agnostic vision realized: many dumb
+ears/mouths, one brain. Home Assistant's "voice satellites" are exactly this
+architecture (independent validation that the approach is sound). Deferred
+until E works; likely a thin Python client reusing the same 16kHz/80ms frame
+contract the browser and the local loop already use.
+
+**Phone's role (not a milestone):** on iOS, hands-free-on-the-go is a Siri
+Shortcut — "Hey Siri, Jarvis" → dictate → POST to `/chat` → speak the reply,
+riding Siri's wake hardware and the existing `/auth/login` + `/chat` endpoints
+(no new backend code). The phone is a mobile remote, not an ambient ear — that
+job belongs to E and F.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

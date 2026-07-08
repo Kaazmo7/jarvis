@@ -27,6 +27,54 @@ def test_chat_rejects_invalid_token():
     assert resp.status_code == 401
 
 
+def _fake_out_dir(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("<h1>index</h1>")
+    (tmp_path / "login.html").write_text("<h1>login</h1>")
+    (tmp_path / "404.html").write_text("<h1>not found</h1>")
+    monkeypatch.setattr(main, "_FRONTEND_OUT", tmp_path)
+
+
+def test_static_root_serves_index(tmp_path, monkeypatch):
+    _fake_out_dir(tmp_path, monkeypatch)
+    with TestClient(main.app) as client:
+        resp = client.get("/")
+    assert resp.status_code == 200
+    assert resp.text == "<h1>index</h1>"
+
+
+def test_static_html_fallback(tmp_path, monkeypatch):
+    _fake_out_dir(tmp_path, monkeypatch)
+    with TestClient(main.app) as client:
+        resp = client.get("/login")
+    assert resp.status_code == 200
+    assert resp.text == "<h1>login</h1>"
+
+
+def test_static_unknown_path_serves_404_page(tmp_path, monkeypatch):
+    _fake_out_dir(tmp_path, monkeypatch)
+    with TestClient(main.app) as client:
+        resp = client.get("/nonexistent")
+    assert resp.status_code == 404
+    assert resp.text == "<h1>not found</h1>"
+
+
+def test_static_traversal_stays_inside_out_dir(tmp_path, monkeypatch):
+    _fake_out_dir(tmp_path, monkeypatch)
+    (tmp_path.parent / "secret.txt").write_text("secret")
+    with TestClient(main.app) as client:
+        resp = client.get("/../secret.txt")
+    assert resp.status_code == 404
+    assert "secret" not in resp.text
+
+
+def test_api_routes_win_over_static(tmp_path, monkeypatch):
+    _fake_out_dir(tmp_path, monkeypatch)
+    (tmp_path / "health.html").write_text("<h1>shadowed</h1>")
+    with TestClient(main.app) as client:
+        resp = client.get("/health")
+    assert resp.json() == {"status": "ok"}
+
+
 def test_chat_with_valid_token_calls_agent(monkeypatch):
     async def fake_chat(message, session_id):
         return agent.ChatResult(session_id=session_id, reply="ack")

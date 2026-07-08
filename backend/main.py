@@ -10,7 +10,7 @@ from typing import Annotated
 import requests as _requests
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -402,3 +402,33 @@ async def voice_speak(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
+
+
+# --- Static frontend (Milestone C) -------------------------------------------
+# FastAPI serves the Next.js static export so one `tailscale serve --bg 8000`
+# exposes frontend + API + /device as a single origin — the backend keeps its
+# localhost-only bind and tailscale serve is the only ingress. Same frozen-path
+# fallback as config.py. Registered last, so every API route above wins.
+if getattr(sys, "frozen", False):
+    _FRONTEND_OUT = Path(r"C:\Users\dudle\Projects\jarvis\frontend\out")
+else:
+    _FRONTEND_OUT = Path(__file__).resolve().parent.parent / "frontend" / "out"
+
+
+@app.get("/{path:path}")
+async def frontend_static(path: str):
+    """Mirrors desktop/main.js's resolver: exact file, then path + ".html"
+    (the export emits login.html, setup.html, ...), then 404.html."""
+    out_dir = _FRONTEND_OUT.resolve()
+    target = (out_dir / (path or "index.html")).resolve()
+    if not target.is_relative_to(out_dir):  # traversal attempt
+        target = None
+    elif not target.is_file():
+        with_html = target.parent / (target.name + ".html")
+        target = with_html if with_html.is_file() else None
+    if target is None:
+        not_found = out_dir / "404.html"
+        if not_found.is_file():
+            return FileResponse(not_found, status_code=404)
+        raise HTTPException(status_code=404)  # out/ missing (fresh checkout)
+    return FileResponse(target)

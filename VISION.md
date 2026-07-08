@@ -229,6 +229,55 @@ riding Siri's wake hardware and the existing `/auth/login` + `/chat` endpoints
 (no new backend code). The phone is a mobile remote, not an ambient ear — that
 job belongs to E and F.
 
+## Candidate milestones (proposed 2026-07-08, not yet committed or ordered)
+
+After 41 phases + Milestones A–E the project has enormous **breadth**; the real
+gaps now are **depth and foundation**, not more features. These are proposed,
+not decided — the user picks whether/when each becomes real. Recommended
+priority as written: G first (it gates everything), then H+F together, then I.
+
+### G — Model / latency strategy (foundational, highest-value)
+The binding constraint on the entire system: one local tool-calling round ≈ 3.5
+min on this CPU (measured 221s), and the local model chooses tools unreliably
+(the recurring "called web_search 3× instead of read_page" failure every
+tool-adding phase hit). Everything built is gated by this, and Milestone F would
+distribute a slow brain — a satellite that takes minutes to answer isn't JARVIS.
+The milestone is a **model strategy**, not a feature: a GPU box for local
+inference, and/or routing (fast API model for tool-heavy turns, local model for
+privacy-sensitive ones — the `LLM_PROVIDER` abstraction already makes the swap
+one config change; routing per-turn is the new part). Unblocks more than any new
+feature. **Do this before F.**
+
+### H — Smart-home control (the iconic JARVIS capability that's missing)
+"Turn off the lights," "set the thermostat." A **Home Assistant** integration as
+a new tool tier (same pattern as Spotify/Discord/GitHub: creds in Settings, tool
+wrappers in `tools/`, registered in the TOOLS dict). Pairs naturally with F —
+VISION.md already cites HA voice satellites as the model for F, and room-aware
+satellites + device control is the actual sci-fi experience. Approval-gating
+policy TBD (physical-world side effects).
+
+### I — Memory durability / backup (cheap insurance)
+The entire relationship with Jarvis lives in **one SQLite file** that is the
+single source of truth (facts, rolling summary, notes, contacts, tasks,
+reminders, finance). There is no backup — one corruption loses everything. A
+small milestone: scheduled DB backup / export (a lifespan task like
+`_briefing_loop`, or a snapshot-on-write). Low glamour, genuinely important.
+
+### J — Security hardening of the now-public backend
+Milestone C made an informed trade: the JWT password is the only gate in front
+of a shell-capable backend on a public URL. Fine to ship; worth revisiting as
+reliance grows. Defense-in-depth: 2FA on `/auth/login`, **per-tool remote
+restrictions** (so `run_shell`/`run_code`/`write_file` can't be driven from an
+off-LAN origin even with a valid token), audit logging of tool calls. Not
+paranoia — the risk surface is real and was accepted, not eliminated.
+
+### K — Conversational latency / barge-in / streaming voice
+Voice is turn-based today (wake → speak → wait → reply). Real JARVIS lets you
+interrupt, streams the reply as it generates, and feels instant. Largely
+downstream of G (the model problem), but streaming TTS + barge-in (stop
+synthesis/playback when the user starts talking) is its own chunk. Makes voice
+*feel* real rather than walkie-talkie.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

@@ -22,10 +22,14 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp ../.env.sample ../.env        # then fill in values
-uvicorn main:app --reload
+uvicorn main:app --reload       # dev loop
+python run_packaged.py          # production run (no reload) — Milestone C
 ```
 
 Backend runs at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
+Since Milestone C the backend also serves the frontend's static export at
+`http://localhost:8000/` (`next dev` is only needed when iterating on frontend
+code — rebuild with `cd frontend && npm run build` otherwise).
 
 Generate a JWT secret: `openssl rand -hex 32`
 
@@ -58,10 +62,10 @@ backend/
 | 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
 | 3 | Computer control — code/shell/file/app tools with approval gating | Done |
 | 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
-| 5 | Remote access | Paused — approach being reconsidered, see below |
+| 5 | Remote access | Done as VISION.md Milestone C — Tailscale + `tailscale serve`, see below |
 | 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
 | 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
-| 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Deferred — redundant with Phase 6 now, see below |
+| 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Done via Milestone C — manifest + icons, installable from the phone |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
 | 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
 | 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
@@ -137,9 +141,20 @@ cd backend
 python -m piper.download_voices --data-dir voice_models en_US-lessac-medium
 ```
 
-## Remote access (Phase 5 — paused)
+## Remote access (Phase 5 / VISION.md Milestone C — Tailscale)
 
-Backend run command is back to plain `uvicorn main:app --reload` (localhost-only) — the `--host 0.0.0.0` change from the Tailscale attempt was reverted since nothing uses it right now and there's no reason to widen LAN exposure for no benefit. The frontend's API base URL (`frontend/lib/api.ts`, `apiBase()`) still derives from `window.location` instead of a fixed `localhost:8000`, and `main.py`'s startup warning for default `JWT_SECRET`/`JARVIS_PASSWORD` still fires — both kept since they're harmless/beneficial regardless of remote-access plans. The remote-access approach itself (Tailscale vs. a tunnel service vs. something else) is being reconsidered — see `HANDOFF.md` for the discussion. Don't re-add `--host 0.0.0.0` without that decision being made first.
+Decided explicitly with the user (2026-07-08): **Tailscale private mesh + `tailscale serve`**, over Cloudflare Tunnel. Rationale: a network-level gate in front of a shell-capable backend whose approval prompts travel the same channel (JWT becomes the second layer, not the only one); no proxy idle-timeouts on the minutes-long silent `/device`/SSE streams (a local-CPU chat round ≈ 221s would trip Cloudflare's ~100s quiet-connection limit); end-to-end WireGuard encryption for mic audio; and `serve` + MagicDNS removes the IP-pasting ceremony that soured the first Tailscale attempt.
+
+**Single-origin architecture** — `main.py` ends with a catch-all GET route serving the frontend's static export (`frontend/out/`, module constant `_FRONTEND_OUT` with the same `sys.frozen` fallback as `config.py`). Resolution mirrors `desktop/main.js`: exact file → `path + ".html"` (the export emits `login.html` etc.) → `404.html`, with a traversal guard. Consequences, all deliberate:
+- **The backend keeps its localhost-only bind permanently** — `tailscale serve` runs on the same machine and is the only ingress. `--host 0.0.0.0` is never needed; don't add it.
+- **No remote CORS entry** — remote requests are same-origin (frontend and API on one origin), so CORS never applies to them. `http://localhost:3000` stays in `CORS_ORIGINS` for `next dev`/Electron only.
+- `apiBase()` (`frontend/lib/api.ts`) returns `window.location.origin` except on port 3000 (dev/Electron → `hostname:8000`). The `/device` URL derives from it, so `https://…ts.net` becomes `wss://…ts.net` automatically.
+
+**One-time setup (manual, user-side):** install Tailscale on the PC and sign in; enable MagicDNS + HTTPS certificates in the admin console; `tailscale serve --bg 8000` (config persists while tailscaled runs); install the Tailscale app on the phone, sign in, open `https://<machine>.<tailnet>.ts.net`.
+
+**Hardening that landed with this:** production run is `python run_packaged.py` (uvicorn, no `--reload`, 127.0.0.1:8000); `ACCESS_TOKEN_EXPIRE_MINUTES=43200` (30 days) in `.env` so the phone isn't re-logging in hourly and the reconnecting `/device` socket doesn't silently die at expiry; strong secrets via the existing Settings → secure-credentials flow (`POST /setup/secure`).
+
+**Accepted notes:** slowapi's rate limiter keys on remote address — behind `tailscale serve` every request is 127.0.0.1 (single user, fine). The process-global wake-word model (`device.py`'s documented limitation) is now practically reachable — only one device should stream mic at a time.
 
 ## Desktop app (Phase 6)
 
@@ -160,9 +175,9 @@ Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.ge
 
 `memory.export_memory_md()` writes `backend/memory.md` (gitignored) — an auto-regenerated, human-readable dump of current facts + the rolling summary, called every time the system prompt is built. SQLite stays the actual source of truth; this is purely a window into it, not something Jarvis reads back.
 
-## PWA wrapper (Phase 8 — deferred)
+## PWA wrapper (Phase 8 — done via Milestone C)
 
-Originally scoped as "installable app-like UI on the existing Next.js frontend," conceived before a real desktop app existed. Now that Phase 6 delivers an actual installed Electron app, a PWA's main benefit (installable, app-like, no browser tab) is redundant on this same machine. The genuinely new value a PWA would add — installing on a *phone* — is blocked on Phase 5 (remote access, paused): a phone can't usefully install something pointing at `localhost`. Revisit once Phase 5 is resolved, not before.
+Deferred until remote access existed (a phone can't install something pointing at `localhost`); landed with Milestone C. `frontend/public/manifest.json` (standalone display, `#02060f` background/theme matching the HUD), generated orb icons in `frontend/public/icons/` (192/512/512-maskable/apple-touch-icon — PIL-generated, replacing the stock-favicon gap for the PWA surface; the `.ico` itself is still stock), and `layout.tsx`'s `metadata.manifest`/`appleWebApp`/`icons.apple` plus a `viewport` export for `themeColor`. **No service worker, deliberately** — Chrome no longer requires one for installability, iOS never did, and offline Jarvis is meaningless (backend unreachable = nothing works). If Android's install prompt ever fails to appear, a no-op SW is the first thing to try.
 
 ## Proactive reminders (Phase 9)
 

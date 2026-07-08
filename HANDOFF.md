@@ -1045,9 +1045,28 @@ Key mechanics: new `backend/device.py` owns everything (imports `agent`/`events`
 
 ---
 
+## Milestone C — Remote access (Tailscale) + PWA (2026-07-08)
+
+Third VISION.md milestone, done — the paused Phase 5, resolved. **Decision (made explicitly with the user, as required):** Tailscale + `tailscale serve`, over Cloudflare Tunnel. Deciding factors for this setup specifically: (1) network-level gate — a device must be signed into the tailnet before it can even attempt a connection, so the JWT isn't the only thing between the internet and a shell-capable backend whose approval prompts travel the same channel; (2) no proxy idle-timeouts — Cloudflare drops quiet connections around 100s, and a local-CPU chat round is ~221s of silence on the `/device` socket / SSE stream, so Tunnel would have needed keepalive engineering just to function; (3) mic audio stays end-to-end encrypted (Cloudflare terminates TLS at its edge); (4) the "Tailscale is super extra" objection from the first attempt was mostly self-inflicted plumbing (`tailscale ip -4` + hand-pasted CORS entries) — MagicDNS + `serve` gives a stable HTTPS hostname with none of that. The real remaining per-device cost: the phone runs the Tailscale app signed into the account, occupying its one VPN slot.
+
+**What changed (see the CLAUDE.md section for the architecture):**
+- `main.py` grew a catch-all static route serving `frontend/out/` — single origin for frontend + API + `/device`, so `tailscale serve --bg 8000` is the entire ingress, the backend keeps its localhost bind **permanently** (the "don't re-add `--host 0.0.0.0`" rule is now satisfied by design, not deferred), and no remote CORS entry exists because remote requests are same-origin. Resolver mirrors `desktop/main.js` (exact file → `+.html` → `404.html`) with a traversal guard; `_FRONTEND_OUT` uses the `config.py` frozen-path fallback pattern and is monkeypatched in tests.
+- `apiBase()` returns `window.location.origin` unless the page is on port 3000 (dev/Electron → `hostname:8000`). HTTPS pages derive `wss://` device URLs automatically.
+- `ACCESS_TOKEN_EXPIRE_MINUTES=43200` (30 days, user-approved) in `.env` — hourly re-login on a phone was untenable, and an expired token left the `/device` reconnect loop failing silently forever.
+- PWA (Phase 8, undeferred): `manifest.json`, PIL-generated orb icons (192/512/512-maskable/apple-touch), `layout.tsx` metadata/viewport. No service worker — Chrome doesn't require one for install anymore and offline Jarvis is meaningless.
+- Production run command is `python run_packaged.py` (no `--reload`); `next dev` is now only for frontend iteration.
+
+**One-time setup still to do by hand (Tailscale was NOT installed as of this session):** install Tailscale on the PC + sign in → admin console: enable MagicDNS + HTTPS certificates → `tailscale serve --bg 8000` → install the Tailscale phone app + sign in → open `https://<machine>.<tailnet>.ts.net` → install the PWA. Also: `JARVIS_PASSWORD` was still `changeme` at implementation time — run Settings → secure credentials (`POST /setup/secure`) before the tailnet goes live; the startup warning still fires until then.
+
+**Verification:** 113/113 tests pass (5 new static-serving tests in `test_main.py`: index, `.html` fallback, 404 page, traversal guard, API-route priority). Live single-origin smoke against `uvicorn main:app` on a scratch port: `/` serves the export, `/login`/`/settings` via `.html` fallback, `/manifest.json` + icons + `_next` assets 200, `/health` still JSON, real `/auth/login` + `/device` hello handshake over the same origin. **Not verified (blocked on the manual Tailscale install):** the actual ts.net HTTPS/wss path and the phone/PWA install — do these after setup, plus the carried-over real-mic checks (browser Always-Listen, voice approvals; now also phone mic, with known iOS caveats: Safari ignores the 16kHz AudioContext request, and push-to-talk records mp4/AAC not webm).
+
+**Accepted notes:** slowapi rate-limits key on remote address = always 127.0.0.1 behind `serve` (single user, fine); one mic device at a time (process-global wake-word model, documented in `device.py`); the user's long-running backend instance predates these changes and needs a restart to pick them up.
+
+---
+
 ## What's Next
 
-- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). **Milestones A and B are done — see their sections above.** Next is Milestone C: the remote access decision (the paused Phase 5, now blocking — Tailscale vs. tunnel, to be decided explicitly with the user), which is what lets a phone or glasses actually reach the `/device` socket.
+- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). **Milestones A, B, and C are done — see their sections above.** Next is Milestone D (scene memory skeleton); the manual Tailscale install/setup steps from Milestone C's section are the immediate to-do before the phone can actually connect.
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
 - **Phases 26–29 are fully done** — all 12 tasks shipped on 2026-07-06. See the “Phases 26–29” section above for commit hashes.
 - **Phases 30, 31, 32, 33, 34, 35, and 36 shipped on 2026-07-06** (weather, Spotify, GitHub, system monitoring, briefings, conditional reminders, clipboard) — one commit each, see their sections above for status notes. Spotify and GitHub-via-chat still need credentials in `.env` (see their sections); briefings are off by default (`BRIEFING_ENABLED`).
@@ -1062,7 +1081,7 @@ Key mechanics: new `backend/device.py` owns everything (imports `agent`/`events`
 - **Phase 25 (JARVIS holographic avatar) is done** — canvas orb with rotating rings, audio waveform, and two-column HUD layout. `npx tsc --noEmit` clean; `npm run dev` at 596 modules confirmed.
 - **Phase 24 (browser automation) is done** â€” `browser_navigate`, `browser_click`, `browser_fill`, `browser_submit`, `browser_get_text`, `browser_close` verified directly; 40/40 tests pass. `playwright install chromium` required as a one-time setup step if not already done.
 - **Phase 11 (custom "Jarvis"-only wake word)** â€” not started, needs training a model from scratch (synthetic speech generation + classifier training). See its section above.
-- **Phase 5 (remote access)**: paused, not abandoned. Before resuming, needs an explicit decision with the user on Tailscale vs. a tunnel service â€” see Phase 5 section above.
+- **Phase 5 (remote access)**: resolved as VISION.md Milestone C (2026-07-08) — Tailscale + `tailscale serve`, see that section above. The Phase 5 section further up records the original attempt/pause and is historical.
 - **Phase 2 continuation**: ProtonMail, once Bridge is set up on a paid plan.
 - Revisit the Known Issue above once a stronger model is in place â€” with now 40+ tools registered (Phases 30–36 added ~15 more), `llama3.1:8b`'s tool-call judgment is increasingly unreliable.
 - **Phase 16's known related risk (screenshot path system-prompt priming) is flagged, not reproduced** â€” see its section above. If the screenshot tool is ever seen hallucinating a tool call instead of describing the captured desktop, this is the first thing to check.

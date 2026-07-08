@@ -127,8 +127,9 @@ CLAUDE.md/HANDOFF.md and the step-by-step `REMOTE_SETUP.md`. Deviations:
   the backend keeps its localhost-only bind permanently.
 - Cloudflare's ~100s idle timeout needed zero code: sse-starlette (15s) and
   uvicorn's websockets (20s) ping by default.
-- Phase 8's PWA rode along (manifest + icons, no service worker) — the phone
-  gets a home-screen app, which was the whole point of deferring it until now.
+- Phase 8's PWA rode along (manifest + icons + a minimal install-only service
+  worker) — the phone gets a home-screen app, which was the whole point of
+  deferring it until now.
 
 ### D — Scene memory skeleton (GPU-gated for real use)
 - `scene_memory` table: `id, source, captured_at, description` (embeddings can

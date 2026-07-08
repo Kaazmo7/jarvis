@@ -105,8 +105,21 @@ cloudflared service install
 Then verify it's running:
 
 ```powershell
-cloudflared tunnel info jarvis     # should show an active connection
+cloudflared tunnel info jarvis     # should show active connections
 ```
+
+> **Known gotcha:** on some cloudflared versions `service install` registers the
+> service with the bare exe and **no `tunnel run` argument**, so it starts, does
+> nothing, and `tunnel info` shows *no active connection* (and the service can
+> hang in `StopPending`). Fix by recreating the service with the full command,
+> in an **Administrator** PowerShell:
+> ```powershell
+> sc.exe stop cloudflared; sc.exe delete cloudflared
+> $bin = '"C:\Program Files (x86)\cloudflared\cloudflared.exe" --config "C:\Users\dudle\.cloudflared\config.yml" tunnel run jarvis'
+> sc.exe create cloudflared binPath= $bin start= auto DisplayName= "Cloudflare Tunnel (jarvis)"
+> sc.exe start cloudflared
+> ```
+> (If it's stuck in `StopPending`, kill the PID from `sc.exe queryex cloudflared` first.)
 
 ### Step 8 — Test
 

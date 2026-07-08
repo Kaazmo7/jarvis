@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Orbitron, Share_Tech_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -17,6 +17,13 @@ const shareTechMono = Share_Tech_Mono({
 export const metadata: Metadata = {
   title: "Jarvis",
   description: "Personal AI assistant",
+  manifest: "/manifest.json",
+  icons: { apple: "/icons/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "Jarvis", statusBarStyle: "black-translucent" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#02060f",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

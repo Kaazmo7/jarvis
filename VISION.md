@@ -197,6 +197,22 @@ no tab, no app, no WebSocket. The PC becomes a real Jarvis endpoint on its own.
 reply doesn't retrigger itself (half-duplex holds) and that it isn't run at the
 same time as a browser always-listen session.
 
+**Done (2026-07-08)** — see the "Native always-on voice" section of CLAUDE.md.
+Built as option (a): `backend/local_voice.py` mirrors `device.py`'s wake/silence
+machine against a `sounddevice` stream, leaving tested `device.py` untouched.
+Notes:
+- Half-duplex is a `threading.Event` mic gate held off through
+  transcribe→chat→synthesize→play plus a `_PLAYBACK_TAIL_SECONDS` (0.6) decay
+  tail, then queue-drain + `reset_wakeword()` before listening resumes.
+- Mutual exclusion with browser always-listen is documented, not enforced
+  (per user) — matches `device.py`'s accepted single-process-global-model note.
+- Audio-device open failure warns and exits the task quietly (per user);
+  `sounddevice` is lazy-imported so a broken PortAudio can't break startup.
+- Config: `LOCAL_VOICE_ENABLED` + optional `AUDIO_INPUT_DEVICE` /
+  `AUDIO_OUTPUT_DEVICE`, all editable from Settings. `sounddevice` added to
+  requirements; PyInstaller `--collect-all sounddevice` noted for the next
+  Phase 6 rebuild.
+
 ### F — Voice satellites (JARVIS in every room) — follow-on
 Once the PC ear proves the pattern, the same loop runs on cheap dedicated
 hardware: a Raspberry Pi (or an ESP32-S3 with mic + speaker) running a tiny

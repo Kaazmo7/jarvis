@@ -86,6 +86,11 @@ class Settings(BaseSettings):
     silence_frames_to_stop: int = 15
     max_command_frames: int = 100
 
+    # Milestone E — native always-on local voice
+    local_voice_enabled: bool = False
+    audio_input_device: str = ""   # sounddevice index (digit) or name; "" = default
+    audio_output_device: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

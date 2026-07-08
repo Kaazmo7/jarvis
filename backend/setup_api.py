@@ -78,6 +78,10 @@ _FIELDS: dict[str, _FieldMeta] = {
     "silence_rms_threshold": _FieldMeta(),
     "silence_frames_to_stop": _FieldMeta(),
     "max_command_frames": _FieldMeta(),
+    # Native always-on local voice — the loop is started (or not) in lifespan
+    "local_voice_enabled": _FieldMeta(restart_required=True),
+    "audio_input_device": _FieldMeta(restart_required=True),
+    "audio_output_device": _FieldMeta(restart_required=True),
     # CORS middleware is configured at import time
     "cors_origins": _FieldMeta(restart_required=True),
 }

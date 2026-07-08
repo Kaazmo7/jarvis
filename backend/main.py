@@ -20,6 +20,7 @@ import json
 import agent
 import device
 import events
+import local_voice
 import memory
 import voice
 from agent import setup_llm
@@ -202,12 +203,18 @@ async def lifespan(app: FastAPI):
     app.state.briefing_scheduler = (
         asyncio.create_task(_briefing_loop()) if settings.briefing_enabled else None
     )
+    app.state.local_voice = (
+        asyncio.create_task(local_voice.run(DEFAULT_SESSION_ID))
+        if settings.local_voice_enabled else None
+    )
 
     yield
 
     monitors = [app.state.screen_monitor, app.state.system_monitor, app.state.events_loop]
     if app.state.briefing_scheduler is not None:
         monitors.append(app.state.briefing_scheduler)
+    if app.state.local_voice is not None:
+        monitors.append(app.state.local_voice)
     for monitor in monitors:
         monitor.cancel()
         try:

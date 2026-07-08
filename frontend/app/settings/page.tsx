@@ -87,6 +87,14 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Native voice",
+    fields: [
+      { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },
+      { name: "audio_input_device", label: "Audio input device (index or name, blank = default)", kind: "text" },
+      { name: "audio_output_device", label: "Audio output device (index or name, blank = default)", kind: "text" },
+    ],
+  },
+  {
     title: "Advanced",
     fields: [
       { name: "file_search_root", label: "File search root", kind: "text" },

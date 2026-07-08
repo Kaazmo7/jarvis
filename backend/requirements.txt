@@ -26,6 +26,9 @@ piper-tts>=1.4.2
 openwakeword>=0.6.0
 numpy>=2.0.0
 
+# Milestone E — native always-on local voice (PC mic/speaker via PortAudio)
+sounddevice>=0.4.6
+
 # Phase 14 — Test suite (dev-only, not needed to run the app itself)
 pytest>=8.3.0
 pytest-asyncio>=0.24.0

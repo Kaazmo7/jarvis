@@ -90,6 +90,25 @@ Generalize `/voice/listen` into `/device`:
 - This will force extracting session/voice orchestration out of `main.py`'s
   endpoint bodies — do that refactor then, not before.
 
+**Done (2026-07-08)** — see the "Device protocol + server-side voice loop"
+section of CLAUDE.md (the forced extraction became `backend/device.py`).
+Deviations from the sketch above:
+- `image_frame` and `button` are reserved names only — no stub code; they hit
+  the unknown-type error handler until Milestone D gives them a real consumer.
+  `camera` is a declarable capability nothing reads yet.
+- No separate `notify` message — Milestone A's typed events
+  (`reminder`/`briefing`/`task_result`) pass through `events.publish()`
+  unchanged as their own message types, and only display-capable devices
+  subscribe (delivering to a device that can't render would mark rows
+  delivered while silently losing them).
+- `speak` is base64 WAV in JSON, not raw bytes or a fetch URL — one atomic
+  `send_json` under the per-connection lock; a two-frame or fetch-back scheme
+  buys nothing on a single-user localhost setup.
+- Server-side chats can hit approval-gated tools, which the sketch didn't
+  cover: display devices get a pushed `approval` message and answer over the
+  socket; speaker-only devices get the description folded into the spoken
+  reply and the call auto-denied.
+
 ### C — Remote access decision (paused Phase 5, now blocking)
 Tailscale (private mesh, per-device login) vs Cloudflare Tunnel (one URL, JWT
 is the only gate). Decide explicitly with the user, then harden: real server

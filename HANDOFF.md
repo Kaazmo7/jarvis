@@ -1035,9 +1035,19 @@ First VISION.md milestone, done. One authenticated `GET /events` WebSocket repla
 
 ---
 
+## Milestone B — Device protocol + server-side voice loop (2026-07-08)
+
+Second VISION.md milestone, done. One authenticated `GET /device` WebSocket replaces **both** `/events` (Milestone A) and `/voice/listen` (Phase 10) — devices declare capabilities (`mic`/`speaker`/`display`/`camera`) in a `hello` handshake, and the backend owns the whole hands-free loop (wake word → STT → chat → TTS), so any hardware that can stream audio and play/render what it's told is a full Jarvis. See the "Device protocol + server-side voice loop" section of `CLAUDE.md` for the wire protocol, the capability-gating rules (events only to display devices — and why), the base64-WAV and per-connection-send-lock design decisions, and the browser-as-device-#1 breakdown (what stays HTTP: typed SSE chat, push-to-talk, manual play, image chat).
+
+Key mechanics: new `backend/device.py` owns everything (imports `agent`/`events`/`voice`/`config`, never `main`); mic frames are **dropped while a chat round is running** (`busy` flag) so minutes-long local-CPU rounds never bloat the receive buffer or queue stale audio; socket-origin approvals are pushed as `{"type":"approval"}` (display devices answer over the socket; speaker-only devices get the description folded into the spoken reply and auto-denied, the `_briefing_loop` pattern); `events.py` and `_events_loop`/`_push_due_events` are untouched — `events.subscribe()` just receives a duck-typed `DeviceConnection` instead of a raw WebSocket.
+
+**Verification:** 108/108 tests pass (11 new in `tests/test_device.py`; `test_events.py` shrank to the endpoint-free `publish()` unit test); `npx tsc --noEmit` clean; live e2e against the real backend (qwen3:8b + Kokoro): hello → text chat → user echo + jarvis display + valid RIFF WAV `speak`; reserved `image_frame` → error with socket left open; tokenless connect rejected (HTTP 403 pre-accept, the same behavior the old endpoints had — TestClient maps it to close 1008). **Not live-verified (needs a physical mic):** the browser Always-Listen wake-word flow and voice-initiated approvals end-to-end — the state machine is covered by tests with monkeypatched `voice` fns, but real-mic behavior inherits Phase 10's "tuning expected" caveat.
+
+---
+
 ## What's Next
 
-- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). **Milestone A (unified event channel) is done — see its section above;** Milestone B (device protocol + server-side voice loop) is next, and the `/events` socket is meant to merge into that future `/device` socket.
+- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). **Milestones A and B are done — see their sections above.** Next is Milestone C: the remote access decision (the paused Phase 5, now blocking — Tailscale vs. tunnel, to be decided explicitly with the user), which is what lets a phone or glasses actually reach the `/device` socket.
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
 - **Phases 26–29 are fully done** — all 12 tasks shipped on 2026-07-06. See the “Phases 26–29” section above for commit hashes.
 - **Phases 30, 31, 32, 33, 34, 35, and 36 shipped on 2026-07-06** (weather, Spotify, GitHub, system monitoring, briefings, conditional reminders, clipboard) — one commit each, see their sections above for status notes. Spotify and GitHub-via-chat still need credentials in `.env` (see their sections); briefings are off by default (`BRIEFING_ENABLED`).

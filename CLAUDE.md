@@ -172,6 +172,8 @@ Reminders are created via three new agent tools — `create_reminder`, `list_rem
 
 ## Always-listening voice (Phase 10)
 
+> **The `/voice/listen` socket described here was replaced by `/device` (Milestone B) — see that section.** The wake-word engine, model download, `voice.py` functions, pcm-worklet, and tuning notes below all still apply; only the endpoint and the client-side orchestration moved.
+
 Wake-word engine is `openwakeword` (Apache 2.0, fully local, no account) rather than Picovoice Porcupine — chosen specifically to preserve the no-account precedent Phase 4 set (Piper over ElevenLabs). It ships a pretrained **"hey jarvis"** model; a bare "Jarvis" wake word would need custom training from scratch and is deferred to Phase 11. Because openwakeword is Python-only, mic audio streams continuously from the browser to the backend over a WebSocket the whole time always-listening is on — the user explicitly confirmed this is fine, since the actual requirement is "only respond when addressed," not "audio never leaves the renderer."
 
 One-time model download (same convention as Piper's `piper.download_voices` step):
@@ -327,6 +329,8 @@ Tests: `tests/test_envfile.py`, `tests/test_setup_api.py` (72 total). The fixtur
 
 ## Unified /events channel (VISION.md Milestone A)
 
+> **The `/events` endpoint described here was replaced by `/device` (Milestone B) — see that section.** Everything else — `events.py`, `_events_loop()`/`_push_due_events()`, insert-time `notify()` sites, the delivered-on-push semantics — is unchanged and still authoritative.
+
 One authenticated `GET /events` WebSocket replaces the three 30s frontend polling loops (`/reminders/due`, `/briefings/due`, `/task-results/due` — endpoints removed). Typed events: `{type: "reminder" | "briefing" | "task_result", ...row fields}`.
 
 - **`backend/events.py`** — in-process pub/sub, imports nothing from the app (so `agent.py` can import it cycle-free). Subscribers are the WebSocket objects themselves; `publish()` sends directly and drops dead sockets — deliberate deviation from VISION.md's queue-per-connection sketch, because a dead socket's queue would silently swallow events already marked delivered. `notify()`/`wait_for_work(timeout)` is an `asyncio.Event` wake signal.
@@ -335,6 +339,27 @@ One authenticated `GET /events` WebSocket replaces the three 30s frontend pollin
 - **Auth**: `?token=` query param via `auth.verify_token`, same as `/voice/listen`. The endpoint blocks on `receive_text()` purely to detect disconnect (clients never send).
 - **Frontend**: `page.tsx` opens the socket in the old polling `useEffect`'s place, dispatches by `type` to the same Notification + chat-bubble logic, reconnects 5s after any drop. `JarvisEvent` union type in `api.ts`; the three `getDue*` fetch wrappers are gone.
 - Known accepted window: an event published the instant its only subscriber vanishes is lost (marked delivered, sent to nobody) — same class as Phase 9's accepted "crash between fetch and notification" gap.
+
+## Device protocol + server-side voice loop (VISION.md Milestone B)
+
+One authenticated `GET /device` WebSocket replaces both `/events` (Milestone A) and `/voice/listen` (Phase 10). The backend now owns the whole hands-free loop — audio in → wake word → STT → chat → speak out — so any hardware that can stream mic audio and play/render what it's told is a full Jarvis. `backend/device.py` owns the protocol; `main.py`'s endpoint is a thin auth wrapper (`?token=` via `verify_token`, close 1008) that calls `device.handle(websocket, DEFAULT_SESSION_ID)`. `device.py` imports `agent`/`events`/`voice`/`config`, never `main` (main imports it).
+
+**Wire protocol.** All JSON messages are single text frames; the only binary frames are inbound mic PCM (16kHz mono int16, 1280-sample/80ms chunks — unchanged from `/voice/listen`). Inbound: `hello` (required first message, declares `capabilities` ⊆ {`mic`,`speaker`,`display`,`camera`}; malformed/non-hello first → error + close 1002), binary mic frames (requires `mic`, else error + close 1002), `text` (typed input for dumb devices; the browser doesn't use it), `approval_response` (display devices). Unknown types — including the **reserved names `image_frame` and `button`** (Milestone D placeholders, deliberately no stub code) — get `{"type":"error"}` with the connection left open. Outbound, gated by declared capabilities: `state` (`listening`/`awake`/`processing`, mic devices), `display` (`role` user/jarvis + `text`; `tools_used`/`images` on jarvis role — the user-role echo is how the browser renders the transcript bubble), `speak` (base64 WAV), `approval`, the pass-through event types (`reminder`/`briefing`/`task_result`), and `error`.
+
+**Capability gating decisions:**
+- **Only display devices subscribe to `events.py`** — `get_due_*` marks rows delivered on push, so delivering to a speaker-only device that can't render them would silently lose them.
+- **`speak` is base64-in-JSON, not header + trailing binary frame** — a two-frame sequence is a cross-message invariant every concurrent sender must not break; one `send_json` under the lock is atomic for free. +33% size on a few-hundred-KB WAV is irrelevant on localhost. Inbound mic stays raw binary because it's a continuous high-rate stream — deliberate asymmetry.
+- **Send serialization is a per-connection `asyncio.Lock`** in `DeviceConnection.send_json()`, not an outbound queue+sender task: three tasks send concurrently (reader, chat task, `_events_loop` via `events.publish`), and a queue would break `publish()`'s dead-socket detection (a queue put never raises, so events already marked delivered would vanish silently — the exact failure Milestone A's design avoids). `events.subscribe()` receives the `DeviceConnection` itself, duck-typed on `send_json`.
+
+**Chat flow.** `_handle_audio` **drops mic frames while `busy`** — the critical concurrency rule: a chat round takes minutes on local CPU, and the reader must keep draining so the receive buffer never bloats and stale audio is never queued. The wake/silence machine is otherwise lifted verbatim from `/voice/listen`. On end-of-command: `transcribe_pcm` → empty transcript = false trigger, back to idle; else `agent.chat()` (plain, no token streaming to devices) → `_deliver`: display user echo first, then jarvis `display` before the seconds-long `voice.synthesize`, then `speak`, then idle (`state: listening`). A `try/except` around the whole command task means an LLM failure sends a best-effort error and never wedges `busy`.
+
+**Approvals from socket-origin chats** are pushed as `{"type":"approval"}`: display devices answer with `approval_response` (the connection stays `busy`, frames dropping, until answered or disconnect; the continuation can pause again on the next gated tool). Devices without display get the description folded into the spoken reply and the approval auto-denied — the `_briefing_loop` deny pattern.
+
+**Browser as device #1** (`page.tsx`): one always-open `/device` socket (5s reconnect) sends `hello ["mic","speaker","display"]` up front — the Always-Listen toggle only starts/stops streaming mic frames into that same socket (reading `deviceWsRef` per-frame so reconnects are picked up); it never re-handshakes. Server-pushed `display` messages replace the old client-side orchestration (`handleWakeTranscript` is gone); `speak` feeds `playWavBlob` (extracted from `handleSpeak`), so the orb visualization works for server-pushed audio too. `state` messages only update the HUD while the mic toggle is on. `PendingApproval` gained `via: "http" | "device"` — device-origin approvals answer over the socket (no loading state; the continuation arrives async), http-origin ones still `POST /chat/approve`. **What stays HTTP:** typed chat (`POST /chat/stream` SSE), push-to-talk (`POST /voice/transcribe` fills the input box), manual play links (`POST /voice/speak`), image chat, and typed-chat approvals.
+
+**Accepted limitations** (commented in `device.py`): `voice.predict_wakeword`/`reset_wakeword` wrap one process-global openwakeword model — two simultaneously-streaming mic devices would corrupt each other's detection (single user, one physical mic in practice). `POST /chat/approve` could theoretically resolve a device-origin approval, leaving that connection `busy` until disconnect — no real caller does this. Closing pre-accept on bad auth surfaces to real WebSocket clients as an HTTP 403 handshake rejection (TestClient maps it to close 1008) — same as the old endpoints.
+
+**Tests:** `tests/test_device.py` (handshake rejection, event-backlog delivery ported from `test_events.py`, capability gating, text chat, approval round-trip + speaker-only auto-deny, the wake→transcribe→reply→speak sequence with monkeypatched `voice` fns, reserved-type error, binary-without-mic close). `test_events.py` keeps only the endpoint-free `publish()` unit test.
 
 ---
 

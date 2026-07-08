@@ -1,0 +1,260 @@
+import asyncio
+import base64
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+import agent
+import events
+import main
+import memory
+import voice
+from auth import create_access_token
+from config import get_settings
+from tests.conftest import make_text_response, make_tool_call_response
+
+
+@pytest.fixture(autouse=True)
+def clear_subscribers():
+    events._subscribers.clear()
+    events._wake.clear()
+    yield
+    events._subscribers.clear()
+    events._wake.clear()
+
+
+def _token() -> str:
+    # Same real-.env caveat as test_main.py — see the NOTE there.
+    return create_access_token(get_settings())
+
+
+@contextmanager
+def _device(client, capabilities):
+    """Connect to /device and complete the hello handshake."""
+    with client.websocket_connect(f"/device?token={_token()}") as ws:
+        ws.send_json({"type": "hello", "capabilities": capabilities})
+        yield ws
+
+
+# Deliberately untested: the "text while busy" error path. Controlling
+# in-flight chat timing through TestClient's portal thread is fragile; the
+# guard is two lines and the frame-drop design exercises the same busy flag.
+
+
+def test_device_rejects_missing_token():
+    with TestClient(main.app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/device"):
+                pass
+    assert exc.value.code == 1008
+
+
+def test_device_rejects_invalid_token():
+    with TestClient(main.app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/device?token=garbage"):
+                pass
+    assert exc.value.code == 1008
+
+
+def test_device_rejects_non_hello_first_message():
+    with TestClient(main.app) as client:
+        with client.websocket_connect(f"/device?token={_token()}") as ws:
+            ws.send_json({"type": "text", "text": "hi"})
+            assert ws.receive_json()["type"] == "error"
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1002
+
+
+def test_device_rejects_unknown_capability():
+    with TestClient(main.app) as client:
+        with client.websocket_connect(f"/device?token={_token()}") as ws:
+            ws.send_json({"type": "hello", "capabilities": ["mic", "teleport"]})
+            assert ws.receive_json()["type"] == "error"
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1002
+
+
+def test_device_delivers_briefing_backlog_once():
+    with TestClient(main.app) as client:
+        asyncio.run(memory.create_briefing("Good morning, sir."))
+        with _device(client, ["display"]) as ws:
+            event = ws.receive_json()
+    assert event["type"] == "briefing"
+    assert event["content"] == "Good morning, sir."
+    assert asyncio.run(memory.get_due_briefings()) == []
+
+
+def test_device_delivers_due_reminder():
+    past = (datetime.now() - timedelta(minutes=1)).isoformat()
+    with TestClient(main.app) as client:
+        asyncio.run(memory.create_reminder("Stand up, sir.", past))
+        with _device(client, ["display"]) as ws:
+            event = ws.receive_json()
+    assert event["type"] == "reminder"
+    assert event["message"] == "Stand up, sir."
+    assert asyncio.run(memory.get_due_reminders()) == []
+
+
+def test_device_delivers_task_result():
+    with TestClient(main.app) as client:
+        asyncio.run(memory.create_task_result("research arc reactors", "Done. Three designs found."))
+        with _device(client, ["display"]) as ws:
+            event = ws.receive_json()
+    assert event["type"] == "task_result"
+    assert event["goal"] == "research arc reactors"
+    assert asyncio.run(memory.get_due_task_results()) == []
+
+
+def test_device_without_display_not_subscribed_to_events():
+    with TestClient(main.app) as client:
+        with _device(client, ["speaker"]) as ws:
+            # Round-trip an unknown message as a sync point proving the hello
+            # was fully processed before we inspect the subscriber set.
+            ws.send_json({"type": "nonsense"})
+            assert ws.receive_json()["type"] == "error"
+            assert not events.has_subscribers()
+
+
+def test_device_text_chat_displays_reply(fake_acompletion):
+    fake_acompletion.responses.append(make_text_response("Hello, sir."))
+    with TestClient(main.app) as client:
+        with _device(client, ["display"]) as ws:
+            ws.send_json({"type": "text", "text": "hi jarvis"})
+            assert ws.receive_json() == {"type": "display", "role": "user", "text": "hi jarvis"}
+            reply = ws.receive_json()
+    assert reply["type"] == "display"
+    assert reply["role"] == "jarvis"
+    assert reply["text"] == "Hello, sir."
+    assert reply["tools_used"] == []
+
+
+def test_device_text_chat_speaks_when_speaker(fake_acompletion, monkeypatch):
+    fake_acompletion.responses.append(make_text_response("Hello, sir."))
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+    with TestClient(main.app) as client:
+        with _device(client, ["display", "speaker"]) as ws:
+            ws.send_json({"type": "text", "text": "hi jarvis"})
+            ws.receive_json()  # display user echo
+            ws.receive_json()  # display jarvis reply
+            speak = ws.receive_json()
+    assert speak["type"] == "speak"
+    assert speak["audio_b64"] == base64.b64encode(b"FAKEWAV").decode("ascii")
+
+
+def test_device_approval_roundtrip(fake_acompletion, monkeypatch):
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo hi"})
+    )
+
+    async def fake_run_tool(name, args):
+        assert name == "run_shell"
+        return "hi"
+
+    monkeypatch.setattr(agent, "_run_tool", fake_run_tool)
+
+    with TestClient(main.app) as client:
+        with _device(client, ["display"]) as ws:
+            ws.send_json({"type": "text", "text": "run echo hi"})
+            assert ws.receive_json()["role"] == "user"
+            approval = ws.receive_json()
+            assert approval["type"] == "approval"
+            assert "echo hi" in approval["description"]
+
+            fake_acompletion.responses.append(make_text_response("Done, sir."))
+            ws.send_json({"type": "approval_response", "id": approval["id"], "approved": True})
+            reply = ws.receive_json()
+    assert reply["type"] == "display"
+    assert reply["text"] == "Done, sir."
+    assert reply["tools_used"] == ["run_shell"]
+
+
+def test_device_approval_auto_denied_without_display(fake_acompletion, monkeypatch):
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo hi"})
+    )
+    fake_acompletion.responses.append(make_text_response("Understood, sir."))
+
+    tool_calls = []
+
+    async def fake_run_tool(name, args):
+        tool_calls.append(name)
+        return "should never run"
+
+    monkeypatch.setattr(agent, "_run_tool", fake_run_tool)
+
+    spoken = []
+
+    async def fake_synthesize(text):
+        spoken.append(text)
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+
+    with TestClient(main.app) as client:
+        with _device(client, ["speaker"]) as ws:
+            ws.send_json({"type": "text", "text": "run echo hi"})
+            speak = ws.receive_json()  # no display — the speak is the first message
+    assert speak["type"] == "speak"
+    assert tool_calls == []
+    # The approval description is folded into the spoken reply.
+    assert "echo hi" in spoken[0]
+    assert "Understood, sir." in spoken[0]
+
+
+def test_device_wakeword_flow(fake_acompletion, monkeypatch):
+    monkeypatch.setattr(voice, "predict_wakeword", lambda samples: 1.0)
+    monkeypatch.setattr(voice, "reset_wakeword", lambda: None)
+
+    async def fake_transcribe_pcm(pcm):
+        return "hello there"
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "transcribe_pcm", fake_transcribe_pcm)
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+    fake_acompletion.responses.append(make_text_response("Good evening, sir."))
+
+    frame = b"\x00" * 2560  # 1280 int16 zero samples: RMS 0 < silence threshold
+    with TestClient(main.app) as client:
+        with _device(client, ["mic", "speaker", "display"]) as ws:
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+            for _ in range(get_settings().silence_frames_to_stop):
+                ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "state", "value": "processing"}
+            assert ws.receive_json() == {"type": "display", "role": "user", "text": "hello there"}
+            reply = ws.receive_json()
+            assert reply["type"] == "display" and reply["text"] == "Good evening, sir."
+            assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+
+
+def test_device_reserved_type_gets_error():
+    with TestClient(main.app) as client:
+        with _device(client, ["display"]) as ws:
+            ws.send_json({"type": "image_frame"})
+            error = ws.receive_json()
+    assert error["type"] == "error"
+    assert "image_frame" in error["message"]
+
+
+def test_device_binary_without_mic_capability():
+    with TestClient(main.app) as client:
+        with _device(client, ["display"]) as ws:
+            ws.send_bytes(b"\x00\x00")
+            assert ws.receive_json()["type"] == "error"
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1002

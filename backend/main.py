@@ -7,9 +7,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
-import numpy as np
 import requests as _requests
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -20,6 +19,7 @@ from slowapi.util import get_remote_address
 import json
 
 import agent
+import device
 import events
 import memory
 import voice
@@ -287,10 +287,10 @@ async def me(username: Annotated[str, Depends(get_current_user)]):
     return {"username": username}
 
 
-@app.websocket("/events")
-async def events_ws(websocket: WebSocket):
-    """Milestone A — unified outbound event channel. Replaces the old
-    /reminders/due, /briefings/due, and /task-results/due polling endpoints."""
+@app.websocket("/device")
+async def device_ws(websocket: WebSocket):
+    """Milestone B — the device protocol socket (see device.py for the wire
+    protocol). Replaces both /events (Milestone A) and /voice/listen (Phase 10)."""
     settings = get_settings()
     token = websocket.query_params.get("token")
     if not token:
@@ -303,16 +303,7 @@ async def events_ws(websocket: WebSocket):
         return
 
     await websocket.accept()
-    events.subscribe(websocket)
-    events.notify()  # flush any backlog that accumulated while nobody was connected
-    try:
-        # Clients never send — this blocks until disconnect.
-        while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        pass
-    finally:
-        events.unsubscribe(websocket)
+    await device.handle(websocket, DEFAULT_SESSION_ID)
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -411,53 +402,3 @@ async def voice_speak(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
-@app.websocket("/voice/listen")
-async def voice_listen(websocket: WebSocket):
-    settings = get_settings()
-    token = websocket.query_params.get("token")
-    if not token:
-        await websocket.close(code=1008)
-        return
-    try:
-        verify_token(token, settings)
-    except HTTPException:
-        await websocket.close(code=1008)
-        return
-
-    await websocket.accept()
-    state = "listening"
-    command_buffer = bytearray()
-    silence_frames = 0
-    command_frames = 0
-    await websocket.send_json({"type": "state", "value": "listening"})
-
-    try:
-        while True:
-            chunk = await websocket.receive_bytes()
-            samples = np.frombuffer(chunk, dtype=np.int16)
-            if len(samples) == 0:
-                continue
-
-            if state == "listening":
-                if voice.predict_wakeword(samples) > settings.wakeword_threshold:
-                    state = "awake"
-                    command_buffer = bytearray()
-                    silence_frames = 0
-                    command_frames = 0
-                    await websocket.send_json({"type": "state", "value": "awake"})
-            else:
-                command_buffer += chunk
-                command_frames += 1
-                rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
-                silence_frames = silence_frames + 1 if rms < settings.silence_rms_threshold else 0
-
-                if silence_frames >= settings.silence_frames_to_stop or command_frames >= settings.max_command_frames:
-                    await websocket.send_json({"type": "state", "value": "processing"})
-                    text = await voice.transcribe_pcm(bytes(command_buffer))
-                    if text.strip():
-                        await websocket.send_json({"type": "transcript", "text": text})
-                    voice.reset_wakeword()
-                    state = "listening"
-                    await websocket.send_json({"type": "state", "value": "listening"})
-    except WebSocketDisconnect:
-        pass

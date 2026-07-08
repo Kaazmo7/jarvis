@@ -3,14 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, JarvisEvent, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, JarvisEvent, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
-const EVENTS_RECONNECT_MS = 5000;
+const DEVICE_RECONNECT_MS = 5000;
 const DEFAULT_IMAGE_PROMPT = "What's in this image?";
 
 type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
-type PendingApproval = { id: string; description: string };
+// via: which channel the approval arrived on, and therefore where the answer
+// goes — "device" answers over the /device socket, "http" via POST /chat/approve.
+type PendingApproval = { id: string; description: string; via: "http" | "device" };
 type VoiceState = "idle" | "listening" | "awake" | "processing" | "disconnected";
 
 const VOICE_STATE_LABEL: Record<VoiceState, string> = {
@@ -102,10 +104,12 @@ export default function ChatPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const wsRef = useRef<WebSocket | null>(null);
+  const deviceWsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
-  const handleWakeTranscriptRef = useRef<(text: string) => void>(() => {});
+  // Ref mirror of alwaysListening — the device socket effect runs once per
+  // token, so its onmessage closure would otherwise see a stale value.
+  const alwaysListeningRef = useRef(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -145,30 +149,65 @@ export default function ChatPage() {
       }
     }
 
+    function handleDeviceMessage(msg: DeviceMessage) {
+      if (msg.type === "reminder" || msg.type === "briefing" || msg.type === "task_result") {
+        handleEvent(msg);
+      } else if (msg.type === "state") {
+        // The server sends state transitions whenever a mic is declared —
+        // only reflect them in the HUD while the mic toggle is actually on.
+        if (alwaysListeningRef.current) setVoiceState(msg.value);
+      } else if (msg.type === "display") {
+        // Server-side voice loop: the backend pushes both sides of the exchange.
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: msg.role === "user" ? "user" : "jarvis",
+            text: msg.text,
+            time: Date.now(),
+            tools: msg.tools_used,
+            imageUrl: msg.images?.length ? `data:image/png;base64,${msg.images[0]}` : undefined,
+          },
+        ]);
+      } else if (msg.type === "speak") {
+        const bytes = Uint8Array.from(atob(msg.audio_b64), (c) => c.charCodeAt(0));
+        playWavBlob(new Blob([bytes], { type: "audio/wav" }));
+      } else if (msg.type === "approval") {
+        setPendingApproval({ id: msg.id, description: msg.description, via: "device" });
+      } else if (msg.type === "error") {
+        setMessages((prev) => [...prev, { role: "jarvis", text: msg.message, time: Date.now() }]);
+      }
+    }
+
     let ws: WebSocket | null = null;
     let retryTimer: number | null = null;
     let stopped = false;
 
     function connect() {
-      ws = new WebSocket(`${apiBase().replace(/^http/, "ws")}/events?token=${token}`);
+      ws = new WebSocket(`${apiBase().replace(/^http/, "ws")}/device?token=${token}`);
+      // Capabilities are declared once up front — the always-listen toggle
+      // just starts/stops streaming mic frames into this same socket.
+      ws.onopen = () => ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
       ws.onmessage = (e) => {
         try {
-          handleEvent(JSON.parse(e.data) as JarvisEvent);
+          handleDeviceMessage(JSON.parse(e.data) as DeviceMessage);
         } catch {
-          // malformed event — skip
+          // malformed message — skip
         }
       };
       // Reconnect on any drop (backend restart, network blip) — undelivered
       // events sit in the DB and are flushed on the next connect.
       ws.onclose = () => {
-        if (!stopped) retryTimer = window.setTimeout(connect, EVENTS_RECONNECT_MS);
+        deviceWsRef.current = null;
+        if (!stopped) retryTimer = window.setTimeout(connect, DEVICE_RECONNECT_MS);
       };
+      deviceWsRef.current = ws;
     }
     connect();
 
     return () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
+      deviceWsRef.current = null;
       ws?.close();
     };
   }, [token]);
@@ -176,7 +215,7 @@ export default function ChatPage() {
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);
     if (res.approval_id) {
-      setPendingApproval({ id: res.approval_id, description: res.approval_description ?? "" });
+      setPendingApproval({ id: res.approval_id, description: res.approval_description ?? "", via: "http" });
     } else {
       setMessages((prev) => [
         ...prev,
@@ -216,7 +255,7 @@ export default function ChatPage() {
           toolsUsed = [...toolsUsed, event.name];
         } else if (event.type === "approval") {
           setMessages((prev) => prev.slice(0, -1));
-          setPendingApproval({ id: event.id, description: event.description });
+          setPendingApproval({ id: event.id, description: event.description, via: "http" });
         } else if (event.type === "done") {
           setSessionId(event.session_id);
           const doneImages = event.images;
@@ -285,19 +324,16 @@ export default function ChatPage() {
     }
   }
 
-  function handleWakeTranscript(text: string) {
-    if (!text.trim() || !token || loading || pendingApproval) return;
-    sendUserMessage(text.trim(), true);
-  }
-
-  useEffect(() => {
-    handleWakeTranscriptRef.current = handleWakeTranscript;
-  });
-
   async function handleApproval(approved: boolean) {
     if (!token || !pendingApproval) return;
-    const id = pendingApproval.id;
+    const { id, via } = pendingApproval;
     setPendingApproval(null);
+    if (via === "device") {
+      // Socket-origin approval — answer over the socket; the continuation
+      // arrives asynchronously as display/speak messages, so no loading state.
+      deviceWsRef.current?.send(JSON.stringify({ type: "approval_response", id, approved }));
+      return;
+    }
     setLoading(true);
 
     try {
@@ -357,10 +393,8 @@ export default function ChatPage() {
     }
   }
 
-  async function handleSpeak(text: string) {
-    if (!token) return;
+  async function playWavBlob(blob: Blob) {
     try {
-      const blob = await synthesizeSpeech(text, token);
       const url  = URL.createObjectURL(blob);
       const audio = new Audio(url);
 
@@ -382,6 +416,15 @@ export default function ChatPage() {
       await audio.play();
     } catch {
       setOrbAnalyser(null);
+    }
+  }
+
+  async function handleSpeak(text: string) {
+    if (!token) return;
+    try {
+      await playWavBlob(await synthesizeSpeech(text, token));
+    } catch {
+      setOrbAnalyser(null);
       setMessages((prev) => [
         ...prev,
         { role: "jarvis", text: "Error generating speech.", time: Date.now() },
@@ -389,19 +432,27 @@ export default function ChatPage() {
     }
   }
 
+  // The always-listen toggle only starts/stops mic streaming — the /device
+  // socket itself stays open for events/display/approvals regardless.
   function stopAlwaysListening() {
-    wsRef.current?.close();
-    wsRef.current = null;
     audioContextRef.current?.close();
     audioContextRef.current = null;
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
+    alwaysListeningRef.current = false;
     setAlwaysListening(false);
     setVoiceState("idle");
   }
 
   async function startAlwaysListening() {
     if (!token) return;
+    if (deviceWsRef.current?.readyState !== WebSocket.OPEN) {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Couldn't start always-listening mode.", time: Date.now() },
+      ]);
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       micStreamRef.current = stream;
@@ -409,21 +460,6 @@ export default function ChatPage() {
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
       await audioContext.audioWorklet.addModule("/pcm-worklet.js");
-
-      const wsUrl = `${apiBase().replace(/^http/, "ws")}/voice/listen?token=${token}`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "state") {
-          setVoiceState(msg.value);
-        } else if (msg.type === "transcript") {
-          handleWakeTranscriptRef.current(msg.text);
-        }
-      };
-      ws.onclose = () => stopAlwaysListening();
-      ws.onerror = () => stopAlwaysListening();
 
       const source = audioContext.createMediaStreamSource(stream);
       const workletNode = new AudioWorkletNode(audioContext, "pcm-worklet");
@@ -434,11 +470,15 @@ export default function ChatPage() {
           const s = Math.max(-1, Math.min(1, float32[i]));
           int16[i] = s < 0 ? s * 32768 : s * 32767;
         }
-        if (ws.readyState === WebSocket.OPEN) ws.send(int16.buffer);
+        // Read the ref per-frame so a socket reconnect is picked up seamlessly.
+        const ws = deviceWsRef.current;
+        if (ws?.readyState === WebSocket.OPEN) ws.send(int16.buffer);
       };
       source.connect(workletNode);
 
+      alwaysListeningRef.current = true;
       setAlwaysListening(true);
+      setVoiceState("listening");
     } catch {
       setMessages((prev) => [
         ...prev,

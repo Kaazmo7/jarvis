@@ -153,12 +153,21 @@ export async function* streamMessage(
   }
 }
 
-// Typed events pushed over the /events WebSocket — replaces the old
-// /reminders/due, /briefings/due, and /task-results/due polling endpoints.
+// Typed deliverables pushed by the backend — since Milestone B they arrive
+// over the /device WebSocket (which replaced the /events socket).
 export type JarvisEvent =
   | { type: "reminder"; id: number; message: string; fire_at: string }
   | { type: "briefing"; id: number; content: string; created_at: string }
   | { type: "task_result"; id: number; goal: string; content: string; created_at: string };
+
+// Everything the /device socket can push (Milestone B device protocol).
+export type DeviceMessage =
+  | JarvisEvent
+  | { type: "state"; value: "listening" | "awake" | "processing" }
+  | { type: "display"; role: "user" | "jarvis"; text: string; tools_used?: string[]; images?: string[] }
+  | { type: "speak"; audio_b64: string }
+  | { type: "approval"; id: string; description: string }
+  | { type: "error"; message: string };
 
 export type SetupStatus = {
   needs_onboarding: boolean;

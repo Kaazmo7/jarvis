@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, getDueBriefings, getDueReminders, getDueTaskResults, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, JarvisEvent, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
-const REMINDER_POLL_MS = 30000;
+const EVENTS_RECONNECT_MS = 5000;
 const DEFAULT_IMAGE_PROMPT = "What's in this image?";
 
 type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
@@ -124,39 +124,53 @@ export default function ChatPage() {
       Notification.requestPermission();
     }
 
-    async function pollReminders() {
-      try {
-        const due = await getDueReminders(token!);
-        for (const reminder of due) {
-          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-            new Notification("Jarvis", { body: reminder.message });
-          }
-          setMessages((prev) => [...prev, { role: "jarvis", text: reminder.message, time: Date.now() }]);
+    function handleEvent(event: JarvisEvent) {
+      const notify = (title: string, body: string) => {
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          new Notification(title, { body });
         }
-        const briefings = await getDueBriefings(token!);
-        for (const briefing of briefings) {
-          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-            new Notification("Jarvis — Daily Briefing", { body: briefing.content.slice(0, 120) });
-          }
-          setMessages((prev) => [...prev, { role: "jarvis", text: briefing.content, time: Date.now() }]);
-        }
-        const taskResults = await getDueTaskResults(token!);
-        for (const result of taskResults) {
-          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-            new Notification("Jarvis — Task complete", { body: result.goal.slice(0, 120) });
-          }
-          setMessages((prev) => [
-            ...prev,
-            { role: "jarvis", text: `Task complete: ${result.goal}\n\n${result.content}`, time: Date.now() },
-          ]);
-        }
-      } catch {
-        // Silently skip — a failed poll just means we'll catch up next interval.
+      };
+      if (event.type === "reminder") {
+        notify("Jarvis", event.message);
+        setMessages((prev) => [...prev, { role: "jarvis", text: event.message, time: Date.now() }]);
+      } else if (event.type === "briefing") {
+        notify("Jarvis — Daily Briefing", event.content.slice(0, 120));
+        setMessages((prev) => [...prev, { role: "jarvis", text: event.content, time: Date.now() }]);
+      } else if (event.type === "task_result") {
+        notify("Jarvis — Task complete", event.goal.slice(0, 120));
+        setMessages((prev) => [
+          ...prev,
+          { role: "jarvis", text: `Task complete: ${event.goal}\n\n${event.content}`, time: Date.now() },
+        ]);
       }
     }
 
-    const interval = setInterval(pollReminders, REMINDER_POLL_MS);
-    return () => clearInterval(interval);
+    let ws: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let stopped = false;
+
+    function connect() {
+      ws = new WebSocket(`${apiBase().replace(/^http/, "ws")}/events?token=${token}`);
+      ws.onmessage = (e) => {
+        try {
+          handleEvent(JSON.parse(e.data) as JarvisEvent);
+        } catch {
+          // malformed event — skip
+        }
+      };
+      // Reconnect on any drop (backend restart, network blip) — undelivered
+      // events sit in the DB and are flushed on the next connect.
+      ws.onclose = () => {
+        if (!stopped) retryTimer = window.setTimeout(connect, EVENTS_RECONNECT_MS);
+      };
+    }
+    connect();
+
+    return () => {
+      stopped = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      ws?.close();
+    };
   }, [token]);
 
   function handleChatResponse(res: ChatResponse) {

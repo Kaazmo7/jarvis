@@ -1023,9 +1023,21 @@ Key mechanics, in the order they'll bite you:
 
 ---
 
+## Milestone A — Unified /events channel (2026-07-07)
+
+First VISION.md milestone, done. One authenticated `GET /events` WebSocket replaces the three 30s frontend polling loops — `/reminders/due`, `/briefings/due`, `/task-results/due` are **removed**. See the "Unified /events channel" section of `CLAUDE.md` for the architecture (new `backend/events.py` pub/sub, `_events_loop()`/`_push_due_events()` in `main.py`, insert-time `events.notify()` sites, frontend socket with 5s reconnect).
+
+**Real bug found while building — asyncio.Event loop binding.** `events.py`'s module-level wake `asyncio.Event` binds to the first event loop that `wait()`s on it (Python 3.10+ guard). Under pytest, each `TestClient` creates a fresh loop, so the second test touching the app got `RuntimeError` from `_wake.wait()` inside `_events_loop` — caught by the loop's blanket `except Exception`, which retried instantly and **hot-spun a CPU core while silently hanging the test run** (the suite sat frozen at 40/98 dots with 400+ CPU-seconds burned). Two fixes: `events.reset()` (fresh Event + cleared subscribers) is called from `lifespan()` startup so every app instance binds its own loop, and the loop's catch-all now sleeps 5s before retrying so no future exception class can hot-spin it. Remember the pattern: any module-level asyncio primitive needs a lifespan-time reset to survive the test suite.
+
+**Verification:** 98/98 tests pass (6 new in `tests/test_events.py` — auth rejection with close code 1008, backlog flush on connect for all three event types with delivered-once semantics, dead-subscriber cleanup in `publish()`); `npx tsc --noEmit` clean; plus a live end-to-end check against the real running backend — backlog events arriving on connect, a timed-tick reminder arriving while connected, and bad-token rejection.
+
+**Behavior notes:** multiple connected clients now *all* receive every event (the old polling delivered to whichever client polled first); undelivered rows are the offline buffer, flushed when a client connects; an event published in the instant its only subscriber vanishes is lost — same accepted class as Phase 9's "crash between fetch and notification" gap.
+
+---
+
 ## What's Next
 
-- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). Read it before starting new work.
+- **The roadmap after Phase 40 lives in `VISION.md` (repo root)** — the agreed direction is device-agnostic Jarvis (unified event channel → device WebSocket protocol + server-side voice loop → remote access decision → scene memory). **Milestone A (unified event channel) is done — see its section above;** Milestone B (device protocol + server-side voice loop) is next, and the `/events` socket is meant to merge into that future `/device` socket.
 - **Phases 6, 7, 9, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, and 25 are done; Phase 8 is deferred** â€” see their dedicated sections above.
 - **Phases 26–29 are fully done** — all 12 tasks shipped on 2026-07-06. See the “Phases 26–29” section above for commit hashes.
 - **Phases 30, 31, 32, 33, 34, 35, and 36 shipped on 2026-07-06** (weather, Spotify, GitHub, system monitoring, briefings, conditional reminders, clipboard) — one commit each, see their sections above for status notes. Spotify and GitHub-via-chat still need credentials in `.env` (see their sections); briefings are off by default (`BRIEFING_ENABLED`).

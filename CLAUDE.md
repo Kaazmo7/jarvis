@@ -325,6 +325,17 @@ All integration setup (LLM keys, Gmail, GitHub, Spotify, voice models, Ollama mo
 
 Tests: `tests/test_envfile.py`, `tests/test_setup_api.py` (72 total). The fixture patches `setup_api.get_settings` with an `lru_cache`d fake so `cache_clear()` works, and strips Settings keys from `os.environ` so the tmp `.env` actually governs.
 
+## Unified /events channel (VISION.md Milestone A)
+
+One authenticated `GET /events` WebSocket replaces the three 30s frontend polling loops (`/reminders/due`, `/briefings/due`, `/task-results/due` — endpoints removed). Typed events: `{type: "reminder" | "briefing" | "task_result", ...row fields}`.
+
+- **`backend/events.py`** — in-process pub/sub, imports nothing from the app (so `agent.py` can import it cycle-free). Subscribers are the WebSocket objects themselves; `publish()` sends directly and drops dead sockets — deliberate deviation from VISION.md's queue-per-connection sketch, because a dead socket's queue would silently swallow events already marked delivered. `notify()`/`wait_for_work(timeout)` is an `asyncio.Event` wake signal.
+- **`main.py`'s `_events_loop()`** (always-on lifespan task) drains `_push_due_events()` — all three `get_due_*` tables plus the conditional-reminder evaluate/requeue logic (moved out of the old endpoint) — but **only when a client is connected**: `get_due_*` marks rows delivered, and undelivered rows are the offline buffer, flushed when a client connects (the `/events` endpoint `notify()`s after subscribing). It wakes on `notify()` or a 30s tick (the tick covers time-scheduled reminders coming due; same latency as the old poll).
+- **Insert-time `events.notify()`** makes briefings, task results, and screen/system monitor alerts near-instant: after `create_briefing` (briefing loop), `create_task_result` (`_run_autonomous_task`), and the two monitor-alert `create_reminder` sites in `agent.py`. When adding a new deliverable type: add a `get_due_*` + drain entry, `notify()` after insert, and a `type` case in `page.tsx`'s `handleEvent`.
+- **Auth**: `?token=` query param via `auth.verify_token`, same as `/voice/listen`. The endpoint blocks on `receive_text()` purely to detect disconnect (clients never send).
+- **Frontend**: `page.tsx` opens the socket in the old polling `useEffect`'s place, dispatches by `type` to the same Notification + chat-bubble logic, reconnects 5s after any drop. `JarvisEvent` union type in `api.ts`; the three `getDue*` fetch wrappers are gone.
+- Known accepted window: an event published the instant its only subscriber vanishes is lost (marked delivered, sent to nobody) — same class as Phase 9's accepted "crash between fetch and notification" gap.
+
 ---
 
 ## Behavioral guidelines

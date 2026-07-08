@@ -153,16 +153,12 @@ export async function* streamMessage(
   }
 }
 
-export type DueReminder = { id: number; message: string; fire_at: string };
-
-export async function getDueReminders(token: string): Promise<DueReminder[]> {
-  const res = await fetch(`${apiBase()}/reminders/due`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  handleUnauthorized(res);
-  if (!res.ok) throw new Error("Failed to fetch reminders");
-  return res.json();
-}
+// Typed events pushed over the /events WebSocket — replaces the old
+// /reminders/due, /briefings/due, and /task-results/due polling endpoints.
+export type JarvisEvent =
+  | { type: "reminder"; id: number; message: string; fire_at: string }
+  | { type: "briefing"; id: number; content: string; created_at: string }
+  | { type: "task_result"; id: number; goal: string; content: string; created_at: string };
 
 export type SetupStatus = {
   needs_onboarding: boolean;
@@ -263,24 +259,3 @@ export async function connectSpotify(token: string): Promise<void> {
   }
 }
 
-export type DueBriefing = { id: number; content: string; created_at: string };
-
-export async function getDueBriefings(token: string): Promise<DueBriefing[]> {
-  const res = await fetch(`${apiBase()}/briefings/due`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  handleUnauthorized(res);
-  if (!res.ok) throw new Error("Failed to fetch briefings");
-  return res.json();
-}
-
-export type DueTaskResult = { id: number; goal: string; content: string; created_at: string };
-
-export async function getDueTaskResults(token: string): Promise<DueTaskResult[]> {
-  const res = await fetch(`${apiBase()}/task-results/due`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  handleUnauthorized(res);
-  if (!res.ok) throw new Error("Failed to fetch task results");
-  return res.json();
-}

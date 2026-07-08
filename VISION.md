@@ -70,6 +70,11 @@ separate 30s polling endpoints (`/reminders/due`, `/briefings/due`,
 - Frontend: one socket replaces the three pollers in `page.tsx`'s useEffect.
 - Auth: `?token=` query param, same as `/voice/listen` (`auth.verify_token`).
 
+**Done (2026-07-07)** — see the "Unified /events channel" section of CLAUDE.md.
+One deviation: publish() sends straight to the subscriber sockets instead of a
+queue per connection (a dead socket's queue would silently eat events already
+marked delivered; direct send + blocking on receive detects disconnects free).
+
 ### B — Device protocol + server-side voice loop
 Generalize `/voice/listen` into `/device`:
 - Inbound messages: `audio_frame` (binary PCM, unchanged), `image_frame`,

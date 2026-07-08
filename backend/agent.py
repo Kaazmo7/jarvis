@@ -8,6 +8,7 @@ from datetime import datetime
 
 import litellm
 
+import events
 import memory
 from config import Settings, get_settings
 
@@ -1163,6 +1164,7 @@ async def _screen_monitor_loop() -> None:
                     f"Screen alert: {watch['condition']}",
                     datetime.now().isoformat(),
                 )
+                events.notify()
         except asyncio.CancelledError:
             return
         except Exception:
@@ -1215,6 +1217,7 @@ async def _system_monitor_loop() -> None:
                     f"System alert: {watch['condition']}",
                     datetime.now().isoformat(),
                 )
+                events.notify()
         except asyncio.CancelledError:
             return
         except Exception:
@@ -1349,7 +1352,7 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
 
 async def _run_autonomous_task(goal: str) -> None:
     """Background wrapper around the task loop — every outcome (report, timeout,
-    crash) lands as a task_results row, so the frontend poll always delivers
+    crash) lands as a task_results row, so the /events channel always delivers
     something."""
     settings = get_settings()
     try:
@@ -1361,6 +1364,7 @@ async def _run_autonomous_task(goal: str) -> None:
     except Exception as e:
         report = f"The task failed: {e}"
     await memory.create_task_result(goal, report)
+    events.notify()
 
 
 def _describe_action(name: str, args: dict) -> str:

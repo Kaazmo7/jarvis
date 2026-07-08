@@ -20,6 +20,7 @@ from slowapi.util import get_remote_address
 import json
 
 import agent
+import events
 import memory
 import voice
 from agent import setup_llm
@@ -93,10 +94,60 @@ async def _briefing_loop() -> None:
                 result = await agent.resolve_approval(result.approval.id, approved=False)
             if result.reply:
                 await memory.create_briefing(result.reply)
+                events.notify()
         except asyncio.CancelledError:
             return
         except Exception as e:
             print(f"WARNING: briefing generation failed: {e}")
+
+
+# How far a conditional reminder is pushed back when its condition isn't true
+# yet — re-evaluating an LLM call on every 30s tick would be wasteful.
+_CONDITION_RECHECK_SECONDS = 300
+
+# Timed tick for the events loop — covers time-scheduled reminders coming due,
+# same latency the old 30s frontend poll had. Insert-time deliverables
+# (briefings, task results, monitor alerts) wake it immediately via
+# events.notify() instead.
+_EVENTS_TICK_SECONDS = 30
+
+
+async def _push_due_events() -> None:
+    """Drain undelivered deliverables and publish them as typed events. Only
+    call with a subscriber connected — the get_due_* calls mark rows delivered."""
+    for r in await memory.get_due_reminders():
+        await events.publish({"type": "reminder", **r})
+    for r in await memory.get_due_conditional_reminders():
+        if await agent.evaluate_condition(r["condition"]):
+            await memory.mark_reminder_delivered(r["id"])
+            await events.publish(
+                {"type": "reminder", "id": r["id"], "message": r["message"], "fire_at": r["fire_at"]}
+            )
+        else:
+            next_check = (datetime.now() + timedelta(seconds=_CONDITION_RECHECK_SECONDS)).isoformat()
+            await memory.requeue_reminder(r["id"], next_check)
+    for b in await memory.get_due_briefings():
+        await events.publish({"type": "briefing", **b})
+    for t in await memory.get_due_task_results():
+        await events.publish({"type": "task_result", **t})
+
+
+async def _events_loop() -> None:
+    """Milestone A — pushes deliverables to /events subscribers. With nobody
+    connected, rows stay undelivered in the DB (the offline buffer) and are
+    flushed when a client connects (the endpoint notify()s on connect)."""
+    while True:
+        try:
+            await events.wait_for_work(_EVENTS_TICK_SECONDS)
+            if events.has_subscribers():
+                await _push_due_events()
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            # Back off — if the failure is in wait_for_work itself, retrying
+            # immediately would hot-spin the loop.
+            print(f"WARNING: event delivery failed: {e}")
+            await asyncio.sleep(5)
 
 
 @asynccontextmanager
@@ -148,13 +199,15 @@ async def lifespan(app: FastAPI):
 
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
+    events.reset()
+    app.state.events_loop = asyncio.create_task(_events_loop())
     app.state.briefing_scheduler = (
         asyncio.create_task(_briefing_loop()) if settings.briefing_enabled else None
     )
 
     yield
 
-    monitors = [app.state.screen_monitor, app.state.system_monitor]
+    monitors = [app.state.screen_monitor, app.state.system_monitor, app.state.events_loop]
     if app.state.briefing_scheduler is not None:
         monitors.append(app.state.briefing_scheduler)
     for monitor in monitors:
@@ -234,35 +287,32 @@ async def me(username: Annotated[str, Depends(get_current_user)]):
     return {"username": username}
 
 
-# How far a conditional reminder is pushed back when its condition isn't true
-# yet — re-evaluating an LLM call on every 30s frontend poll would be wasteful.
-_CONDITION_RECHECK_SECONDS = 300
+@app.websocket("/events")
+async def events_ws(websocket: WebSocket):
+    """Milestone A — unified outbound event channel. Replaces the old
+    /reminders/due, /briefings/due, and /task-results/due polling endpoints."""
+    settings = get_settings()
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    try:
+        verify_token(token, settings)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
 
-
-@app.get("/reminders/due")
-@limiter.limit("30/minute")
-async def reminders_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
-    due = await memory.get_due_reminders()
-    for r in await memory.get_due_conditional_reminders():
-        if await agent.evaluate_condition(r["condition"]):
-            await memory.mark_reminder_delivered(r["id"])
-            due.append({"id": r["id"], "message": r["message"], "fire_at": r["fire_at"]})
-        else:
-            next_check = (datetime.now() + timedelta(seconds=_CONDITION_RECHECK_SECONDS)).isoformat()
-            await memory.requeue_reminder(r["id"], next_check)
-    return due
-
-
-@app.get("/briefings/due")
-@limiter.limit("30/minute")
-async def briefings_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
-    return await memory.get_due_briefings()
-
-
-@app.get("/task-results/due")
-@limiter.limit("30/minute")
-async def task_results_due(request: Request, username: Annotated[str, Depends(get_current_user)]):
-    return await memory.get_due_task_results()
+    await websocket.accept()
+    events.subscribe(websocket)
+    events.notify()  # flush any backlog that accumulated while nobody was connected
+    try:
+        # Clients never send — this blocks until disconnect.
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        events.unsubscribe(websocket)
 
 
 @app.post("/chat", response_model=ChatResponse)

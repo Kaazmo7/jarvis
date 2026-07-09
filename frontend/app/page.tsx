@@ -170,7 +170,11 @@ export default function ChatPage() {
         ]);
       } else if (msg.type === "speak") {
         const bytes = Uint8Array.from(atob(msg.audio_b64), (c) => c.charCodeAt(0));
-        playWavBlob(new Blob([bytes], { type: "audio/wav" }));
+        // The server holds this connection busy until we confirm playback ended
+        // (the half-duplex echo gate) — tell it when the audio finishes.
+        playWavBlob(new Blob([bytes], { type: "audio/wav" }), () =>
+          deviceWsRef.current?.send(JSON.stringify({ type: "playback_done" })),
+        );
       } else if (msg.type === "approval") {
         setPendingApproval({ id: msg.id, description: msg.description, via: "device" });
       } else if (msg.type === "error") {
@@ -393,7 +397,7 @@ export default function ChatPage() {
     }
   }
 
-  async function playWavBlob(blob: Blob) {
+  async function playWavBlob(blob: Blob, onEnded?: () => void) {
     try {
       const url  = URL.createObjectURL(blob);
       const audio = new Audio(url);
@@ -412,10 +416,12 @@ export default function ChatPage() {
         URL.revokeObjectURL(url);
         setOrbAnalyser(null);
         audioCtx.close();
+        onEnded?.();
       };
       await audio.play();
     } catch {
       setOrbAnalyser(null);
+      onEnded?.();  // still release the server's echo gate on playback failure
     }
   }
 

@@ -13,6 +13,11 @@ same as the old /voice/listen):
             binary PCM frame (requires the mic capability)
             {"type": "text", "text": ...} — typed input for dumb devices
             {"type": "approval_response", "id": ..., "approved": bool}
+            {"type": "playback_done"} — a speaker device reports it finished
+                playing the last "speak" audio. The server holds the connection
+                busy (dropping mic frames) from when it sends "speak" until this
+                arrives, so the device's own TTS can't retrigger the wake word
+                (the half-duplex echo gate — Milestone F).
             (image_frame and button are reserved for later milestones — until
             then they fall through to the unknown-type error like anything else)
 
@@ -40,6 +45,12 @@ from config import get_settings
 
 KNOWN_CAPABILITIES = {"mic", "speaker", "display", "camera"}
 
+# Safety net: if a speaker device never reports playback_done (a client bug that
+# stays connected), force the connection idle after this long so it isn't wedged
+# busy forever. A crashed client disconnects and is cleaned up by the reader loop
+# instead, so this only covers the stuck-but-connected case.
+_PLAYBACK_TIMEOUT_SECONDS = 60
+
 
 class DeviceConnection:
     """One connected device. send_json is the only way anything writes to the
@@ -54,6 +65,12 @@ class DeviceConnection:
         self.busy = False
         self.pending_approval_id: str | None = None
         self.task: asyncio.Task | None = None  # strong ref — create_task alone is weak
+        # half-duplex echo gate (Milestone F): after sending "speak" the server
+        # stays busy until the device sends "playback_done". epoch tags each
+        # playback so a stale timeout guard can't force-idle a newer one.
+        self.awaiting_playback = False
+        self.playback_epoch = 0
+        self.playback_guard: asyncio.Task | None = None
         # wake-word machine (lifted from the old /voice/listen endpoint).
         # voice.predict_wakeword wraps ONE process-global openwakeword model
         # with internal streaming state — two simultaneously-streaming mic
@@ -197,6 +214,15 @@ async def _handle_json(conn: DeviceConnection, raw: str, session_id: str) -> Non
         )
         return
 
+    if kind == "playback_done":
+        if not conn.awaiting_playback:
+            await conn.send_json({"type": "error", "message": "no playback is awaiting"})
+            return
+        conn.awaiting_playback = False
+        voice.reset_wakeword()  # wipe any streaming state before listening resumes
+        await _set_idle(conn)
+        return
+
     await conn.send_json({"type": "error", "message": f"unknown message type: {kind}"})
 
 
@@ -272,11 +298,33 @@ async def _deliver(conn: DeviceConnection, result: agent.ChatResult) -> None:
     if conn.has("speaker") and reply:
         wav = await voice.synthesize(reply)
         await conn.send_json({"type": "speak", "audio_b64": base64.b64encode(wav).decode("ascii")})
+        # Stay busy (mic frames keep dropping) until the device finishes playing
+        # this audio and reports playback_done — the half-duplex echo gate.
+        _await_playback(conn)
+        return
     await _set_idle(conn)
+
+
+def _await_playback(conn: DeviceConnection) -> None:
+    """Hold the connection busy until playback_done, with a timeout safety net."""
+    conn.awaiting_playback = True
+    conn.playback_epoch += 1
+    epoch = conn.playback_epoch
+    conn.playback_guard = asyncio.create_task(_playback_timeout(conn, epoch))
+
+
+async def _playback_timeout(conn: DeviceConnection, epoch: int) -> None:
+    await asyncio.sleep(_PLAYBACK_TIMEOUT_SECONDS)
+    # Only fire if this exact playback is still outstanding — a newer playback
+    # (or a real playback_done) bumps the epoch / clears the flag first.
+    if conn.awaiting_playback and conn.playback_epoch == epoch:
+        conn.awaiting_playback = False
+        await _set_idle(conn)
 
 
 async def _set_idle(conn: DeviceConnection) -> None:
     conn.busy = False
+    conn.awaiting_playback = False
     conn.pending_approval_id = None
     conn.mode = "listening"
     conn.command_buffer = bytearray()

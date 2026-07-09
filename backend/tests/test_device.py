@@ -147,6 +147,7 @@ def test_device_text_chat_speaks_when_speaker(fake_acompletion, monkeypatch):
             ws.receive_json()  # display user echo
             ws.receive_json()  # display jarvis reply
             speak = ws.receive_json()
+            ws.send_json({"type": "playback_done"})  # release the echo gate
     assert speak["type"] == "speak"
     assert speak["audio_b64"] == base64.b64encode(b"FAKEWAV").decode("ascii")
 
@@ -204,6 +205,7 @@ def test_device_approval_auto_denied_without_display(fake_acompletion, monkeypat
         with _device(client, ["speaker"]) as ws:
             ws.send_json({"type": "text", "text": "run echo hi"})
             speak = ws.receive_json()  # no display — the speak is the first message
+            ws.send_json({"type": "playback_done"})  # release the echo gate
     assert speak["type"] == "speak"
     assert tool_calls == []
     # The approval description is folded into the spoken reply.
@@ -238,7 +240,17 @@ def test_device_wakeword_flow(fake_acompletion, monkeypatch):
             reply = ws.receive_json()
             assert reply["type"] == "display" and reply["text"] == "Good evening, sir."
             assert ws.receive_json()["type"] == "speak"
+            # Server now holds busy through playback — it only returns to
+            # listening once the device reports it finished playing (Milestone F).
+            ws.send_json({"type": "playback_done"})
             assert ws.receive_json() == {"type": "state", "value": "listening"}
+
+
+def test_device_playback_done_without_pending_errors():
+    with TestClient(main.app) as client:
+        with _device(client, ["speaker", "display"]) as ws:
+            ws.send_json({"type": "playback_done"})
+            assert ws.receive_json()["type"] == "error"
 
 
 def test_device_reserved_type_gets_error():

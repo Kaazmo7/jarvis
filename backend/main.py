@@ -25,9 +25,10 @@ import memory
 import voice
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
-from auth import get_current_user, router as auth_router, verify_token
+from auth import decode_token, get_current_user, router as auth_router
 from config import Settings, get_settings
 from ratelimit import limiter
+from devices_api import router as devices_router
 from setup_api import router as setup_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
@@ -243,6 +244,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(setup_router)
+app.include_router(devices_router)
 
 
 class ChatRequest(BaseModel):
@@ -302,7 +304,13 @@ async def device_ws(websocket: WebSocket):
         await websocket.close(code=1008)
         return
     try:
-        verify_token(token, settings)
+        payload = decode_token(token, settings)
+        # A device token (Milestone F) is revocable: its jti must still be in the
+        # device_tokens table. User tokens (no "device" scope) skip the DB check.
+        if payload.get("scope") == "device" and not await memory.device_token_exists(
+            payload.get("jti", "")
+        ):
+            raise HTTPException(status_code=401, detail="revoked")
     except HTTPException:
         await websocket.close(code=1008)
         return

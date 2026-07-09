@@ -100,6 +100,12 @@ async def init_db() -> None:
                 delivered   BOOLEAN NOT NULL DEFAULT 0,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS device_tokens (
+                id          TEXT PRIMARY KEY,   -- jti; presence = valid, delete = revoke
+                name        TEXT NOT NULL,
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -565,3 +571,35 @@ async def get_spending_summary(period: str = "all") -> dict:
         )
         income = (await cursor.fetchone())[0]
     return {"spending": spending, "income": income, "net": income - sum(spending.values())}
+
+
+# --- Device tokens (Milestone F) — revocable long-lived satellite credentials.
+# The row's presence is the revocation control: delete = revoke.
+
+async def create_device_token(id: str, name: str) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("INSERT INTO device_tokens (id, name) VALUES (?, ?)", (id, name))
+        await db.commit()
+
+
+async def list_device_tokens() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, name, created_at FROM device_tokens ORDER BY created_at DESC"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r["id"], "name": r["name"], "created_at": r["created_at"]} for r in rows]
+
+
+async def delete_device_token(id: str) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM device_tokens WHERE id = ?", (id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def device_token_exists(id: str) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute("SELECT 1 FROM device_tokens WHERE id = ?", (id,)) as cursor:
+            return await cursor.fetchone() is not None

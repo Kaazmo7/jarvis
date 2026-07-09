@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
@@ -34,20 +35,52 @@ def create_access_token(settings: Settings) -> str:
     )
 
 
-def verify_token(token: str, settings: Settings) -> str:
+def decode_token(token: str, settings: Settings) -> dict:
+    """Decode and validate a JWT (signature + expiry), returning the payload.
+    Raises 401 on any JWT error — the single decode path for both HTTP user
+    tokens and Milestone F device tokens."""
     exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or expired token",
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-        username: str | None = payload.get("sub")
-        if username is None:
-            raise exc
-        return username
+        return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
     except JWTError:
         raise exc
+
+
+def verify_token(token: str, settings: Settings) -> str:
+    payload = decode_token(token, settings)
+    username: str | None = payload.get("sub")
+    if username is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return username
+
+
+# Milestone F — a long-lived, revocable device token for headless voice
+# satellites. The jti is stored in memory.device_tokens; deleting that row
+# revokes the token (checked on the /device socket). Signed with the same
+# jwt_secret, so rotating the password (which rotates the secret) invalidates
+# all device tokens — re-mint after a rotation.
+_DEVICE_TOKEN_YEARS = 10
+
+
+def create_device_token(settings: Settings) -> tuple[str, str]:
+    """Return (jti, jwt). The caller persists the jti in memory.device_tokens."""
+    jti = secrets.token_hex(16)
+    payload = {
+        "sub": settings.jarvis_username,
+        "jti": jti,
+        "scope": "device",
+        "exp": datetime.now(timezone.utc) + timedelta(days=365 * _DEVICE_TOKEN_YEARS),
+    }
+    token = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jti, token
 
 
 async def get_current_user(

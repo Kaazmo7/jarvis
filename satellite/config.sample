@@ -1,0 +1,16 @@
+# Copy this file to `config` and fill it in (satellite.py reads ./config).
+
+# Where the Jarvis backend lives.
+#   Local test on the same LAN:   ws://localhost:8000  (or ws://<pc-ip>:8000)
+#   Over the public Cloudflare Tunnel:  wss://jarvis.m4tthew.org
+JARVIS_URL=wss://jarvis.m4tthew.org
+
+# Long-lived device token. Mint one on the PC (where you're logged in):
+#   cd backend && python manage_devices.py add "living room"
+# then paste the printed token here.
+JARVIS_DEVICE_TOKEN=
+
+# Optional — sounddevice index or name; leave blank for the system default.
+# List devices with:  python -c "import sounddevice; print(sounddevice.query_devices())"
+AUDIO_INPUT_DEVICE=
+AUDIO_OUTPUT_DEVICE=

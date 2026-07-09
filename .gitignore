@@ -5,6 +5,7 @@ credentials.json
 token.json
 *.pem
 *.key
+satellite/config
 
 # Python
 __pycache__/

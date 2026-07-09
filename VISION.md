@@ -223,6 +223,22 @@ architecture (independent validation that the approach is sound). Deferred
 until E works; likely a thin Python client reusing the same 16kHz/80ms frame
 contract the browser and the local loop already use.
 
+**Done (2026-07-09)** — `satellite/` is a standalone async Python client
+(`sounddevice` + `websockets`, no `backend/` imports) that speaks the `/device`
+protocol with capabilities `["mic","speaker"]`. Proven on the laptop against the
+running backend; a Raspberry Pi is a drop-in deploy. Two real design calls, both
+the thorough option (with the user):
+- **Auth:** a long-lived, revocable, DB-backed **device token** (not
+  password+`/auth/login`). New `memory.device_tokens` table, `auth.
+  create_device_token`/`decode_token`, `/device` socket revocation check,
+  `/devices` API, a `manage_devices.py` CLI, and a Settings → Satellites panel.
+- **Echo:** a new **`playback_done`** message — the server holds the connection
+  busy through playback (mic frames dropping) until the device reports it
+  finished, so Jarvis can't retrigger on its own voice. Coordinated change: the
+  browser (device #1) sends it too; the satellite also gates its own capture +
+  a decay tail. Timeout safety net for a client that never reports.
+See the "Voice satellites" section of CLAUDE.md.
+
 **Phone's role (not a milestone):** on iOS, hands-free-on-the-go is a Siri
 Shortcut — "Hey Siri, Jarvis" → dictate → POST to `/chat` → speak the reply,
 riding Siri's wake hardware and the existing `/auth/login` + `/chat` endpoints

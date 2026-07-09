@@ -344,12 +344,23 @@ paranoia — the risk surface is real and was accepted, not eliminated.
   `/setup/2fa/generate|enable|disable` (secret only persists after a code
   confirms it), enforced in `auth.login()` under the existing 5/min limit.
 
-### K — Conversational latency / barge-in / streaming voice
-Voice is turn-based today (wake → speak → wait → reply). Real JARVIS lets you
-interrupt, streams the reply as it generates, and feels instant. Largely
-downstream of G (the model problem), but streaming TTS + barge-in (stop
-synthesis/playback when the user starts talking) is its own chunk. Makes voice
-*feel* real rather than walkie-talkie.
+### K — Conversational latency / barge-in / streaming voice — DONE
+Voice was turn-based (wake → full reply generated → full WAV synthesized →
+played). Built the hardware-independent half (raw generation speed stays a
+G/GPU problem):
+- **Streaming TTS** — the voice paths (local_voice + the /device voice path)
+  now consume `agent.stream_chat` (the Phase 29 SSE infra), chunk tokens into
+  sentences (`voice.pop_sentences`), and synthesize/play each sentence while
+  the rest still generates — first audio ≈ time-to-first-sentence. On the wire:
+  several `speak` chunks per reply closed by `speak_done`, one `playback_done`
+  back.
+- **Wake-word barge-in** — "hey jarvis" while Jarvis is speaking stops playback
+  (`stop_playback`) and goes straight to command capture. Resolved the
+  echo-gate tension without AEC: during playback, mic frames feed ONLY the
+  wake-word model behind a higher `bargein_threshold` — Jarvis's own TTS is
+  just non-wake speech to openwakeword. Interrupted replies are saved to
+  history with an `[interrupted]` marker so memory matches what was heard.
+See CLAUDE.md's Milestone K section for the full design.
 
 ## What NOT to do
 

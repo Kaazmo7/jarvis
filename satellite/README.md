@@ -14,9 +14,14 @@ audio out.
   are auto-denied and folded into the spoken reply; ungated tools (web search,
   reminders, **Home Assistant** — "hey jarvis, turn off the lights") work
   hands-free.
-- Plays each `speak` message and reports `playback_done` so the server knows the
-  device has stopped talking — the half-duplex echo gate that stops Jarvis
-  hearing its own voice.
+- Replies stream (Milestone K): several `speak` chunks arrive per reply — one
+  per sentence, while the rest is still generating — closed by `speak_done`.
+  The satellite plays them in order and reports one `playback_done` at the end
+  so the server knows the device has stopped talking.
+- **Barge-in**: say "hey jarvis" while Jarvis is talking to interrupt — the mic
+  keeps streaming during playback, the server detects the wake phrase and sends
+  `stop_playback` (current audio stops, queued chunks are discarded), then
+  listens for your follow-up immediately.
 
 ## Setup
 

@@ -94,6 +94,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     "local_voice_enabled": _FieldMeta(restart_required=True),
     "audio_input_device": _FieldMeta(restart_required=True),
     "audio_output_device": _FieldMeta(restart_required=True),
+    # Barge-in — read per-frame via get_settings(), no restart needed
+    "bargein_enabled": _FieldMeta(),
+    "bargein_threshold": _FieldMeta(),
     # CORS middleware is configured at import time
     "cors_origins": _FieldMeta(restart_required=True),
 }

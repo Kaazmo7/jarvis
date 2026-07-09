@@ -116,6 +116,8 @@ const SECTIONS: SectionDef[] = [
       { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },
       { name: "audio_input_device", label: "Audio input device (index or name, blank = default)", kind: "text" },
       { name: "audio_output_device", label: "Audio output device (index or name, blank = default)", kind: "text" },
+      { name: "bargein_enabled", label: "Barge-in (say 'hey jarvis' to interrupt a reply)", kind: "checkbox" },
+      { name: "bargein_threshold", label: "Barge-in wake threshold (above the wake word threshold)", kind: "text" },
     ],
   },
   {

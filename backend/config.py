@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     audio_input_device: str = ""   # sounddevice index (digit) or name; "" = default
     audio_output_device: str = ""
 
+    # Milestone K — wake-word barge-in: "hey jarvis" while Jarvis is speaking
+    # stops playback and listens. Threshold sits above wakeword_threshold
+    # because playback echo feeds the model during the barge-in window.
+    bargein_enabled: bool = True
+    bargein_threshold: float = 0.75
+
 
 @lru_cache
 def get_settings() -> Settings:

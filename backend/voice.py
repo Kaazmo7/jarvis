@@ -1,5 +1,6 @@
 import asyncio
 import io
+import re
 import sys
 import tempfile
 import wave
@@ -118,3 +119,26 @@ async def transcribe_pcm(pcm_bytes: bytes) -> str:
 
 async def synthesize(text: str) -> bytes:
     return await asyncio.to_thread(_synthesize_sync, text)
+
+
+# Milestone K — streaming TTS. Pure text helper: split complete sentences off
+# the front of a growing token buffer so each can be synthesized/played while
+# the rest of the reply is still generating. Only split where a terminator is
+# followed by whitespace — a terminator at the buffer's end may be mid-number
+# or mid-abbreviation with more tokens coming (the caller flushes the remainder
+# when the stream ends). The minimum length keeps "Dr." / "1." / one-word
+# fragments from producing choppy synth calls; short sentences merge into the
+# next one.
+_SENTENCE_MIN_CHARS = 25
+_SENTENCE_END = re.compile(r"[.!?…][\"')\]]*\s")
+
+
+def pop_sentences(buffer: str) -> tuple[list[str], str]:
+    sentences: list[str] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(buffer):
+        piece = buffer[start:match.end()].strip()
+        if len(piece) >= _SENTENCE_MIN_CHARS:
+            sentences.append(piece)
+            start = match.end()
+    return sentences, buffer[start:]

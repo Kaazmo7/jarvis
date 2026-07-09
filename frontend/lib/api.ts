@@ -274,3 +274,33 @@ export async function connectSpotify(token: string): Promise<void> {
   }
 }
 
+// Milestone F — voice-satellite device tokens.
+export type SatelliteDevice = { id: string; name: string; created_at: string };
+
+export async function listDevices(token: string): Promise<SatelliteDevice[]> {
+  return (await getAuthed("/devices", token)).json();
+}
+
+export async function createDevice(
+  name: string,
+  token: string
+): Promise<{ id: string; name: string; token: string }> {
+  const res = await fetch(`${apiBase()}/devices`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to create device");
+  return res.json();
+}
+
+export async function revokeDevice(id: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/devices/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to revoke device");
+}
+

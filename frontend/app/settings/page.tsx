@@ -5,14 +5,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   connectSpotify,
+  createDevice,
   getInstallStatus,
   getSetupConfig,
   getSetupStatus,
+  listDevices,
   login,
   putSetupConfig,
+  revokeDevice,
   secureCredentials,
   startInstall,
   type InstallJob,
+  type SatelliteDevice,
   type SetupField,
   type SetupStatus,
 } from "@/lib/api";
@@ -157,6 +161,10 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [securing, setSecuring] = useState(false);
   const [secureNote, setSecureNote] = useState("");
+  const [devices, setDevices] = useState<SatelliteDevice[]>([]);
+  const [newDeviceName, setNewDeviceName] = useState("");
+  const [creatingDevice, setCreatingDevice] = useState(false);
+  const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -175,6 +183,7 @@ export default function SettingsPage() {
     getSetupStatus(token).then(setStatus).catch(() => setError("Failed to load settings"));
     getSetupConfig(token).then(setConfig).catch(() => setError("Failed to load settings"));
     getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
+    listDevices(token).then(setDevices).catch(() => {});
   }, [token]);
 
   // Poll install jobs every 2s only while one is running.
@@ -290,6 +299,34 @@ export default function SettingsPage() {
       }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to start Spotify connect");
+    }
+  }
+
+  async function handleCreateDevice() {
+    if (!token || !newDeviceName.trim()) return;
+    setCreatingDevice(true);
+    setError("");
+    try {
+      const created = await createDevice(newDeviceName.trim(), token);
+      setMintedToken(created);
+      setNewDeviceName("");
+      setDevices(await listDevices(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to add satellite");
+    } finally {
+      setCreatingDevice(false);
+    }
+  }
+
+  async function handleRevokeDevice(id: string) {
+    if (!token) return;
+    setError("");
+    try {
+      await revokeDevice(id, token);
+      if (mintedToken?.id === id) setMintedToken(null);
+      setDevices(await listDevices(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to revoke satellite");
     }
   }
 
@@ -509,6 +546,62 @@ export default function SettingsPage() {
                 </div>
               );
             })}
+          </div>
+        </section>
+
+        {/* Voice satellites (Milestone F) */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Satellites</h2>
+          <p className="text-[10px] text-cyan-700">
+            Mint a token for a voice satellite (a Raspberry Pi running the client in{" "}
+            <span className="text-cyan-500">satellite/</span>). Paste it into that device&apos;s
+            config as JARVIS_DEVICE_TOKEN. The token is shown once.
+          </p>
+          <div className="flex items-center gap-3">
+            <input
+              type="text"
+              placeholder="Satellite name (e.g. living room)"
+              value={newDeviceName}
+              onChange={(e) => setNewDeviceName(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <button
+              onClick={handleCreateDevice}
+              disabled={creatingDevice || !newDeviceName.trim()}
+              className={BUTTON_CLASS}
+            >
+              {creatingDevice ? "Adding..." : "Add"}
+            </button>
+          </div>
+          {mintedToken && (
+            <div className="border border-cyan-400/50 rounded-sm p-3 space-y-1.5">
+              <p className="text-[10px] text-cyan-400 uppercase tracking-wider">
+                Token for {mintedToken.name} — copy it now, it won&apos;t be shown again
+              </p>
+              <code className="block break-all text-[11px] text-cyan-200 bg-cyan-950/40 rounded-sm px-2 py-1.5">
+                {mintedToken.token}
+              </code>
+            </div>
+          )}
+          <div className="space-y-2">
+            {devices.length === 0 ? (
+              <p className="text-[10px] text-cyan-800">No satellites yet.</p>
+            ) : (
+              devices.map((d) => (
+                <div
+                  key={d.id}
+                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                >
+                  <span className="text-xs text-cyan-100">
+                    {d.name}
+                    <span className="text-[10px] text-cyan-800"> · {d.created_at}</span>
+                  </span>
+                  <button onClick={() => handleRevokeDevice(d.id)} className={BUTTON_CLASS}>
+                    Revoke
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </section>
       </div>

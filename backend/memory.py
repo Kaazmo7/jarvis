@@ -12,6 +12,30 @@ def _db_path() -> Path:
 
 _MEMORY_MD_PATH = Path(__file__).parent / "memory.md"
 
+# Milestone I — scheduled DB backups.
+_BACKUP_TS_FORMAT = "jarvis-%Y%m%d-%H%M%S.db"
+
+
+def resolve_backup_dir(settings) -> Path:
+    """Single source of truth for where snapshots live — used by both the
+    lifespan loop and the manage_backups.py CLI so they never drift."""
+    return Path(settings.backup_dir) if settings.backup_dir else Path(__file__).parent / "backups"
+
+
+async def backup_db(backup_dir: Path, keep: int) -> Path:
+    """Write a consistent, compacted snapshot of the live DB via VACUUM INTO
+    (no torn-file risk, unlike a plain copy) and prune all but the newest
+    `keep` snapshots. Returns the snapshot path."""
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    dest = backup_dir / datetime.now().strftime(_BACKUP_TS_FORMAT)
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("VACUUM INTO ?", (str(dest),))
+    # Timestamped names sort chronologically — drop everything before the tail.
+    snaps = sorted(backup_dir.glob("jarvis-*.db"))
+    for old in snaps[:-keep]:
+        old.unlink()
+    return dest
+
 
 async def init_db() -> None:
     async with aiosqlite.connect(_db_path()) as db:

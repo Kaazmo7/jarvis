@@ -98,6 +98,13 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Backups",
+    fields: [
+      { name: "backup_enabled", label: "Scheduled DB backups (on startup + daily)", kind: "checkbox" },
+      { name: "backup_dir", label: "Backup folder (blank = backend/backups; use a synced folder for offsite)", kind: "text" },
+    ],
+  },
+  {
     title: "Native voice",
     fields: [
       { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },

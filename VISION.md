@@ -305,6 +305,16 @@ reminders, finance). There is no backup — one corruption loses everything. A
 small milestone: scheduled DB backup / export (a lifespan task like
 `_briefing_loop`, or a snapshot-on-write). Low glamour, genuinely important.
 
+**Done (2026-07-09)** — `memory.backup_db()` takes a consistent `VACUUM INTO`
+snapshot (no torn-file risk); `main._backup_loop()` runs it on startup + every
+24h, keeping the newest 7 timestamped copies in `backend/backups/` (gitignored,
+`BACKUP_DIR`-overridable to a synced folder for offsite). **On by default**
+(`BACKUP_ENABLED`) — a deliberate break from the OFF loop precedent, since it's
+insurance you always want. `manage_backups.py` CLI (`backup`/`list`/`restore`)
+mirrors `manage_devices.py`. Snapshot-on-write was rejected (would reintroduce
+the hot-path write Phase 28 removed). See the "Memory durability / backup"
+section of CLAUDE.md.
+
 ### J — Security hardening of the now-public backend
 Milestone C made an informed trade: the JWT password is the only gate in front
 of a shell-capable backend on a public URL. Fine to ship; worth revisiting as

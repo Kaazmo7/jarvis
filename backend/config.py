@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # Memory
     db_path: str = "jarvis.db"
 
+    # Milestone I — scheduled DB backup (ON by default — insurance)
+    backup_enabled: bool = True
+    backup_dir: str = ""   # "" = backend/backups/; set to a synced folder for offsite
+
     # Email (Phase 2)
     gmail_email: str = ""
     gmail_app_password: str = ""

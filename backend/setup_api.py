@@ -73,6 +73,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     "image_gen_model": _FieldMeta(),
     # Autonomous tasks
     "task_timeout_seconds": _FieldMeta(),
+    # Backups — the loop is created (or not) in lifespan, dir read at startup
+    "backup_enabled": _FieldMeta(restart_required=True),
+    "backup_dir": _FieldMeta(restart_required=True),
     # Briefings — scheduler task is created (or not) in lifespan
     "briefing_enabled": _FieldMeta(restart_required=True),
     "briefing_time": _FieldMeta(restart_required=True),

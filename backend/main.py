@@ -101,6 +101,25 @@ async def _briefing_loop() -> None:
             print(f"WARNING: briefing generation failed: {e}")
 
 
+_BACKUP_INTERVAL_SECONDS = 24 * 3600
+_BACKUP_KEEP = 7
+
+
+async def _backup_loop() -> None:
+    """Milestone I — consistent DB snapshot on startup then every 24h, keeping
+    the last _BACKUP_KEEP. VACUUM INTO, no torn-file risk. On by default."""
+    while True:
+        try:
+            settings = get_settings()
+            await memory.backup_db(memory.resolve_backup_dir(settings), _BACKUP_KEEP)
+            await asyncio.sleep(_BACKUP_INTERVAL_SECONDS)
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            print(f"WARNING: DB backup failed: {e}")
+            await asyncio.sleep(3600)  # back off, retry in an hour
+
+
 # How far a conditional reminder is pushed back when its condition isn't true
 # yet — re-evaluating an LLM call on every 30s tick would be wasteful.
 _CONDITION_RECHECK_SECONDS = 300
@@ -208,6 +227,9 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(local_voice.run(DEFAULT_SESSION_ID))
         if settings.local_voice_enabled else None
     )
+    app.state.backup_loop = (
+        asyncio.create_task(_backup_loop()) if settings.backup_enabled else None
+    )
 
     yield
 
@@ -216,6 +238,8 @@ async def lifespan(app: FastAPI):
         monitors.append(app.state.briefing_scheduler)
     if app.state.local_voice is not None:
         monitors.append(app.state.local_voice)
+    if app.state.backup_loop is not None:
+        monitors.append(app.state.backup_loop)
     for monitor in monitors:
         monitor.cancel()
         try:

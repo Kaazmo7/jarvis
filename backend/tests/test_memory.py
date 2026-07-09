@@ -1,3 +1,5 @@
+import sqlite3
+
 import memory
 
 
@@ -56,6 +58,32 @@ async def test_summary_round_trip_and_cursor():
     await memory.save_summary("s1", "User likes blue.", 5)
     assert await memory.get_summary("s1") == "User likes blue."
     assert await memory.get_summary_cursor("s1") == 5
+
+
+async def test_backup_db_creates_readable_snapshot(tmp_path):
+    await memory.save_fact("k", "v")
+    dest = await memory.backup_db(tmp_path / "backups", keep=7)
+    assert dest.exists()
+    conn = sqlite3.connect(dest)
+    try:
+        rows = conn.execute("SELECT value FROM facts WHERE key = 'k'").fetchall()
+    finally:
+        conn.close()
+    assert rows == [("v",)]
+
+
+async def test_backup_db_retention_keeps_newest(tmp_path):
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    # Pre-seed older snapshots with distinct, older timestamps.
+    for i in range(9):
+        (backup_dir / f"jarvis-20200101-0000{i:02d}.db").write_bytes(b"old")
+    dest = await memory.backup_db(backup_dir, keep=3)
+    remaining = sorted(backup_dir.glob("jarvis-*.db"))
+    assert len(remaining) == 3
+    # The fresh snapshot (today's date) is newest, so it survives the prune.
+    assert dest in remaining
+    assert remaining[-1] == dest
 
 
 async def test_save_summary_upsert_overwrites():

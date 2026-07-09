@@ -7,6 +7,7 @@ import pytest
 import agent
 import config
 import local_voice
+import main
 import memory
 
 
@@ -85,6 +86,19 @@ def no_local_voice(monkeypatch):
         return
 
     monkeypatch.setattr(local_voice, "run", _noop)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def no_backup_loop(monkeypatch):
+    """lifespan starts _backup_loop() under the real (unpatched) settings — same
+    leak as local_voice above — so under TestClient it would snapshot the real
+    jarvis.db into backend/backups/. Replace the loop with a no-op so tests never
+    touch real files. (memory.backup_db itself stays real for its direct tests.)"""
+    async def _noop():
+        return
+
+    monkeypatch.setattr(main, "_backup_loop", _noop)
     yield
 
 

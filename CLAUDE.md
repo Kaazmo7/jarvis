@@ -444,6 +444,22 @@ Dumb ears/mouths in every room, one brain. A satellite is a thin standalone clie
 
 ---
 
+## Memory durability / backup (VISION.md Milestone I)
+
+The entire relationship with Jarvis lives in **one SQLite file** (`backend/jarvis.db` — facts, rolling summary, conversation history, reminders, tasks, notes, contacts, transactions, task results, device tokens). This adds scheduled, consistent snapshots so one corruption or bad disk doesn't lose everything. No new broker/ORM (per VISION's "What NOT to do") — a lifespan task + stdlib, mirroring `_briefing_loop`/`local_voice`.
+
+**Mechanism — `VACUUM INTO`** (`memory.backup_db()`): one SQL statement over an `aiosqlite` connection produces a consistent, compacted copy — no torn-file risk (the DB uses the default rollback journal, so a plain `shutil.copy` could capture a half-written file). Verified `VACUUM INTO ?` parameter binding works on the bundled SQLite (3.49.1). `resolve_backup_dir(settings)` is the single source of truth for the snapshot location, shared by the loop and the CLI so they never drift.
+
+**Cadence/retention — `main._backup_loop()`**: snapshot on startup **and** every 24h (`_BACKUP_INTERVAL_SECONDS`), keeping the newest `_BACKUP_KEEP = 7` (timestamped `jarvis-YYYYMMDD-HHMMSS.db`, pruned by sorted-name — second-resolution timestamps never collide, and `VACUUM INTO` errors on an existing dest). Both are module constants, not settings — config surface stays minimal.
+
+**Default ON** — a deliberate break from the OFF precedent of every prior loop (`briefing`/`local_voice`): it's the one loop where OFF defeats the point, has no external dependency, and is one VACUUM of a sub-MB file per day. Toggleable via `BACKUP_ENABLED`; `BACKUP_DIR` (blank = `backend/backups/`, gitignored) can point at a OneDrive/Dropbox-synced folder for the cheapest **offsite** copy — a local-only backup dies with the disk. Both are `_FIELDS` entries (`restart_required` — the loop and dir are only read at startup) with a "Backups" section in Settings.
+
+**Restore — `backend/manage_backups.py`** (mirrors `manage_devices.py`, talks to the DB/filesystem directly, no running backend needed): `backup` (on-demand snapshot), `list`, `restore <name>` (saves the current DB to `jarvis.db.pre-restore` first, then copies the snapshot over `jarvis.db` — stop the backend first, restart after).
+
+**Test-isolation note:** `main`'s lifespan starts `_backup_loop()` under the **real, unpatched** settings (`main` captured `get_settings` at import — the same leak `no_local_voice` addresses), so under TestClient it would snapshot the real DB into `backend/backups/`. A `no_backup_loop` autouse fixture in `tests/conftest.py` replaces `main._backup_loop` (not `memory.backup_db`, which `test_memory.py` calls directly) with a no-op. `test_memory.py` covers `backup_db` (readable-snapshot round-trip + retention pruning); no test for the CLI or the loop timing (same convention as `manage_devices.py`/`_briefing_loop`).
+
+---
+
 ## Behavioral guidelines
 
 These apply across all work in this repo. They bias toward caution over speed — use judgment on trivial tasks.

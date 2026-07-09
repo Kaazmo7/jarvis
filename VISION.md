@@ -248,6 +248,19 @@ privacy-sensitive ones — the `LLM_PROVIDER` abstraction already makes the swap
 one config change; routing per-turn is the new part). Unblocks more than any new
 feature. **Do this before F.**
 
+**Done (2026-07-08)** — decided **fully local, no cloud routing**; the desktop's
+coming **RTX 3060** is the latency fix (hardware — an 8B/14B runs in seconds on
+GPU, code unchanged, `OLLAMA_MODEL` a one-line swap). Built only the portable
+half a GPU doesn't fix: **tool-selection reliability**. Every turn was offering
+all ~65 tools; now `agent._select_tools` offers a `_CORE_TOOLS` set (incl.
+`run_task`, per the user) plus only the `_TOOL_GROUPS` whose keywords hit the
+recent messages (`_gate_text` = current + last 2 user turns, so follow-ups stay
+warm). Whole-token matching avoids false positives; overlapping web-vs-local
+descriptions sharpened. Generic turn 65→8 tools offered. No tool *merging*, no
+per-turn cloud routing (scope choice). `tests/test_tool_selection.py` (9 tests,
+model-free). See the "Model / latency strategy" section of CLAUDE.md; target
+model for the 3060 documented there.
+
 ### H — Smart-home control (the iconic JARVIS capability that's missing)
 "Turn off the lights," "set the thermostat." A **Home Assistant** integration as
 a new tool tier (same pattern as Spotify/Discord/GitHub: creds in Settings, tool

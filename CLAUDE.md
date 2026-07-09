@@ -390,6 +390,24 @@ Off by default behind **`LOCAL_VOICE_ENABLED`**; `run(session_id)` is started/ca
 
 **Accepted decisions:** approval-gated tools are denied and folded into the spoken reply (no display to ask on — the same speaker-only pattern as `device.py._deliver`). `sounddevice` is **lazy-imported inside `run()`** so a missing/broken PortAudio native lib can't break backend startup or `import local_voice`; any open failure prints a WARNING and exits the task quietly (backend keeps running — the briefing/radicale precedent). **Mutual exclusion is documented, not enforced:** one process-global openwakeword model means the local ear and a browser always-listen session would corrupt each other's detection — don't run both (local ear is the default; the browser toggle is for when you're at the screen). No test file — audio-hardware/thread-heavy code is out of pytest scope, same as `voice.py` (114-test suite stays green after the new import + config fields).
 
+## Model / latency strategy (VISION.md Milestone G)
+
+**Decision (2026-07-08, with the user):** stay **fully local** — no cloud/API routing. The desktop will get an **RTX 3060** (exact VRAM TBD), so the *latency* half of the constraint (one tool round ≈ 221s on the dev laptop's CPU) is a hardware fix, not a code one: an 8B/14B on a 3060 runs in seconds, and the code is identical (only `OLLAMA_MODEL` changes — a one-line swap when the card lands). This milestone therefore builds only the **portable, hardware-independent half: tool-selection reliability**, which a bigger GPU does *not* fix on its own.
+
+**The problem it fixes:** every chat turn offered the model **all ~65 tool schemas** (`_TOOLS`), with heavily-overlapping descriptions — the root of the recurring "called `web_search` 3× instead of `read_page`" failure every tool-adding phase hit. A small local model can't reliably pick one of 65.
+
+**Context-gated tool exposure** (`agent.py`, no new deps, no extra model round): a `_CORE_TOOLS` set (always offered: `web_search`, `read_page`, `save_fact`/`forget_fact`, the three reminder tools, and `run_task` — compound goals have no reliable keyword, so it stays core per the user) plus `_TOOL_GROUPS` (18 groups: email, calendar, tasks, notes, contacts, files, browser, documents, weather, spotify, github, finance, discord, system, screen, clipboard, image). `_select_tools(text)` returns core + any group whose keywords hit `text`; single-word keywords match **whole tokens** (via `re.findall(r"[a-z0-9']+", ...)` — so "art" never fires on "start", "pr" never on "prepare"), multi-word keywords match as a substring. Wired into `chat()` and `stream_chat()` where `kwargs["tools"] = _TOOLS` used to be — `_TOOLS` stays the source of truth the groups index into. Measured effect: a generic turn drops **65 → 8** tools offered, email → 12, files+docs → 16.
+
+**`_gate_text(message, history)`** scans the current message **plus the last two user messages** from history (already loaded), so a follow-up ("reply to it" after an email turn) keeps the prior group's tools warm without any new state.
+
+**Also:** sharpened the confusable descriptions in the web-vs-local cluster (`web_search` / `read_page` / `search_files`) so the model can tell "the internet" from "one URL" from "the user's local files".
+
+**Accepted limitation:** keyword gating can miss a badly-phrased domain request; the always-on core (`web_search`/`read_page`) is the safety net and keyword lists are deliberately generous. This is a heuristic, matching the no-vector-store precedent. **Deliberately not done** (per the user's scope choice): no tool *merging* (the 7 `list_*` etc. stay separate), no cloud/API per-turn routing, no default `OLLAMA_MODEL` change. `run_task`'s autonomous sub-agent (`_run_autonomous_task`) still gets its own ungated subset — gating is the interactive chat path only.
+
+**Tests:** `tests/test_tool_selection.py` (9 tests, pure-function — no model/DB) covers registry integrity (every tool in exactly one bucket, no orphans/typos), core-only for generic queries, per-group gating, whole-word false-positive guards, multi-word matching, and the warm-window follow-up. Full suite green.
+
+**Target-model guidance for the 3060** (set `OLLAMA_MODEL` when the card is in hand): 12GB → `qwen2.5:14b-instruct` (Q4, ~9GB, strongest local tool-caller that fits) or `qwen2.5:7b-instruct` with headroom; 8GB → `qwen2.5:7b-instruct` / `llama3.1:8b` fully on GPU. A 14B spilling to CPU on an 8GB card would erase the speed win.
+
 ---
 
 ## Behavioral guidelines

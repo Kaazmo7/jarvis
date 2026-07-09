@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -123,7 +124,12 @@ _TOOLS = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "Search the web for current information, news, or facts.",
+            "description": (
+                "Search the public internet for current information, news, or facts you don't "
+                "already know. Returns short result snippets only. For the full text of one "
+                "specific URL use read_page instead; to search the user's own local files use "
+                "search_files instead."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -138,9 +144,10 @@ _TOOLS = [
         "function": {
             "name": "read_page",
             "description": (
-                "Fetch a specific URL and return its readable text content. Use this when the "
+                "Fetch one specific web URL and return its readable text content. Use this when the "
                 "user gives you a URL or asks you to read a specific page — web_search only "
-                "returns short snippets, not full page content."
+                "returns short snippets, not full page content. For a local file on disk use "
+                "read_document, not this."
             ),
             "parameters": {
                 "type": "object",
@@ -181,9 +188,9 @@ _TOOLS = [
         "function": {
             "name": "search_files",
             "description": (
-                "Search the content of local text files for a keyword or phrase. "
-                "Returns matching file paths and line snippets. "
-                "directory defaults to the configured search root if omitted."
+                "Search the content of the user's LOCAL files on this computer for a keyword or "
+                "phrase (not the internet — use web_search for that). Returns matching file paths "
+                "and line snippets. directory defaults to the configured search root if omitted."
             ),
             "parameters": {
                 "type": "object",
@@ -1033,6 +1040,135 @@ _TOOLS = [
     },
 ]
 
+# --- Context-gated tool exposure (Milestone G) --------------------------------
+# A local 8B/14B model handed all ~65 tool schemas every turn picks the wrong one
+# (the recurring "called web_search 3x instead of read_page" failure). Instead we
+# offer a small always-on core plus only the tool groups whose keywords appear in
+# the recent conversation, so the model chooses from a handful, not dozens.
+# Latency is the GPU's job; this is purely about tool-selection reliability.
+
+# Always offered — general-purpose tools that any turn might need without a
+# domain keyword to signal them. run_task lives here because compound goals
+# ("research X, then save a note") have no reliable keyword.
+_CORE_TOOLS = {
+    "web_search", "read_page",
+    "save_fact", "forget_fact",
+    "create_reminder", "list_reminders", "cancel_reminder",
+    "run_task",
+}
+
+# group name -> (tool names, trigger keywords). Single-word keywords match whole
+# tokens (so "art" never fires on "start"); multi-word keywords match as a
+# substring of the lowercased text.
+_TOOL_GROUPS: dict[str, dict] = {
+    "weather": {
+        "tools": {"get_weather"},
+        "keywords": {"weather", "forecast", "temperature", "rain", "raining", "snow",
+                     "sunny", "cold", "hot", "humid", "wind", "windy", "umbrella"},
+    },
+    "documents": {
+        "tools": {"search_files", "read_document"},
+        "keywords": {"document", "documents", "pdf", "pdfs", "search files", "find in",
+                     "my files", "my notes file", "spreadsheet", "csv"},
+    },
+    "files": {
+        "tools": {"read_file", "write_file", "list_dir", "open_app", "run_code", "run_shell"},
+        "keywords": {"file", "files", "folder", "directory", "path", "write", "save to",
+                     "run", "execute", "script", "code", "shell", "command", "powershell",
+                     "terminal", "launch", "open app"},
+    },
+    "browser": {
+        "tools": {"browser_navigate", "browser_click", "browser_fill", "browser_submit",
+                  "browser_get_text", "browser_close"},
+        "keywords": {"browser", "click", "navigate", "website", "web page", "webpage",
+                     "form", "submit", "fill in", "fill out", "playwright"},
+    },
+    "email": {
+        "tools": {"list_inbox", "read_email", "draft_email", "send_email"},
+        "keywords": {"email", "emails", "inbox", "gmail", "mail", "e-mail"},
+    },
+    "calendar": {
+        "tools": {"create_event", "list_events", "cancel_event"},
+        "keywords": {"calendar", "event", "events", "meeting", "meetings", "appointment",
+                     "schedule", "scheduled"},
+    },
+    "tasks": {
+        "tools": {"create_task", "list_tasks", "complete_task", "delete_task"},
+        "keywords": {"task", "tasks", "todo", "todos", "to-do", "to do list", "checklist"},
+    },
+    "notes": {
+        "tools": {"create_note", "list_notes", "read_note", "delete_note"},
+        "keywords": {"note", "notes"},
+    },
+    "contacts": {
+        "tools": {"create_contact", "list_contacts", "get_contact", "update_contact",
+                  "delete_contact"},
+        "keywords": {"contact", "contacts", "phone number", "address book", "someone's email"},
+    },
+    "screen": {
+        "tools": {"watch_screen", "clear_screen_watch", "screenshot"},
+        "keywords": {"screen", "screenshot", "watch the screen", "on my screen", "capture"},
+    },
+    "system": {
+        "tools": {"get_system_stats", "watch_system", "clear_system_watch"},
+        "keywords": {"cpu", "ram", "disk", "memory usage", "system stats", "processes",
+                     "performance"},
+    },
+    "finance": {
+        "tools": {"import_transactions", "get_spending_summary", "list_transactions"},
+        "keywords": {"transaction", "transactions", "spending", "finance", "bank", "budget",
+                     "expense", "expenses", "spent"},
+    },
+    "discord": {
+        "tools": {"discord_send"},
+        "keywords": {"discord"},
+    },
+    "image": {
+        "tools": {"generate_image"},
+        "keywords": {"draw", "image", "picture", "art", "illustration", "paint", "render",
+                     "generate an image"},
+    },
+    "spotify": {
+        "tools": {"spotify_play", "spotify_pause", "spotify_next", "spotify_volume",
+                  "spotify_now_playing"},
+        "keywords": {"spotify", "music", "song", "songs", "play", "playing", "pause", "skip",
+                     "track", "volume", "artist", "album"},
+    },
+    "github": {
+        "tools": {"github_list_prs", "github_get_pr", "github_list_issues", "github_create_issue"},
+        "keywords": {"github", "pull request", "pr", "prs", "issue", "issues", "repo",
+                     "repository"},
+    },
+    "clipboard": {
+        "tools": {"get_clipboard", "set_clipboard"},
+        "keywords": {"clipboard", "copy", "copied", "paste"},
+    },
+}
+
+def _gate_text(message: str, history: list[dict]) -> str:
+    """Current message plus the last couple of user messages — the window
+    keyword-gating scans, so a follow-up ('reply to it') keeps the group its
+    setup turn triggered."""
+    prior = [m["content"] for m in history
+             if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    return " ".join(prior[-2:] + [message])
+
+
+def _select_tools(text: str) -> list[dict]:
+    """Return the core tools plus any group whose keywords appear in `text`.
+    Preserves _TOOLS order. `text` is the current message plus recent user
+    messages, so follow-ups ('reply to it') keep the prior group's tools."""
+    lowered = text.lower()
+    words = set(re.findall(r"[a-z0-9']+", lowered))
+    selected = set(_CORE_TOOLS)
+    for spec in _TOOL_GROUPS.values():
+        for kw in spec["keywords"]:
+            hit = kw in lowered if re.search(r"[^a-z0-9']", kw) else kw in words
+            if hit:
+                selected |= spec["tools"]
+                break
+    return [t for t in _TOOLS if t["function"]["name"] in selected]
+
 
 @dataclass
 class _StreamedFunction:
@@ -1844,7 +1980,7 @@ async def stream_chat(message: str, session_id: str, image_b64: str | None = Non
         "messages": messages,
     }
     if not image_b64:
-        kwargs["tools"] = _TOOLS
+        kwargs["tools"] = _select_tools(_gate_text(message, history))
         kwargs["tool_choice"] = "auto"
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
@@ -1886,7 +2022,7 @@ async def chat(message: str, session_id: str, image_b64: str | None = None) -> C
     # turns are vision-only for now; revisit once a stronger model makes this
     # combination reliable (same reasoning _maybe_summarize already applies).
     if not image_b64:
-        kwargs["tools"] = _TOOLS
+        kwargs["tools"] = _select_tools(_gate_text(message, history))
         kwargs["tool_choice"] = "auto"
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url

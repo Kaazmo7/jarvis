@@ -6,6 +6,7 @@ import pytest
 
 import agent
 import config
+import local_voice
 import memory
 
 
@@ -71,6 +72,20 @@ async def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "get_settings", lambda: test_settings)
     await memory.init_db()
     yield test_settings
+
+
+@pytest.fixture(autouse=True)
+def no_local_voice(monkeypatch):
+    """main.py's lifespan starts local_voice.run() when LOCAL_VOICE_ENABLED is
+    set in the real .env (main captured the unpatched get_settings at import, so
+    isolated_db can't turn it off). That opens the real microphone and shares the
+    process-global wake-word model — under TestClient it hangs the suite. Replace
+    the loop with a no-op so tests never touch audio hardware."""
+    async def _noop(*args, **kwargs):
+        return
+
+    monkeypatch.setattr(local_voice, "run", _noop)
+    yield
 
 
 @pytest.fixture(autouse=True)

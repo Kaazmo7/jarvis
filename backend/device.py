@@ -14,16 +14,24 @@ same as the old /voice/listen):
             {"type": "text", "text": ...} — typed input for dumb devices
             {"type": "approval_response", "id": ..., "approved": bool}
             {"type": "playback_done"} — a speaker device reports it finished
-                playing the last "speak" audio. The server holds the connection
-                busy (dropping mic frames) from when it sends "speak" until this
-                arrives, so the device's own TTS can't retrigger the wake word
-                (the half-duplex echo gate — Milestone F).
+                playing ALL received "speak" audio (sent once, after it has
+                seen "speak_done" and its queue is empty). The server holds the
+                connection busy from when it sends audio until this arrives —
+                but during that window mic frames feed the wake-word model for
+                barge-in (Milestone K) instead of being dropped outright.
             (image_frame and button are reserved for later milestones — until
             then they fall through to the unknown-type error like anything else)
 
   outbound: {"type": "state", "value": "listening"|"awake"|"processing"} — mic devices
             {"type": "display", "role": "user"|"jarvis", "text", "tools_used", "images"}
-            {"type": "speak", "audio_b64": <base64 WAV>} — speaker devices
+            {"type": "speak", "audio_b64": <base64 WAV>} — speaker devices.
+                Milestone K: may arrive several times per reply (one chunk per
+                sentence, streamed as the reply generates); play them in order.
+            {"type": "speak_done"} — no more speak chunks are coming for this
+                reply; reply with playback_done once everything has played.
+            {"type": "stop_playback"} — barge-in: the user said the wake phrase
+                mid-reply. Stop current audio, discard queued chunks, do NOT
+                send playback_done; a "state": "awake" follows.
             {"type": "approval", "id", "description"} — display devices
             {"type": "reminder"|"briefing"|"task_result", ...} — events.py
                 deliverables passed through unchanged (display devices only:
@@ -40,6 +48,7 @@ import numpy as np
 
 import agent
 import events
+import memory
 import voice
 from config import get_settings
 from ratelimit import came_via_tunnel
@@ -73,6 +82,11 @@ class DeviceConnection:
         self.awaiting_playback = False
         self.playback_epoch = 0
         self.playback_guard: asyncio.Task | None = None
+        # Milestone K — streaming TTS + barge-in
+        self.speaking = False  # speak chunks outstanding at the device (the barge-in window)
+        self.interrupted = False  # barge-in landed — abort any further speak sends
+        self.spoken: list[str] = []  # sentences sent this delivery (for the interrupt save)
+        self.stream_saved = True  # the agent already wrote the reply to memory
         # wake-word machine (lifted from the old /voice/listen endpoint).
         # voice.predict_wakeword wraps ONE process-global openwakeword model
         # with internal streaming state — two simultaneously-streaming mic
@@ -154,14 +168,22 @@ async def _handle_audio(conn: DeviceConnection, chunk: bytes, session_id: str) -
         await conn.send_json({"type": "error", "message": "binary audio requires the mic capability"})
         await conn.ws.close(code=1002)
         return False
-    if conn.busy:
-        # A chat is in flight (minutes on local CPU) — keep draining the
-        # socket but never queue stale audio behind it.
-        return True
     samples = np.frombuffer(chunk, dtype=np.int16)
     if len(samples) == 0:
         return True
     settings = get_settings()
+    if conn.busy:
+        # A chat is in flight (minutes on local CPU) — keep draining the
+        # socket but never queue stale audio behind it. Exception (Milestone K
+        # barge-in): while a reply is audibly playing, frames feed the
+        # wake-word model so "hey jarvis" can interrupt.
+        if (
+            conn.speaking
+            and settings.bargein_enabled
+            and voice.predict_wakeword(samples) > settings.bargein_threshold
+        ):
+            await _barge_in(conn, session_id)
+        return True
 
     if conn.mode == "listening":
         if voice.predict_wakeword(samples) > settings.wakeword_threshold:
@@ -222,6 +244,7 @@ async def _handle_json(conn: DeviceConnection, raw: str, session_id: str) -> Non
             await conn.send_json({"type": "error", "message": "no playback is awaiting"})
             return
         conn.awaiting_playback = False
+        conn.speaking = False
         voice.reset_wakeword()  # wipe any streaming state before listening resumes
         await _set_idle(conn)
         return
@@ -238,7 +261,9 @@ async def _process_command(conn: DeviceConnection, pcm: bytes, session_id: str) 
             # /voice/listen: silently go back to listening.
             await _set_idle(conn)
             return
-        await _run_chat(conn, text, session_id)
+        await _run_chat_streaming(conn, text, session_id)
+    except asyncio.CancelledError:
+        raise  # barge-in — _barge_in already restored the connection state
     except Exception as e:
         await _fail(conn, e)
 
@@ -261,13 +286,125 @@ async def _resume_approval(conn: DeviceConnection, approval_id: str, approved: b
 
 
 async def _run_chat(conn: DeviceConnection, text: str, session_id: str) -> None:
+    conn.interrupted = False
     if conn.has("display"):
         await conn.send_json({"type": "display", "role": "user", "text": text})
     result = await agent.chat(text, session_id, remote=conn.remote, origin="device")
     await _deliver(conn, result)
 
 
-async def _deliver(conn: DeviceConnection, result: agent.ChatResult) -> None:
+async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str) -> None:
+    """Milestone K — the voice path streams the reply: tokens are chunked into
+    sentences and each is synthesized and sent as its own "speak" message while
+    the rest is still generating, so first audio starts after the first sentence
+    instead of the whole reply. Approvals degrade to the non-streaming _deliver
+    path (the continuation arrives as one ChatResult)."""
+    conn.interrupted = False
+    conn.spoken = []
+    conn.stream_saved = False
+    if conn.has("display"):
+        await conn.send_json({"type": "display", "role": "user", "text": text})
+
+    buffer = ""
+    full_text = ""
+    tools_used: list[str] = []
+    images: list[str] = []
+    async for event in agent.stream_chat(text, session_id, remote=conn.remote, origin="device"):
+        kind = event["type"]
+        if kind == "token":
+            buffer += event["text"]
+            full_text += event["text"]
+            sentences, buffer = voice.pop_sentences(buffer)
+            for sentence in sentences:
+                await _send_speak(conn, sentence)
+        elif kind == "approval":
+            conn.stream_saved = True  # whatever follows is saved by resolve_approval
+            if conn.has("display"):
+                conn.pending_approval_id = event["id"]
+                await conn.send_json(
+                    {"type": "approval", "id": event["id"], "description": event["description"]}
+                )
+                return  # busy stays True until approval_response
+            # No display to ask on — deny and continue, same as the briefing loop.
+            result = await agent.resolve_approval(event["id"], approved=False)
+            await _deliver(conn, result, denied=[event["description"]])
+            return
+        elif kind == "done":
+            conn.stream_saved = True
+            tools_used = event["tools_used"]
+            images = event["images"]
+        elif kind == "error":
+            conn.stream_saved = True  # the fallback message was saved — speak it too
+            buffer += " " + event["message"]
+            full_text += " " + event["message"]
+
+    full_text = full_text.strip()
+    # display before the seconds-long synthesis of the tail so text lands now
+    if conn.has("display") and full_text:
+        await conn.send_json(
+            {
+                "type": "display",
+                "role": "jarvis",
+                "text": full_text,
+                "tools_used": tools_used,
+                "images": images,
+            }
+        )
+    sentences, rest = voice.pop_sentences(buffer)
+    for sentence in sentences:
+        await _send_speak(conn, sentence)
+    if rest.strip():
+        await _send_speak(conn, rest.strip())
+    if conn.speaking:
+        # Stay busy until the device has played everything and reports
+        # playback_done. The flag must be set before speak_done goes out, or a
+        # fast device's playback_done could race the reader loop.
+        _await_playback(conn)
+        await conn.send_json({"type": "speak_done"})
+        return
+    await _set_idle(conn)
+
+
+async def _send_speak(conn: DeviceConnection, text: str) -> None:
+    """Synthesize and send one sentence chunk (no-op without a speaker)."""
+    if not conn.has("speaker"):
+        return
+    wav = await voice.synthesize(text)
+    if conn.interrupted:
+        raise asyncio.CancelledError  # barge-in landed while synthesizing
+    conn.speaking = True
+    conn.spoken.append(text)
+    await conn.send_json({"type": "speak", "audio_b64": base64.b64encode(wav).decode("ascii")})
+
+
+async def _barge_in(conn: DeviceConnection, session_id: str) -> None:
+    """Milestone K — the wake phrase was said while a reply was playing: stop
+    the device's audio, abandon the rest of the delivery, and go straight to
+    command capture (the wake phrase itself was the barge-in)."""
+    conn.interrupted = True
+    await conn.send_json({"type": "stop_playback"})
+    if conn.task is not None and not conn.task.done():
+        conn.task.cancel()
+        if conn.spoken and not conn.stream_saved:
+            # The stream was cancelled before the agent saved the reply — keep
+            # history coherent with what the user actually heard.
+            await memory.save_message(
+                session_id, "assistant", " ".join(conn.spoken) + " [interrupted]"
+            )
+    conn.busy = False
+    conn.awaiting_playback = False
+    conn.speaking = False
+    conn.pending_approval_id = None
+    voice.reset_wakeword()
+    conn.mode = "awake"
+    conn.command_buffer = bytearray()
+    conn.silence_frames = 0
+    conn.command_frames = 0
+    await conn.send_json({"type": "state", "value": "awake"})
+
+
+async def _deliver(conn: DeviceConnection, result: agent.ChatResult,
+                   denied: list[str] | None = None) -> None:
     if conn.has("display") and result.approval is not None:
         conn.pending_approval_id = result.approval.id
         await conn.send_json(
@@ -275,7 +412,7 @@ async def _deliver(conn: DeviceConnection, result: agent.ChatResult) -> None:
         )
         return  # busy stays True (frames keep dropping) until approval_response
 
-    denied: list[str] = []
+    denied = list(denied or [])
     while result.approval is not None:
         # No display to ask on — deny and continue, same as the briefing loop.
         denied.append(result.approval.description)
@@ -299,11 +436,16 @@ async def _deliver(conn: DeviceConnection, result: agent.ChatResult) -> None:
             }
         )
     if conn.has("speaker") and reply:
-        wav = await voice.synthesize(reply)
-        await conn.send_json({"type": "speak", "audio_b64": base64.b64encode(wav).decode("ascii")})
-        # Stay busy (mic frames keep dropping) until the device finishes playing
-        # this audio and reports playback_done — the half-duplex echo gate.
+        # Chunked like the streaming path (first audio sooner) and ends with
+        # the same speak_done, so clients handle one delivery shape.
+        sentences, rest = voice.pop_sentences(reply)
+        for sentence in sentences:
+            await _send_speak(conn, sentence)
+        if rest.strip():
+            await _send_speak(conn, rest.strip())
+    if conn.speaking:
         _await_playback(conn)
+        await conn.send_json({"type": "speak_done"})
         return
     await _set_idle(conn)
 
@@ -328,6 +470,7 @@ async def _playback_timeout(conn: DeviceConnection, epoch: int) -> None:
 async def _set_idle(conn: DeviceConnection) -> None:
     conn.busy = False
     conn.awaiting_playback = False
+    conn.speaking = False
     conn.pending_approval_id = None
     conn.mode = "listening"
     conn.command_buffer = bytearray()

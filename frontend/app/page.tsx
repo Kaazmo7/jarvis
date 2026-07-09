@@ -110,6 +110,13 @@ export default function ChatPage() {
   // Ref mirror of alwaysListening — the device socket effect runs once per
   // token, so its onmessage closure would otherwise see a stale value.
   const alwaysListeningRef = useRef(false);
+  // Milestone K — the server streams TTS as several "speak" chunks per reply.
+  // Queue them, play sequentially, and send one playback_done after the queue
+  // drains AND speak_done has arrived. stop_playback (barge-in) discards all.
+  const speakQueueRef = useRef<Blob[]>([]);
+  const speakDoneRef = useRef(false);
+  const speakPlayingRef = useRef(false);
+  const deviceAudioRef = useRef<HTMLAudioElement | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -170,11 +177,27 @@ export default function ChatPage() {
         ]);
       } else if (msg.type === "speak") {
         const bytes = Uint8Array.from(atob(msg.audio_b64), (c) => c.charCodeAt(0));
-        // The server holds this connection busy until we confirm playback ended
-        // (the half-duplex echo gate) — tell it when the audio finishes.
-        playWavBlob(new Blob([bytes], { type: "audio/wav" }), () =>
-          deviceWsRef.current?.send(JSON.stringify({ type: "playback_done" })),
-        );
+        speakQueueRef.current.push(new Blob([bytes], { type: "audio/wav" }));
+        pumpSpeakQueue();
+      } else if (msg.type === "speak_done") {
+        // No more chunks are coming — once the queue drains, playback_done
+        // releases the server's echo gate. If it already drained, confirm now.
+        speakDoneRef.current = true;
+        pumpSpeakQueue();
+      } else if (msg.type === "stop_playback") {
+        // Barge-in: the user said the wake phrase mid-reply — kill current
+        // audio and everything queued. No playback_done for an interrupted reply.
+        speakQueueRef.current = [];
+        speakDoneRef.current = false;
+        const audio = deviceAudioRef.current;
+        deviceAudioRef.current = null;
+        if (audio) {
+          audio.pause();
+          // pause() never fires onended — run the same cleanup a natural end
+          // would (revoke URL, drop the orb analyser, release the queue pump).
+          audio.onended?.call(audio, new Event("ended"));
+          audio.onended = null;
+        }
       } else if (msg.type === "approval") {
         setPendingApproval({ id: msg.id, description: msg.description, via: "device" });
       } else if (msg.type === "error") {
@@ -397,10 +420,36 @@ export default function ChatPage() {
     }
   }
 
-  async function playWavBlob(blob: Blob, onEnded?: () => void) {
+  // Milestone K — sequential player for server-streamed speak chunks. Runs on
+  // every push and on each chunk's end; sends playback_done when the reply is
+  // fully played (queue empty + speak_done seen).
+  function pumpSpeakQueue() {
+    if (speakPlayingRef.current) return;
+    const blob = speakQueueRef.current.shift();
+    if (!blob) {
+      if (speakDoneRef.current) {
+        speakDoneRef.current = false;
+        deviceWsRef.current?.send(JSON.stringify({ type: "playback_done" }));
+      }
+      return;
+    }
+    speakPlayingRef.current = true;
+    playWavBlob(
+      blob,
+      () => {
+        speakPlayingRef.current = false;
+        deviceAudioRef.current = null;
+        pumpSpeakQueue();
+      },
+      (audio) => (deviceAudioRef.current = audio),
+    );
+  }
+
+  async function playWavBlob(blob: Blob, onEnded?: () => void, onAudio?: (a: HTMLAudioElement) => void) {
     try {
       const url  = URL.createObjectURL(blob);
       const audio = new Audio(url);
+      onAudio?.(audio);
 
       // Route TTS audio through Web Audio API so the orb can visualise it.
       const audioCtx = new AudioContext();

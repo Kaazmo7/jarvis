@@ -48,6 +48,47 @@ def make_tool_call_response(name: str, arguments: dict, call_id: str = "call_1")
     return FakeResponse(choices=[FakeChoice(message=FakeMessage(content=None, tool_calls=[tc]))])
 
 
+# Streaming shapes (Milestone K — the device voice path consumes stream_chat,
+# so fake_acompletion must also answer stream=True calls). The same queued
+# FakeResponses are converted to delta chunks on the fly.
+@dataclass
+class FakeToolCallDelta:
+    index: int
+    id: str
+    function: FakeFunction
+
+
+@dataclass
+class FakeDelta:
+    content: str | None = None
+    tool_calls: list[FakeToolCallDelta] | None = None
+
+
+@dataclass
+class FakeStreamChoice:
+    delta: FakeDelta
+
+
+@dataclass
+class FakeStreamChunk:
+    choices: list[FakeStreamChoice]
+
+
+async def _response_as_stream(response: FakeResponse):
+    msg = response.choices[0].message
+    if msg.tool_calls:
+        for i, tc in enumerate(msg.tool_calls):
+            delta = FakeDelta(tool_calls=[FakeToolCallDelta(index=i, id=tc.id, function=tc.function)])
+            yield FakeStreamChunk(choices=[FakeStreamChoice(delta=delta)])
+        return
+    content = msg.content or ""
+    # Two chunks so _stream_rounds' accumulation is actually exercised.
+    mid = len(content) // 2
+    for part in (content[:mid], content[mid:]):
+        if part:
+            yield FakeStreamChunk(choices=[FakeStreamChoice(delta=FakeDelta(content=part))])
+
+
 @pytest.fixture
 def fake_acompletion(monkeypatch):
     responses = []
@@ -57,7 +98,10 @@ def fake_acompletion(monkeypatch):
         calls.append(kwargs)
         if not responses:
             raise AssertionError("fake_acompletion called more times than responses were queued")
-        return responses.pop(0)
+        response = responses.pop(0)
+        if kwargs.get("stream"):
+            return _response_as_stream(response)
+        return response
 
     monkeypatch.setattr(litellm, "acompletion", _fake)
     _fake.responses = responses

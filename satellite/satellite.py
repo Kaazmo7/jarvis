@@ -9,12 +9,16 @@ It is essentially backend/local_voice.py's audio I/O pointed at the socket
 instead of at in-process calls: same 16kHz mono int16, 1280-sample/80ms frame
 contract the browser (pcm-worklet.js) and the local ear already use.
 
-Half-duplex / echo: the mic and speaker share a room, so Jarvis would hear its
-own TTS and retrigger. The server holds the connection busy (dropping mic
-frames) from when it sends "speak" until we reply "playback_done", and we also
-gate our own capture off during playback + a short decay tail — belt and
-suspenders. Only one mic source may stream at a time (the server's wake-word
-model is process-global), so don't also run the PC's local ear or a browser
+Streaming + barge-in (Milestone K): the server streams the reply as several
+"speak" chunks (one per sentence) closed by "speak_done" — a player task plays
+them in order and reports one "playback_done" after the last. Capture STAYS ON
+during playback: the server feeds those frames to its wake-word model so saying
+"hey jarvis" mid-reply barges in — it answers "stop_playback" (kill current
+audio, drop the queue, no playback_done) and goes straight to command capture.
+Echo safety: mic capture is gated off only for a short decay tail after
+playback, and the server resets its wake-word model before listening resumes.
+Only one mic source may stream at a time (the server's wake-word model is
+process-global), so don't also run the PC's local ear or a browser
 always-listen session against the same backend.
 
 Setup:
@@ -80,6 +84,11 @@ def _drain(q: "queue.Queue") -> None:
         pass
 
 
+def _drain_wavs(q: "asyncio.Queue") -> None:
+    while not q.empty():
+        q.get_nowait()
+
+
 async def _sender(ws, pcm_q: "queue.Queue") -> None:
     """Ship mic frames to the server as they arrive (binary frames)."""
     while True:
@@ -87,18 +96,19 @@ async def _sender(ws, pcm_q: "queue.Queue") -> None:
         await ws.send(frame)
 
 
-async def _handle(msg: dict, ws, sd, capturing: threading.Event, pcm_q: "queue.Queue",
-                  output_device) -> None:
+async def _handle(msg: dict, sd, wav_q: "asyncio.Queue") -> None:
     kind = msg.get("type")
     if kind == "speak":
-        # Half-duplex: stop feeding the mic for the whole playback + decay tail.
-        capturing.clear()
-        samples, rate = _wav_to_samples(base64.b64decode(msg["audio_b64"]))
-        await asyncio.to_thread(_play, sd, samples, rate, output_device)
-        await asyncio.sleep(PLAYBACK_TAIL_SECONDS)
-        _drain(pcm_q)
-        await ws.send(json.dumps({"type": "playback_done"}))
-        capturing.set()
+        # Chunks can arrive while earlier ones are still playing (the server
+        # streams the reply sentence-by-sentence) — queue for the player task.
+        wav_q.put_nowait(_wav_to_samples(base64.b64decode(msg["audio_b64"])))
+    elif kind == "speak_done":
+        wav_q.put_nowait(None)  # the player's "reply finished" sentinel
+    elif kind == "stop_playback":
+        # Barge-in: kill current audio and everything queued. No playback_done
+        # for an interrupted reply — the server already moved on to listening.
+        _drain_wavs(wav_q)
+        sd.stop()
     elif kind == "state":
         print(f"[{msg.get('value')}]")
     elif kind == "display":
@@ -107,6 +117,25 @@ async def _handle(msg: dict, ws, sd, capturing: threading.Event, pcm_q: "queue.Q
         print(f"error: {msg.get('message')}")
     # state/display are informational on a headless satellite; everything else
     # (reserved types, events) is ignored.
+
+
+async def _player(ws, sd, wav_q: "asyncio.Queue", pcm_q: "queue.Queue",
+                  capturing: threading.Event, output_device) -> None:
+    """Play queued speak chunks in order. Capture stays ON while playing (the
+    server needs those frames for barge-in detection); only the decay tail
+    after the whole reply gates the mic, then playback_done releases the
+    server's echo gate."""
+    while True:
+        item = await wav_q.get()
+        if item is None:
+            capturing.clear()
+            await asyncio.sleep(PLAYBACK_TAIL_SECONDS)
+            _drain(pcm_q)
+            capturing.set()
+            await ws.send(json.dumps({"type": "playback_done"}))
+            continue
+        samples, rate = item
+        await asyncio.to_thread(_play, sd, samples, rate, output_device)
 
 
 def _play(sd, samples, rate, output_device) -> None:
@@ -121,14 +150,17 @@ async def _session(sd, ws_url: str, pcm_q: "queue.Queue", capturing: threading.E
         print("Connected — say 'hey jarvis'.")
         _drain(pcm_q)
         capturing.set()
+        wav_q: asyncio.Queue = asyncio.Queue()
         sender = asyncio.create_task(_sender(ws, pcm_q))
+        player = asyncio.create_task(_player(ws, sd, wav_q, pcm_q, capturing, output_device))
         try:
             async for message in ws:
                 if isinstance(message, bytes):
                     continue  # the server never sends binary
-                await _handle(json.loads(message), ws, sd, capturing, pcm_q, output_device)
+                await _handle(json.loads(message), sd, wav_q)
         finally:
             sender.cancel()
+            player.cancel()
 
 
 async def run() -> None:

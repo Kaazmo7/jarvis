@@ -147,6 +147,8 @@ def test_device_text_chat_speaks_when_speaker(fake_acompletion, monkeypatch):
             ws.receive_json()  # display user echo
             ws.receive_json()  # display jarvis reply
             speak = ws.receive_json()
+            # Milestone K: replies arrive as speak chunk(s) closed by speak_done.
+            assert ws.receive_json() == {"type": "speak_done"}
             ws.send_json({"type": "playback_done"})  # release the echo gate
     assert speak["type"] == "speak"
     assert speak["audio_b64"] == base64.b64encode(b"FAKEWAV").decode("ascii")
@@ -204,13 +206,21 @@ def test_device_approval_auto_denied_without_display(fake_acompletion, monkeypat
     with TestClient(main.app) as client:
         with _device(client, ["speaker"]) as ws:
             ws.send_json({"type": "text", "text": "run echo hi"})
-            speak = ws.receive_json()  # no display — the speak is the first message
+            # No display — the speak chunks are the first messages (Milestone K:
+            # the folded reply may split into several sentence chunks).
+            speaks = []
+            while True:
+                msg = ws.receive_json()
+                if msg["type"] == "speak_done":
+                    break
+                assert msg["type"] == "speak"
+                speaks.append(msg)
             ws.send_json({"type": "playback_done"})  # release the echo gate
-    assert speak["type"] == "speak"
+    assert speaks
     assert tool_calls == []
     # The approval description is folded into the spoken reply.
-    assert "echo hi" in spoken[0]
-    assert "Understood, sir." in spoken[0]
+    assert "echo hi" in " ".join(spoken)
+    assert "Understood, sir." in " ".join(spoken)
 
 
 def test_device_wakeword_flow(fake_acompletion, monkeypatch):
@@ -240,10 +250,59 @@ def test_device_wakeword_flow(fake_acompletion, monkeypatch):
             reply = ws.receive_json()
             assert reply["type"] == "display" and reply["text"] == "Good evening, sir."
             assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "speak_done"}
             # Server now holds busy through playback — it only returns to
             # listening once the device reports it finished playing (Milestone F).
             ws.send_json({"type": "playback_done"})
             assert ws.receive_json() == {"type": "state", "value": "listening"}
+
+
+def test_device_bargein_interrupts_playback(monkeypatch):
+    """Milestone K — the wake phrase mid-reply stops playback, saves the
+    partial reply with [interrupted], and goes straight to command capture."""
+    monkeypatch.setattr(voice, "predict_wakeword", lambda samples: 1.0)
+    monkeypatch.setattr(voice, "reset_wakeword", lambda: None)
+
+    async def fake_transcribe_pcm(pcm):
+        return "tell me a story"
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "transcribe_pcm", fake_transcribe_pcm)
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+
+    async def fake_stream_chat(text, session_id, **kwargs):
+        # First sentence pops and is spoken; then the stream parks mid-flight
+        # so the barge-in lands while the reply is still "generating".
+        yield {"type": "token", "text": "Once upon a time there was a very old server. "}
+        await asyncio.Event().wait()  # parked until the barge-in cancels the task
+
+    monkeypatch.setattr(agent, "stream_chat", fake_stream_chat)
+
+    frame = b"\x00" * 2560
+    with TestClient(main.app) as client:
+        with _device(client, ["mic", "speaker", "display"]) as ws:
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_bytes(frame)  # wake
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+            for _ in range(get_settings().silence_frames_to_stop):
+                ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "state", "value": "processing"}
+            assert ws.receive_json()["role"] == "user"
+            assert ws.receive_json()["type"] == "speak"  # first sentence chunk
+            # Jarvis is mid-reply — the wake phrase again (every frame scores
+            # 1.0 here) interrupts instead of being dropped.
+            ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "stop_playback"}
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+    history = asyncio.run(memory.get_history(main.DEFAULT_SESSION_ID))
+    interrupted = [
+        m for m in history
+        if m["role"] == "assistant" and m["content"].endswith("[interrupted]")
+    ]
+    assert interrupted
+    assert "Once upon a time" in interrupted[0]["content"]
 
 
 def test_device_playback_done_without_pending_errors():

@@ -172,6 +172,8 @@ export type DeviceMessage =
   | { type: "state"; value: "listening" | "awake" | "processing" }
   | { type: "display"; role: "user" | "jarvis"; text: string; tools_used?: string[]; images?: string[] }
   | { type: "speak"; audio_b64: string }
+  | { type: "speak_done" }
+  | { type: "stop_playback" }
   | { type: "approval"; id: string; description: string }
   | { type: "error"; message: string };
 

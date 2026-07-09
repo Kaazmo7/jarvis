@@ -98,6 +98,11 @@ _TOOL_INSTRUCTIONS = (
     "individual transactions. "
     "Use discord_send(message, channel_id) to send a Discord message (requires approval); "
     "omit channel_id for the default channel. "
+    "For smart-home control via Home Assistant: use list_devices(domain) to see devices and "
+    "their entity_ids (call it first to find the right entity_id), get_device_state(entity_id) "
+    "to check one, control_device(entity_id, 'on'|'off'|'toggle') to switch lights/plugs/etc., "
+    "set_temperature(entity_id, temperature) for a thermostat, and set_brightness(entity_id, "
+    "brightness_pct) to dim a light. "
     "Use generate_image(prompt) when the user asks you to draw, create, or generate a picture — "
     "the image is shown to them automatically; just confirm it in your reply. "
     "For compound multi-step requests ('research X, summarize it, and save a note'), use "
@@ -1038,6 +1043,86 @@ _TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_devices",
+            "description": (
+                "List the user's smart-home devices (lights, switches, thermostats, etc.) via "
+                "Home Assistant, with each device's entity_id and current state. Use this first "
+                "to find the entity_id before controlling a device."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": "string", "description": "Optional filter, e.g. 'light', 'switch', 'climate'. Omit to list all controllable devices."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_device_state",
+            "description": "Get the current state of one smart-home device by its entity_id (e.g. brightness, temperature).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {"type": "string", "description": "The device entity_id from list_devices, e.g. 'light.living_room'"},
+                },
+                "required": ["entity_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_device",
+            "description": (
+                "Turn a smart-home device on or off (or toggle it) by its entity_id. Works for "
+                "lights, switches, fans, and most controllable devices."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {"type": "string", "description": "The device entity_id from list_devices, e.g. 'light.kitchen'"},
+                    "action": {"type": "string", "enum": ["on", "off", "toggle"], "description": "What to do"},
+                },
+                "required": ["entity_id", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_temperature",
+            "description": "Set the target temperature of a climate/thermostat device by its entity_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {"type": "string", "description": "The climate entity_id, e.g. 'climate.living_room'"},
+                    "temperature": {"type": "number", "description": "Target temperature (in the thermostat's own unit)"},
+                },
+                "required": ["entity_id", "temperature"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_brightness",
+            "description": "Set the brightness of a light by its entity_id, as a percentage (0-100).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity_id": {"type": "string", "description": "The light entity_id, e.g. 'light.bedroom'"},
+                    "brightness_pct": {"type": "integer", "description": "Brightness percentage, 0-100"},
+                },
+                "required": ["entity_id", "brightness_pct"],
+            },
+        },
+    },
 ]
 
 # --- Context-gated tool exposure (Milestone G) --------------------------------
@@ -1142,6 +1227,15 @@ _TOOL_GROUPS: dict[str, dict] = {
     "clipboard": {
         "tools": {"get_clipboard", "set_clipboard"},
         "keywords": {"clipboard", "copy", "copied", "paste"},
+    },
+    "smart_home": {
+        "tools": {"list_devices", "get_device_state", "control_device",
+                  "set_temperature", "set_brightness"},
+        "keywords": {"light", "lights", "lamp", "thermostat", "heater", "heating",
+                     "ac", "air conditioning", "fan", "switch", "outlet", "plug",
+                     "blinds", "curtains", "garage", "lock", "unlock", "dim",
+                     "brightness", "turn on", "turn off", "home assistant", "hvac",
+                     "set the temperature", "living room", "bedroom", "kitchen"},
     },
 }
 

@@ -269,6 +269,19 @@ VISION.md already cites HA voice satellites as the model for F, and room-aware
 satellites + device control is the actual sci-fi experience. Approval-gating
 policy TBD (physical-world side effects).
 
+**Done (2026-07-09)** — Home Assistant tool tier: `backend/tools/homeassistant.py`
+mirrors the `tools/github.py` REST/Bearer template (no new deps). Five **semantic**
+tools (not a generic service-call tool, for local-model reliability):
+`list_devices`, `get_device_state`, `control_device(on/off/toggle)`,
+`set_temperature`, `set_brightness`. `control_device` uses HA's generic
+`homeassistant.*` services so one tool spans lights/switches/fans/etc.
+**Ungated** (approval policy resolved): gating would auto-deny on speaker-only
+voice/satellite devices and break the hands-free use case. Creds
+(`HOMEASSISTANT_URL` + `HOMEASSISTANT_TOKEN`) in Settings; idle-until-configured.
+Added a `smart_home` group to Milestone G's `_TOOL_GROUPS`. Live end-to-end
+deferred until the user stands up an HA instance. See the "Smart-home control"
+section of CLAUDE.md.
+
 ### I — Memory durability / backup (cheap insurance)
 The entire relationship with Jarvis lives in **one SQLite file** that is the
 single source of truth (facts, rolling summary, notes, contacts, tasks,

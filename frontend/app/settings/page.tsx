@@ -69,6 +69,13 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Home Assistant",
+    fields: [
+      { name: "homeassistant_url", label: "Base URL (e.g. http://homeassistant.local:8123)", kind: "text" },
+      { name: "homeassistant_token", label: "Long-lived access token", kind: "password" },
+    ],
+  },
+  {
     title: "Weather",
     fields: [{ name: "default_location", label: "Default location", kind: "text" }],
   },
@@ -326,6 +333,7 @@ export default function SettingsPage() {
               <Pill ok={status.email.configured} label="Email" />
               <Pill ok={status.github.configured} label="GitHub" />
               <Pill ok={status.discord.configured} label="Discord" />
+              <Pill ok={status.homeassistant.configured} label="Home Assistant" />
               <Pill ok={status.spotify.connected} label="Spotify" />
               <Pill ok={status.calendar.configured} label="Calendar" />
               <Pill ok={status.weather.configured} label="Weather" />

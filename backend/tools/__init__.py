@@ -12,6 +12,9 @@ from tools.discord import discord_send
 from tools.document import read_document, search_files
 from tools.email import draft_email, list_inbox, read_email, send_email
 from tools.github import github_create_issue, github_get_pr, github_list_issues, github_list_prs
+from tools.homeassistant import (
+    control_device, get_device_state, list_devices, set_brightness, set_temperature,
+)
 from tools.image_gen import generate_image
 from tools.search import web_search
 from tools.spotify import (
@@ -60,4 +63,9 @@ TOOLS: dict[str, Callable] = {
     "github_create_issue": github_create_issue,
     "discord_send": discord_send,
     "generate_image": generate_image,
+    "list_devices": list_devices,
+    "get_device_state": get_device_state,
+    "control_device": control_device,
+    "set_temperature": set_temperature,
+    "set_brightness": set_brightness,
 }

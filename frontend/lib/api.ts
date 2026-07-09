@@ -181,6 +181,7 @@ export type SetupStatus = {
   email: { configured: boolean };
   github: { configured: boolean };
   discord: { configured: boolean };
+  homeassistant: { configured: boolean };
   spotify: { credentials: boolean; connected: boolean };
   calendar: { configured: boolean };
   weather: { configured: boolean };

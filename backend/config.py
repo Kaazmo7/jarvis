@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     discord_bot_token: str = ""
     discord_default_channel_id: str = ""
 
+    # Milestone H — Home Assistant smart-home control
+    homeassistant_url: str = ""
+    homeassistant_token: str = ""
+
     # Phase 39 — Image generation
     image_gen_model: str = "stabilityai/sd-turbo"
 

@@ -66,6 +66,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Discord
     "discord_bot_token": _FieldMeta(secret=True),
     "discord_default_channel_id": _FieldMeta(),
+    # Home Assistant
+    "homeassistant_url": _FieldMeta(),
+    "homeassistant_token": _FieldMeta(secret=True),
     # Image generation
     "image_gen_model": _FieldMeta(),
     # Autonomous tasks
@@ -241,6 +244,7 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         "email": {"configured": bool(settings.gmail_email and settings.gmail_app_password)},
         "github": {"configured": bool(settings.github_token)},
         "discord": {"configured": bool(settings.discord_bot_token)},
+        "homeassistant": {"configured": bool(settings.homeassistant_url and settings.homeassistant_token)},
         "spotify": {
             "credentials": bool(settings.spotify_client_id and settings.spotify_client_secret),
             "connected": bool(settings.spotify_refresh_token),

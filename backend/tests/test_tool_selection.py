@@ -53,6 +53,12 @@ def test_spotify_query_gates_spotify_group():
     assert "list_inbox" not in tools
 
 
+def test_smart_home_query_gates_smart_home_group():
+    tools = _names(agent._select_tools("turn off the living room lights"))
+    assert {"list_devices", "control_device"} <= tools
+    assert "spotify_play" not in tools
+
+
 def test_whole_word_matching_avoids_false_positives():
     # 'art' is a spotify-adjacent... no — 'art' is an image keyword; it must not
     # fire on 'start'. 'pr' (github) must not fire on 'prepare'.

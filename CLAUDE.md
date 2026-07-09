@@ -408,6 +408,20 @@ Off by default behind **`LOCAL_VOICE_ENABLED`**; `run(session_id)` is started/ca
 
 **Target-model guidance for the 3060** (set `OLLAMA_MODEL` when the card is in hand): 12GB → `qwen2.5:14b-instruct` (Q4, ~9GB, strongest local tool-caller that fits) or `qwen2.5:7b-instruct` with headroom; 8GB → `qwen2.5:7b-instruct` / `llama3.1:8b` fully on GPU. A 14B spilling to CPU on an 8GB card would erase the speed win.
 
+## Smart-home control (VISION.md Milestone H)
+
+Home Assistant (HA) integration — the iconic "turn off the lights" capability. `backend/tools/homeassistant.py` mirrors the `tools/github.py` REST template exactly (`httpx.AsyncClient`, Bearer token, `_NOT_CONFIGURED` string, `httpx.HTTPError` → friendly message; no new deps). Idle until configured — same convention as Spotify/Discord/GitHub.
+
+**Config:** `homeassistant_url` + `homeassistant_token` (a long-lived access token from the HA profile page) in `config.py`, editable in Settings (`_FIELDS` entries in `setup_api.py`, a "Home Assistant" section in `frontend/app/settings/page.tsx`, and a `homeassistant.configured` status pill). `_config()` reads both, strips a trailing slash off the URL, returns `None` (→ `_NOT_CONFIGURED`) if either is blank.
+
+**Five semantic tools** (chosen over one generic `ha_call_service` so a small local model picks them reliably — consistent with Milestone G): `list_devices(domain?)` (`GET /api/states`, filtered to controllable domains `light/switch/fan/climate/cover/lock/media_player/input_boolean`, capped at 60 so a big house doesn't blow context — this is how the model learns entity_ids), `get_device_state(entity_id)`, `control_device(entity_id, on|off|toggle)`, `set_temperature(entity_id, temperature)`, `set_brightness(entity_id, brightness_pct)`. `control_device` posts to HA's **generic `homeassistant.turn_on/turn_off/toggle` services**, which dispatch to the entity's real domain — so one tool covers lights/switches/fans/etc.
+
+**Ungated** (not in `_APPROVAL_REQUIRED`, no `_describe_action` entries) — deliberate, per the user: on speaker-only voice/satellite devices approval-gated tools are auto-denied (`device.py._deliver`, `local_voice.py`), so gating `control_device` would break the hands-free "hey jarvis, turn off the lights" use case that is the whole point. Low stakes for lights/switches. Reads are ungated too. Revisit only if high-stakes devices (smart locks/garage) are added later.
+
+**Wiring** is the standard tool-add checklist: registered in `tools/__init__.py` (dispatch is automatic via `_run_tool`'s catch-all `TOOLS[name](**args)` — no inline branch), schemas in `agent.py`'s `_TOOLS`, usage text in `_TOOL_INSTRUCTIONS`, and a **`smart_home` group in `_TOOL_GROUPS`** (required — Milestone G's `test_registry_integrity` fails on any unbucketed tool). Tests: `test_tool_selection.py` extended (registry integrity + a "turn off the living room lights" gating assertion); no test file for `homeassistant.py` itself (network I/O, out of pytest scope per Phase 14, same as Spotify/Discord/GitHub).
+
+**Live end-to-end is deferred until an HA instance exists** — the user will stand one up. Until then the tools return `_NOT_CONFIGURED`; the true acceptance test ("turn off the office light" actually toggling a physical device) runs once the URL+token point at a real HA.
+
 ---
 
 ## Behavioral guidelines

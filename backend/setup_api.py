@@ -8,6 +8,8 @@ they only change together through POST /setup/secure.
 """
 
 import asyncio
+import base64
+import io
 import os
 import json
 import secrets
@@ -17,6 +19,8 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import httpx
+import pyotp
+import qrcode
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
@@ -38,6 +42,8 @@ class _FieldMeta:
 # Allowlist of Settings fields editable through this API. restart_required
 # marks fields whose only consumer runs at startup (lifespan / middleware).
 _FIELDS: dict[str, _FieldMeta] = {
+    # Security — read per-request via get_settings(), so NOT restart_required
+    "remote_tool_restrictions": _FieldMeta(),
     # LLM
     "llm_provider": _FieldMeta(),
     "anthropic_api_key": _FieldMeta(secret=True),
@@ -254,6 +260,7 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         },
         "calendar": {"configured": bool(settings.calendar_password)},
         "weather": {"configured": bool(settings.default_location)},
+        "twofa": {"enabled": bool(settings.totp_secret)},
         "voice": {
             "piper": _safe(voice._PIPER_MODEL_PATH.exists),
             "kokoro": _safe(
@@ -459,3 +466,55 @@ async def spotify_connect(user: Annotated[str, Depends(get_current_user)]) -> di
         )
     _start_job("spotify_oauth", _run_spotify_oauth)
     return {"started": "spotify_oauth"}
+
+
+# --- 2FA (TOTP) enrollment ----------------------------------------------------
+# Managed while logged in (all authed). The secret is only persisted on /enable
+# after the user proves they can generate a valid code — so a mis-scanned QR can
+# never lock them out. jarvis_password/jwt_secret handling precedent: not _FIELDS.
+
+
+class TwoFAEnable(BaseModel):
+    secret: str
+    code: str
+
+
+class TwoFADisable(BaseModel):
+    code: str
+
+
+@router.post("/2fa/generate")
+async def twofa_generate(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    """Fresh secret + provisioning URI + a QR data-URI to scan. Does NOT persist —
+    the user confirms with /2fa/enable."""
+    settings = get_settings()
+    secret = pyotp.random_base32()
+    uri = pyotp.TOTP(secret).provisioning_uri(
+        name=settings.jarvis_username, issuer_name="Jarvis"
+    )
+    img = qrcode.make(uri)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    return {"secret": secret, "uri": uri, "qr": qr_data_uri}
+
+
+@router.post("/2fa/enable")
+async def twofa_enable(req: TwoFAEnable, user: Annotated[str, Depends(get_current_user)]) -> dict:
+    if not pyotp.TOTP(req.secret).verify(req.code):
+        raise HTTPException(status_code=400, detail="Code doesn't match — try again")
+    envfile.write_env_values({"TOTP_SECRET": req.secret})
+    get_settings.cache_clear()
+    return {"enabled": True}
+
+
+@router.post("/2fa/disable")
+async def twofa_disable(req: TwoFADisable, user: Annotated[str, Depends(get_current_user)]) -> dict:
+    settings = get_settings()
+    if not settings.totp_secret:
+        raise HTTPException(status_code=400, detail="2FA is not enabled")
+    if not pyotp.TOTP(settings.totp_secret).verify(req.code):
+        raise HTTPException(status_code=400, detail="Code doesn't match — try again")
+    envfile.write_env_values({"TOTP_SECRET": ""})
+    get_settings.cache_clear()
+    return {"enabled": False}

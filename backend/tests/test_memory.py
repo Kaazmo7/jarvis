@@ -227,3 +227,26 @@ async def test_create_contact_duplicate_returns_false():
 
 async def test_get_contact_not_found_returns_none():
     assert await memory.get_contact("Nobody") is None
+
+
+async def test_log_tool_call_then_get_audit_log_round_trip():
+    await memory.log_tool_call("web_search", "local", "", session_id="s")
+    await memory.log_tool_call(
+        "run_shell", "remote", "Run shell command: ls", status="blocked-remote", session_id="s"
+    )
+    entries = await memory.get_audit_log()
+
+    assert len(entries) == 2
+    # Most recent first.
+    assert entries[0]["tool"] == "run_shell"
+    assert entries[0]["origin"] == "remote"
+    assert entries[0]["status"] == "blocked-remote"
+    assert entries[0]["detail"] == "Run shell command: ls"
+    assert entries[1]["tool"] == "web_search"
+    assert entries[1]["status"] == "ran"  # default
+
+
+async def test_get_audit_log_respects_limit():
+    for i in range(5):
+        await memory.log_tool_call(f"tool_{i}", "local", "")
+    assert len(await memory.get_audit_log(limit=3)) == 3

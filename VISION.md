@@ -323,6 +323,27 @@ restrictions** (so `run_shell`/`run_code`/`write_file` can't be driven from an
 off-LAN origin even with a valid token), audit logging of tool calls. Not
 paranoia — the risk surface is real and was accepted, not eliminated.
 
+**Done (2026-07-09)** — all three pieces landed; see the "Security hardening
+(Milestone J)" section of CLAUDE.md. Highlights/deviations:
+- **Remote detection is the presence of `CF-Connecting-IP`** (cloudflared is the
+  sole public ingress) — `ratelimit.came_via_tunnel(headers)`, reused by the
+  HTTP `/chat*` endpoints and the `/device` handshake. The agent tool-loop is
+  the single choke point: `_REMOTE_BLOCKED = {run_code, run_shell, write_file,
+  open_app}` is refused (folded back, no approval offered) in both
+  `_process_tool_calls` and `_stream_rounds`, so a blocked tool never even
+  creates a pending — covering the browser-over-`/device` display-approval case
+  too. Toggle: `remote_tool_restrictions` (default ON, per-request via
+  `get_settings()`, so no restart).
+- **Audit log** is a new `audit_log` table (auto-backed-up by Milestone I) with
+  `log_tool_call`/`get_audit_log`; hooks at the three tool-exec sites record
+  `ran`/`blocked-remote`/`denied`. `detail` reuses `_describe_action` only for
+  gated tools (its raw-args fallback would leak secrets), name-only otherwise.
+  Surfaced at `GET /audit` and a read-only Security-log list in Settings.
+- **2FA is opt-in TOTP** (`pyotp` + `qrcode`): blank `totp_secret` = off (so
+  upgrading never locks the user out), enrolled from Settings → Security via
+  `/setup/2fa/generate|enable|disable` (secret only persists after a code
+  confirms it), enforced in `auth.login()` under the existing 5/min limit.
+
 ### K — Conversational latency / barge-in / streaming voice
 Voice is turn-based today (wake → speak → wait → reply). Real JARVIS lets you
 interrupt, streams the reply as it generates, and feels instant. Largely

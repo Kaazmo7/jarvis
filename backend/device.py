@@ -42,6 +42,7 @@ import agent
 import events
 import voice
 from config import get_settings
+from ratelimit import came_via_tunnel
 
 KNOWN_CAPABILITIES = {"mic", "speaker", "display", "camera"}
 
@@ -57,9 +58,10 @@ class DeviceConnection:
     socket — the lock makes each message atomic across the three senders
     (reader loop, chat task, events.publish)."""
 
-    def __init__(self, websocket, capabilities: set[str]):
+    def __init__(self, websocket, capabilities: set[str], remote: bool = False):
         self.ws = websocket
         self.capabilities = capabilities
+        self.remote = remote  # handshake came through the public tunnel (Milestone J)
         self._send_lock = asyncio.Lock()
         # chat orchestration
         self.busy = False
@@ -95,6 +97,7 @@ async def handle(websocket, session_id: str) -> None:
     conn = await _handshake(websocket)
     if conn is None:
         return
+    conn.remote = came_via_tunnel(websocket.headers)
     if conn.has("display"):
         events.subscribe(conn)
         events.notify()  # flush any backlog that accumulated while nobody was connected
@@ -260,7 +263,7 @@ async def _resume_approval(conn: DeviceConnection, approval_id: str, approved: b
 async def _run_chat(conn: DeviceConnection, text: str, session_id: str) -> None:
     if conn.has("display"):
         await conn.send_json({"type": "display", "role": "user", "text": text})
-    result = await agent.chat(text, session_id)
+    result = await agent.chat(text, session_id, remote=conn.remote, origin="device")
     await _deliver(conn, result)
 
 

@@ -70,6 +70,10 @@ pyperclip>=1.9.0
 # Phase 31 — Spotify control
 spotipy>=2.24.0
 
+# Milestone J — 2FA (TOTP second factor + enrollment QR; Pillow already above)
+pyotp>=2.9.0
+qrcode>=7.4.0
+
 # Phase 39 — Image generation (PyPI torch is the CPU build; on a CUDA machine
 # reinstall with: pip install torch --index-url https://download.pytorch.org/whl/cu124)
 torch

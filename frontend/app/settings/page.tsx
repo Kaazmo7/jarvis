@@ -6,6 +6,10 @@ import { useRouter } from "next/navigation";
 import {
   connectSpotify,
   createDevice,
+  disable2FA,
+  enable2FA,
+  generate2FA,
+  getAuditLog,
   getInstallStatus,
   getSetupConfig,
   getSetupStatus,
@@ -15,10 +19,12 @@ import {
   revokeDevice,
   secureCredentials,
   startInstall,
+  type AuditEntry,
   type InstallJob,
   type SatelliteDevice,
   type SetupField,
   type SetupStatus,
+  type TwoFAGenerate,
 } from "@/lib/api";
 
 type FieldDef = {
@@ -172,6 +178,11 @@ export default function SettingsPage() {
   const [newDeviceName, setNewDeviceName] = useState("");
   const [creatingDevice, setCreatingDevice] = useState(false);
   const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
+  const [twofaCode, setTwofaCode] = useState("");
+  const [twofaBusy, setTwofaBusy] = useState(false);
+  const [twofaNote, setTwofaNote] = useState("");
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -191,6 +202,7 @@ export default function SettingsPage() {
     getSetupConfig(token).then(setConfig).catch(() => setError("Failed to load settings"));
     getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
     listDevices(token).then(setDevices).catch(() => {});
+    getAuditLog(token).then(setAudit).catch(() => {});
   }, [token]);
 
   // Poll install jobs every 2s only while one is running.
@@ -337,6 +349,61 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleToggleRemoteRestrictions(checked: boolean) {
+    if (!token) return;
+    setError("");
+    try {
+      await putSetupConfig({ remote_tool_restrictions: checked }, token);
+      setConfig(await getSetupConfig(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update setting");
+    }
+  }
+
+  async function handleGenerate2FA() {
+    if (!token) return;
+    setTwofaNote("");
+    setTwofaCode("");
+    try {
+      setTwofaSetup(await generate2FA(token));
+    } catch (e) {
+      setTwofaNote(e instanceof Error ? e.message : "Failed to start 2FA setup");
+    }
+  }
+
+  async function handleEnable2FA() {
+    if (!token || !twofaSetup) return;
+    setTwofaBusy(true);
+    setTwofaNote("");
+    try {
+      await enable2FA(twofaSetup.secret, twofaCode.trim(), token);
+      setTwofaSetup(null);
+      setTwofaCode("");
+      setStatus(await getSetupStatus(token));
+      setTwofaNote("Two-factor authentication is now on.");
+    } catch (e) {
+      setTwofaNote(e instanceof Error ? e.message : "Failed to enable 2FA");
+    } finally {
+      setTwofaBusy(false);
+    }
+  }
+
+  async function handleDisable2FA() {
+    if (!token) return;
+    setTwofaBusy(true);
+    setTwofaNote("");
+    try {
+      await disable2FA(twofaCode.trim(), token);
+      setTwofaCode("");
+      setStatus(await getSetupStatus(token));
+      setTwofaNote("Two-factor authentication is off.");
+    } catch (e) {
+      setTwofaNote(e instanceof Error ? e.message : "Failed to disable 2FA");
+    } finally {
+      setTwofaBusy(false);
+    }
+  }
+
   if (!token) return null;
 
   return (
@@ -420,6 +487,77 @@ export default function SettingsPage() {
               {securing ? "Updating..." : "Update password + JWT secret"}
             </button>
           </form>
+
+          <div className="border-t border-cyan-900/40 pt-3 space-y-2">
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={Boolean(config?.remote_tool_restrictions?.value ?? true)}
+                onChange={(e) => handleToggleRemoteRestrictions(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-cyan-400"
+              />
+              <span className="text-xs text-cyan-100">
+                Block host tools from remote connections
+                <span className="block text-[10px] text-cyan-700">
+                  Refuse run_code, run_shell, write_file and open_app when a chat arrives through
+                  the public tunnel, even with a valid token.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div className="border-t border-cyan-900/40 pt-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-cyan-700 uppercase tracking-wider">
+                Two-factor authentication
+              </span>
+              <Pill ok={Boolean(status?.twofa.enabled)} label={status?.twofa.enabled ? "on" : "off"} />
+            </div>
+            {status?.twofa.enabled ? (
+              <div className="flex items-center gap-3">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Current code to disable"
+                  value={twofaCode}
+                  onChange={(e) => setTwofaCode(e.target.value)}
+                  className={INPUT_CLASS}
+                />
+                <button onClick={handleDisable2FA} disabled={twofaBusy || !twofaCode.trim()} className={BUTTON_CLASS}>
+                  {twofaBusy ? "..." : "Disable"}
+                </button>
+              </div>
+            ) : twofaSetup ? (
+              <div className="space-y-2">
+                <p className="text-[10px] text-cyan-700">
+                  Scan this in an authenticator app (or enter the secret manually), then confirm with a code.
+                </p>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={twofaSetup.qr} alt="2FA QR code" className="h-40 w-40 rounded-sm bg-white p-1" />
+                <code className="block break-all text-[11px] text-cyan-200 bg-cyan-950/40 rounded-sm px-2 py-1.5">
+                  {twofaSetup.secret}
+                </code>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="6-digit code"
+                    value={twofaCode}
+                    onChange={(e) => setTwofaCode(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                  <button onClick={handleEnable2FA} disabled={twofaBusy || !twofaCode.trim()} className={BUTTON_CLASS}>
+                    {twofaBusy ? "..." : "Confirm"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button onClick={handleGenerate2FA} className={BUTTON_CLASS}>
+                Set up 2FA
+              </button>
+            )}
+            {twofaNote && <p className="text-xs text-cyan-300">{twofaNote}</p>}
+          </div>
         </section>
 
         {/* Config sections */}
@@ -606,6 +744,48 @@ export default function SettingsPage() {
                   <button onClick={() => handleRevokeDevice(d.id)} className={BUTTON_CLASS}>
                     Revoke
                   </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Security log (Milestone J) */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Security log</h2>
+            <button
+              onClick={() => token && getAuditLog(token).then(setAudit).catch(() => {})}
+              className="text-[10px] text-cyan-700 hover:text-cyan-300 uppercase tracking-wider transition-colors cursor-pointer"
+            >
+              refresh
+            </button>
+          </div>
+          <p className="text-[10px] text-cyan-700">Recent tool calls — most recent first.</p>
+          <div className="space-y-1">
+            {audit.length === 0 ? (
+              <p className="text-[10px] text-cyan-800">No tool calls recorded yet.</p>
+            ) : (
+              audit.map((a) => (
+                <div
+                  key={a.id}
+                  className="flex items-center gap-2 border border-cyan-900/40 rounded-sm px-3 py-2 text-[11px]"
+                >
+                  <span
+                    className={`uppercase tracking-wider ${
+                      a.status === "ran"
+                        ? "text-cyan-400"
+                        : a.status === "denied"
+                          ? "text-amber-300"
+                          : "text-red-300"
+                    }`}
+                  >
+                    {a.status}
+                  </span>
+                  <span className="text-cyan-100">{a.tool}</span>
+                  <span className="text-cyan-800">· {a.origin}</span>
+                  {a.detail && <span className="text-cyan-700 truncate">— {a.detail}</span>}
+                  <span className="ml-auto shrink-0 text-cyan-900">{a.created_at}</span>
                 </div>
               ))
             )}

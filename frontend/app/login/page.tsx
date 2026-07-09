@@ -8,6 +8,7 @@ import JarvisOrb from "@/app/components/JarvisOrb";
 export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [totp, setTotp] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -17,7 +18,7 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      const token = await login(username, password);
+      const token = await login(username, password, totp || undefined);
       localStorage.setItem("token", token);
       // Kept for the Settings page's silent re-login after a password change.
       localStorage.setItem("username", username);
@@ -69,6 +70,15 @@ export default function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
             required
+          />
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            placeholder="Authenticator code (if enabled)"
+            value={totp}
+            onChange={(e) => setTotp(e.target.value)}
+            className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
           />
           {error && <p className="text-red-400 glow-text-amber text-xs text-center uppercase tracking-wide">{error}</p>}
           <button

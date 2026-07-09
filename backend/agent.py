@@ -124,6 +124,12 @@ _APPROVAL_REQUIRED = {
     "discord_send", "run_task",
 }
 
+# Tools that execute or mutate the host — refused outright from a remote
+# (public-tunnel) origin, even with a valid token. Subset of _APPROVAL_REQUIRED.
+# The whole point is that a leaked password can't drive a shell remotely even
+# WITH approval, so these never reach the approval path (Milestone J).
+_REMOTE_BLOCKED = {"run_code", "run_shell", "write_file", "open_app"}
+
 _TOOLS = [
     {
         "type": "function",
@@ -1287,6 +1293,8 @@ class _ChatState:
     rounds_done: int = 0
     tools_used: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)  # base64 PNGs for the frontend, never the model
+    remote: bool = False   # request came through the public tunnel (Milestone J)
+    origin: str = "local"  # audit label: local | remote | device | background
 
 
 @dataclass
@@ -1641,6 +1649,14 @@ def _describe_action(name: str, args: dict) -> str:
     return f"Run {name} with {args}"
 
 
+def _audit_detail(name: str, args: dict) -> str:
+    """Human summary for the audit log. _describe_action's fallback echoes raw
+    args (which could leak secret values like set_clipboard/write_file content),
+    so only reuse it for the tools it actually describes — the approval-gated
+    set. Ungated tools log name-only."""
+    return _describe_action(name, args) if name in _APPROVAL_REQUIRED else ""
+
+
 async def _run_tool(name: str, args: dict) -> str:
     try:
         if name == "save_fact":
@@ -1915,6 +1931,18 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
         name = tc.function.name
         args = json.loads(tc.function.arguments)
 
+        if state.remote and get_settings().remote_tool_restrictions and name in _REMOTE_BLOCKED:
+            # Refuse without running or offering approval — it must not be
+            # drivable remotely even WITH approval. Fold a tool-result back so
+            # the model continues and tells the user (same shape as the deny path).
+            await memory.log_tool_call(
+                name, state.origin, _describe_action(name, args),
+                status="blocked-remote", session_id=state.session_id,
+            )
+            result = f"Blocked: {name} cannot be run from a remote connection for security."
+            _append_tool_result(state, tc, name, result)
+            continue
+
         if name in _APPROVAL_REQUIRED:
             approval_id = str(uuid.uuid4())
             _PENDING[approval_id] = _PendingApproval(state=state, tool_call=tc, remaining=tool_calls)
@@ -1928,6 +1956,9 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
         result = await _run_tool(name, args)
         state.tools_used.append(name)
         _append_tool_result(state, tc, name, result)
+        await memory.log_tool_call(
+            name, state.origin, _audit_detail(name, args), session_id=state.session_id
+        )
     return None
 
 
@@ -2025,6 +2056,16 @@ async def _stream_rounds(state: _ChatState):
             except json.JSONDecodeError:
                 args = {}
 
+            if state.remote and get_settings().remote_tool_restrictions and name in _REMOTE_BLOCKED:
+                await memory.log_tool_call(
+                    name, state.origin, _describe_action(name, args),
+                    status="blocked-remote", session_id=state.session_id,
+                )
+                result = f"Blocked: {name} cannot be run from a remote connection for security."
+                _append_tool_result(state, tc, name, result)
+                yield {"type": "tool", "name": name}
+                continue
+
             if name in _APPROVAL_REQUIRED:
                 approval_id = str(uuid.uuid4())
                 _PENDING[approval_id] = _PendingApproval(
@@ -2042,6 +2083,9 @@ async def _stream_rounds(state: _ChatState):
             result = await _run_tool(name, args)
             state.tools_used.append(name)
             _append_tool_result(state, tc, name, result)
+            await memory.log_tool_call(
+                name, state.origin, _audit_detail(name, args), session_id=state.session_id
+            )
             yield {"type": "tool", "name": name}
 
     msg = "I wasn't able to complete that — could you try rephrasing?"
@@ -2049,7 +2093,13 @@ async def _stream_rounds(state: _ChatState):
     yield {"type": "error", "message": msg, "session_id": state.session_id}
 
 
-async def stream_chat(message: str, session_id: str, image_b64: str | None = None):
+async def stream_chat(
+    message: str,
+    session_id: str,
+    image_b64: str | None = None,
+    remote: bool = False,
+    origin: str = "local",
+):
     """Like chat() but yields SSE-style event dicts. See _stream_rounds for event shapes."""
     settings = get_settings()
 
@@ -2080,7 +2130,7 @@ async def stream_chat(message: str, session_id: str, image_b64: str | None = Non
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
 
-    state = _ChatState(session_id=session_id, kwargs=kwargs)
+    state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
     async for event in _stream_rounds(state):
         yield event
 
@@ -2088,7 +2138,13 @@ async def stream_chat(message: str, session_id: str, image_b64: str | None = Non
 _IMAGE_MARKER = "\n[image attached]"
 
 
-async def chat(message: str, session_id: str, image_b64: str | None = None) -> ChatResult:
+async def chat(
+    message: str,
+    session_id: str,
+    image_b64: str | None = None,
+    remote: bool = False,
+    origin: str = "local",
+) -> ChatResult:
     settings = get_settings()
 
     history = await memory.get_history(session_id)
@@ -2122,7 +2178,7 @@ async def chat(message: str, session_id: str, image_b64: str | None = None) -> C
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
 
-    state = _ChatState(session_id=session_id, kwargs=kwargs)
+    state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
     return await _run_rounds(state)
 
 
@@ -2140,11 +2196,17 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
         result = await _run_tool(name, args)
         state.tools_used.append(name)
         _append_tool_result(state, tc, name, result)
+        await memory.log_tool_call(
+            name, state.origin, _audit_detail(name, args), session_id=state.session_id
+        )
     else:
         # Denial text is plain text, never the screenshot special-case payload —
         # append directly rather than through _append_tool_result.
         result = f"User denied permission to run {name}."
         state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+        await memory.log_tool_call(
+            name, state.origin, _audit_detail(name, args), status="denied", session_id=state.session_id
+        )
 
     next_pending = await _process_tool_calls(state, pending.remaining)
     if next_pending is not None:

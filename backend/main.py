@@ -27,7 +27,7 @@ from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import decode_token, get_current_user, router as auth_router
 from config import Settings, get_settings
-from ratelimit import limiter
+from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
 from setup_api import router as setup_router
 
@@ -351,8 +351,11 @@ async def chat(
     username: Annotated[str, Depends(get_current_user)],
 ):
     session_id = body.session_id or DEFAULT_SESSION_ID
+    remote = came_via_tunnel(request.headers)
     try:
-        result = await agent.chat(body.message, session_id)
+        result = await agent.chat(
+            body.message, session_id, remote=remote, origin=("remote" if remote else "local")
+        )
         return _to_response(result)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
@@ -368,9 +371,13 @@ async def chat_image(
     session_id: str | None = Form(None),
 ):
     sid = session_id or DEFAULT_SESSION_ID
+    remote = came_via_tunnel(request.headers)
     try:
         image_b64 = base64.b64encode(await image.read()).decode("ascii")
-        result = await agent.chat(message, sid, image_b64=image_b64)
+        result = await agent.chat(
+            message, sid, image_b64=image_b64, remote=remote,
+            origin=("remote" if remote else "local"),
+        )
         return _to_response(result)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
@@ -384,10 +391,14 @@ async def chat_stream(
     username: Annotated[str, Depends(get_current_user)],
 ):
     session_id = body.session_id or DEFAULT_SESSION_ID
+    remote = came_via_tunnel(request.headers)
 
     async def generate():
         try:
-            async for event in agent.stream_chat(body.message, session_id):
+            async for event in agent.stream_chat(
+                body.message, session_id, remote=remote,
+                origin=("remote" if remote else "local"),
+            ):
                 yield {"data": json.dumps(event)}
         except Exception as e:
             yield {"data": json.dumps({"type": "error", "message": str(e), "session_id": session_id})}
@@ -409,6 +420,15 @@ async def approve(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.get("/audit")
+async def audit(
+    username: Annotated[str, Depends(get_current_user)],
+    limit: int = 50,
+):
+    """Milestone J — recent tool-call audit entries (Security log in Settings)."""
+    return {"entries": await memory.get_audit_log(limit=limit)}
 
 
 @app.post("/voice/transcribe")

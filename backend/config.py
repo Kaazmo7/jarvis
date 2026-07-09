@@ -23,6 +23,13 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-before-exposing-to-network"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+    # Milestone J — optional TOTP second factor on /auth/login. Blank = 2FA off
+    # (opt-in, so upgrading never locks the user out). Managed via /setup/2fa/*.
+    totp_secret: str = ""
+
+    # Milestone J — refuse host-mutating tools (run_code/run_shell/write_file/
+    # open_app) when a chat arrives through the public tunnel. Secure default.
+    remote_tool_restrictions: bool = True
 
     # LLM
     llm_provider: str = "claude"

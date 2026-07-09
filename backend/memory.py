@@ -130,6 +130,16 @@ async def init_db() -> None:
                 name        TEXT NOT NULL,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                tool        TEXT NOT NULL,
+                origin      TEXT NOT NULL DEFAULT 'local',   -- local | remote | device | background
+                status      TEXT NOT NULL DEFAULT 'ran',     -- ran | blocked-remote | denied
+                detail      TEXT NOT NULL DEFAULT '',        -- human summary, NEVER raw secret args
+                session_id  TEXT NOT NULL DEFAULT ''
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -627,3 +637,29 @@ async def device_token_exists(id: str) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         async with db.execute("SELECT 1 FROM device_tokens WHERE id = ?", (id,)) as cursor:
             return await cursor.fetchone() is not None
+
+
+async def log_tool_call(
+    tool: str, origin: str, detail: str, status: str = "ran", session_id: str = ""
+) -> None:
+    """Record one tool execution/refusal (Milestone J audit log). `detail` is a
+    human summary (reuse agent._describe_action where defined) — NEVER raw args,
+    to avoid persisting secret values."""
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            "INSERT INTO audit_log (tool, origin, status, detail, session_id) VALUES (?, ?, ?, ?, ?)",
+            (tool, origin, status, detail, session_id),
+        )
+        await db.commit()
+
+
+async def get_audit_log(limit: int = 100) -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, created_at, tool, origin, status, detail, session_id "
+            "FROM audit_log ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(r) for r in rows]

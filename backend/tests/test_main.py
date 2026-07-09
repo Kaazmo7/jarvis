@@ -1,9 +1,11 @@
+import pyotp
 from fastapi.testclient import TestClient
 
 import agent
 import main
 from auth import create_access_token
-from config import get_settings
+from config import Settings, get_settings
+from ratelimit import limiter
 
 
 def test_health_no_auth_required():
@@ -87,7 +89,7 @@ def test_api_routes_win_over_static(tmp_path, monkeypatch):
 
 
 def test_chat_with_valid_token_calls_agent(monkeypatch):
-    async def fake_chat(message, session_id):
+    async def fake_chat(message, session_id, remote=False, origin="local"):
         return agent.ChatResult(session_id=session_id, reply="ack")
 
     monkeypatch.setattr(agent, "chat", fake_chat)
@@ -107,3 +109,43 @@ def test_chat_with_valid_token_calls_agent(monkeypatch):
         )
     assert resp.status_code == 200
     assert resp.json()["response"] == "ack"
+
+
+# --- 2FA login (Milestone J) -------------------------------------------------
+# login() reads settings via Depends(get_settings); a FastAPI dependency override
+# injects a Settings with a known TOTP secret. The rate limiter is disabled so
+# these extra login attempts don't collide with the rate-limit test's bucket.
+
+
+def test_login_requires_valid_totp_when_enabled():
+    secret = pyotp.random_base32()
+    test_settings = Settings(jarvis_username="admin", jarvis_password="pw123456", totp_secret=secret)
+    main.app.dependency_overrides[get_settings] = lambda: test_settings
+    limiter.enabled = False
+    try:
+        with TestClient(main.app) as client:
+            creds = {"username": "admin", "password": "pw123456"}
+            # Right password, no code — rejected.
+            assert client.post("/auth/login", data=creds).status_code == 401
+            # Wrong code — rejected.
+            assert client.post("/auth/login", data={**creds, "totp": "000000"}).status_code == 401
+            # Valid rolling code — accepted.
+            ok = client.post("/auth/login", data={**creds, "totp": pyotp.TOTP(secret).now()})
+            assert ok.status_code == 200
+            assert "access_token" in ok.json()
+    finally:
+        main.app.dependency_overrides.clear()
+        limiter.enabled = True
+
+
+def test_login_ignores_totp_when_secret_blank():
+    test_settings = Settings(jarvis_username="admin", jarvis_password="pw123456", totp_secret="")
+    main.app.dependency_overrides[get_settings] = lambda: test_settings
+    limiter.enabled = False
+    try:
+        with TestClient(main.app) as client:
+            resp = client.post("/auth/login", data={"username": "admin", "password": "pw123456"})
+            assert resp.status_code == 200
+    finally:
+        main.app.dependency_overrides.clear()
+        limiter.enabled = True

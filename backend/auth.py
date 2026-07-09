@@ -2,7 +2,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import pyotp
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jose import JWTError, jwt
 from pydantic import BaseModel
@@ -96,6 +97,7 @@ async def login(
     request: Request,
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     settings: Annotated[Settings, Depends(get_settings)],
+    totp: Annotated[str | None, Form()] = None,
 ):
     if (
         form_data.username != settings.jarvis_username
@@ -104,6 +106,14 @@ async def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    # Milestone J — second factor, only enforced once a secret is enrolled
+    # (blank = 2FA off, so upgrading never locks the user out).
+    if settings.totp_secret and not pyotp.TOTP(settings.totp_secret).verify(totp or ""):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing authenticator code",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return Token(access_token=create_access_token(settings))

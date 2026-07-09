@@ -9,10 +9,11 @@ export function apiBase(): string {
   return "http://localhost:8000";
 }
 
-export async function login(username: string, password: string): Promise<string> {
+export async function login(username: string, password: string, totp?: string): Promise<string> {
   const form = new FormData();
   form.append("username", username);
   form.append("password", password);
+  if (totp) form.append("totp", totp);
   const res = await fetch(`${apiBase()}/auth/login`, { method: "POST", body: form });
   if (!res.ok) throw new Error("Login failed");
   const { access_token } = await res.json();
@@ -185,6 +186,7 @@ export type SetupStatus = {
   spotify: { credentials: boolean; connected: boolean };
   calendar: { configured: boolean };
   weather: { configured: boolean };
+  twofa: { enabled: boolean };
   voice: { piper: boolean; kokoro: boolean; wakeword: boolean };
   playwright: { chromium: boolean };
 };
@@ -302,5 +304,60 @@ export async function revokeDevice(id: string, token: string): Promise<void> {
   });
   handleUnauthorized(res);
   if (!res.ok) throw new Error("Failed to revoke device");
+}
+
+// Milestone J — security log (tool-call audit).
+export type AuditEntry = {
+  id: number;
+  created_at: string;
+  tool: string;
+  origin: string;
+  status: string;
+  detail: string;
+  session_id: string;
+};
+
+export async function getAuditLog(token: string, limit = 50): Promise<AuditEntry[]> {
+  const { entries } = await (await getAuthed(`/audit?limit=${limit}`, token)).json();
+  return entries;
+}
+
+// Milestone J — 2FA (TOTP) enrollment.
+export type TwoFAGenerate = { secret: string; uri: string; qr: string };
+
+export async function generate2FA(token: string): Promise<TwoFAGenerate> {
+  const res = await fetch(`${apiBase()}/setup/2fa/generate`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to generate a 2FA secret");
+  return res.json();
+}
+
+export async function enable2FA(secret: string, code: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/setup/2fa/enable`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ secret, code }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to enable 2FA");
+  }
+}
+
+export async function disable2FA(code: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/setup/2fa/disable`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to disable 2FA");
+  }
 }
 

@@ -51,7 +51,7 @@
 | 39 | Image generation — local Stable Diffusion (sd-turbo), GPU-ready with CPU fallback, inline in chat | Done |
 | 40 | Multi-step autonomous tasks — `run_task` background sub-agent (ungated tools only), results via polling | Done |
 | 41 | Settings tab + first-run onboarding wizard — in-app config editing, one-click installers, in-app Spotify OAuth | Done |
-| 42 | Telegram bridge — two-way messaging channel (long polling, remote-origin security posture) | Planned — VISION.md Milestone W |
+| 42 | Telegram bridge — two-way messaging channel (long polling, remote-origin security posture) | Done — VISION.md Milestone W; needs `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` in Settings for live use |
 | 43 | Voice follow-up window — multi-turn voice without repeating the wake word | Planned — VISION.md Milestone X |
 | 44 | Voice timers — set_timer/cancel_timer/list_timers, chime via `speak`, countdown pill | Planned — VISION.md Milestone Y |
 | 45 | Recurring scheduled tasks — cron-style schedules that launch `run_task` prompts | Planned — VISION.md Milestone Z |

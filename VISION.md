@@ -617,6 +617,16 @@ is first in the W–AB order.
 **Verify:** text the bot from the phone → answer arrives; a shell-tool request
 via Telegram is refused + audited; a due reminder pushes to Telegram.
 
+**Done (2026-07-10)** — built as specced: `backend/telegram.py` (long-poll
+lifespan loop, `_api` single HTTP choke point mirroring `tools/github.py`),
+`origin="telegram"` with `remote=True`, chat-id allowlist with an onboarding
+hint when unset, speaker-only-style approval auto-deny, `_EventForwarder`
+duck-typing the `events.publish` websocket interface for deliverables, replies
+split at Telegram's 4,096-char cap. `tests/test_telegram.py` (9 tests, pure
+logic). Live end-to-end (a real @BotFather bot + phone) deferred until the
+user creates the bot — same posture as Milestone H's pending HA instance.
+Write-up: docs/remote-access.md.
+
 ### X — Voice follow-up window (no wake word for follow-ups)
 HA satellites support natural multi-turn follow-ups; Jarvis requires "hey
 jarvis" per exchange. After a spoken reply finishes (`playback_done` + decay

@@ -72,6 +72,10 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Discord
     "discord_bot_token": _FieldMeta(secret=True),
     "discord_default_channel_id": _FieldMeta(),
+    # Telegram bridge — the poll loop is started (or not) in lifespan;
+    # chat_id is read per-message, no restart needed
+    "telegram_bot_token": _FieldMeta(secret=True, restart_required=True),
+    "telegram_chat_id": _FieldMeta(),
     # Home Assistant
     "homeassistant_url": _FieldMeta(),
     "homeassistant_token": _FieldMeta(secret=True),

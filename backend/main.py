@@ -22,6 +22,7 @@ import device
 import events
 import local_voice
 import memory
+import telegram
 import voice
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
@@ -230,6 +231,11 @@ async def lifespan(app: FastAPI):
     app.state.backup_loop = (
         asyncio.create_task(_backup_loop()) if settings.backup_enabled else None
     )
+    # Milestone W — Telegram bridge; long-poll loop only when a bot token exists
+    app.state.telegram = (
+        asyncio.create_task(telegram.run(DEFAULT_SESSION_ID))
+        if settings.telegram_bot_token else None
+    )
 
     yield
 
@@ -240,6 +246,8 @@ async def lifespan(app: FastAPI):
         monitors.append(app.state.local_voice)
     if app.state.backup_loop is not None:
         monitors.append(app.state.backup_loop)
+    if app.state.telegram is not None:
+        monitors.append(app.state.telegram)
     for monitor in monitors:
         monitor.cancel()
         try:

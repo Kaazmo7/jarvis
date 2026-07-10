@@ -1,4 +1,4 @@
-# Remote access — Cloudflare Tunnel, single-origin, PWA
+# Remote access — Cloudflare Tunnel, single-origin, PWA, Telegram bridge
 
 > Split out of CLAUDE.md — detailed reference for this subsystem. Content preserved verbatim from the original phase/milestone notes.
 
@@ -16,6 +16,36 @@
 **Hardening that landed with this:** `/auth/login` is rate-limited **5/minute** — it was the only unlimited endpoint and is now the public brute-force surface. The shared slowapi limiter moved to `backend/ratelimit.py` and keys on **`CF-Connecting-IP`** (falling back to remote address) because behind cloudflared every request reaches uvicorn from 127.0.0.1, which would collapse all buckets into one. Production run is `python run_packaged.py` (uvicorn, no `--reload`, 127.0.0.1:8000); `ACCESS_TOKEN_EXPIRE_MINUTES=43200` (30 days) in `.env`; strong secrets via the existing Settings → secure-credentials flow (`POST /setup/secure`) — **mandatory before the DNS record exists**, and rotating the password there also rotates the JWT secret, logging out every device.
 
 **Accepted notes:** `/docs`/`/openapi.json` are publicly reachable (unauthenticated FastAPI defaults — API shape only, every real endpoint still requires auth). The process-global wake-word model (`device.py`'s documented limitation) is now practically reachable — only one device should stream mic at a time. Jarvis is only up while this PC runs both the backend and the cloudflared Windows service.
+
+## Telegram bridge (VISION.md Milestone W)
+
+`backend/telegram.py` — a lifespan long-poll loop (started by `main.py` only
+when `TELEGRAM_BOT_TOKEN` is set; token change requires restart) that answers
+incoming Telegram messages through `agent.chat()`. This is the
+**security-improving remote transport** (see VISION.md W): long polling means
+every connection is outbound, so the localhost-only bind and single-ingress
+rules are untouched — no webhook, no new endpoint, no public URL. With it, the
+tunnel becomes optional for day-to-day remote use.
+
+- **Allowlist:** `TELEGRAM_CHAT_ID` (Settings, no restart). Blank = incoming
+  messages never reach the agent; the bridge replies only with the sender's own
+  chat id as a setup hint. Non-matching chat ids are ignored with a log line.
+- **Remote origin:** chats run `remote=True, origin="telegram"` —
+  `_REMOTE_BLOCKED` refuses shell/file/surveillance tools exactly as for tunnel
+  requests, honoring `remote_tool_restrictions`, audited as `blocked-remote`.
+- **Approvals:** no approve/deny UI on this channel — approval-gated tools are
+  auto-denied with the description folded into the reply (the speaker-only
+  device pattern from `device.py._deliver`).
+- **Deliverables:** a module-level `_EventForwarder` (duck-types the websocket
+  `send_json` interface) subscribes to `events.py` while a chat id is
+  configured, so reminders/briefings/task results push to Telegram too;
+  re-subscribes each poll iteration in case a failed send got it dropped.
+- Replies split at 4,000 chars (Telegram's 4,096 hard cap). `telegram._api` is
+  the single HTTP choke point (httpx, mirrors `tools/github.py`) — tests fake
+  it; `tests/test_telegram.py` covers allowlist, remote-block, auto-deny,
+  forwarding, and splitting.
+- **Setup:** create a bot with @BotFather → paste the token in Settings →
+  message the bot once → it replies with your chat id → paste that in Settings.
 
 ## PWA wrapper (Phase 8 — done via Milestone C)
 

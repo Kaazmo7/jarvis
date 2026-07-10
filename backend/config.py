@@ -96,6 +96,12 @@ class Settings(BaseSettings):
     discord_bot_token: str = ""
     discord_default_channel_id: str = ""
 
+    # Milestone W — Telegram bridge (two-way, long polling, outbound-only).
+    # chat_id is the hard allowlist: blank = incoming messages never reach the
+    # agent (the bridge replies only with a setup hint).
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+
     # Milestone H — Home Assistant smart-home control
     homeassistant_url: str = ""
     homeassistant_token: str = ""

@@ -24,14 +24,14 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 
 ## Architecture
 
-`backend/`: `main.py` (app, routes, lifespan loops) · `config.py` (all env vars — single source of truth) · `auth.py` (JWT) · `agent.py` (LLM calls + tool loop) · `memory.py` (SQLite) · `voice.py` (STT/TTS/wake word) · `device.py` (`/device` WebSocket protocol) · `events.py` (pub/sub) · `tools/` (TOOLS registry — register tools in `__init__.py`). Also: `frontend/app/` (UI), `satellite/` (standalone Pi voice client), `desktop/` (Electron).
+`backend/`: `main.py` (app, routes, lifespan loops) · `config.py` (all env vars — single source of truth) · `auth.py` (JWT) · `agent.py` (LLM calls + tool loop) · `memory.py` (SQLite) · `voice.py` (STT/TTS/wake word) · `device.py` (`/device` WebSocket protocol) · `events.py` (pub/sub) · `telegram.py` (Telegram bridge — remote origin, long polling) · `tools/` (TOOLS registry — register tools in `__init__.py`). Also: `frontend/app/` (UI), `satellite/` (standalone Pi voice client), `desktop/` (Electron).
 
 ## Hard rules
 
 - Backend binds **localhost-only, permanently** — the cloudflared tunnel (`jarvis.m4tthew.org`) is the sole ingress. Never add `--host 0.0.0.0`.
 - Secrets live in `.env` (gitignored), never committed or logged. All `.env` writes go through `envfile.write_env_values()`; user-editable settings need a `_FIELDS` entry in `setup_api.py`.
 - JWT auth on every route except `/health` and `/auth/login`.
-- Host-mutating tools are approval-gated (`_APPROVAL_REQUIRED` in `agent.py`); remote (tunnel) origins additionally hard-block shell/file/surveillance tools (`_REMOTE_BLOCKED`).
+- Host-mutating tools are approval-gated (`_APPROVAL_REQUIRED` in `agent.py`); remote origins (tunnel AND the Telegram bridge) additionally hard-block shell/file/surveillance tools (`_REMOTE_BLOCKED`).
 - New agent tools: one `ToolDef` entry in `backend/tool_registry.py` (schema, usage text, group, gating flags) + the implementation in `tools/__init__.py`'s TOOLS dict or an inline `_run_tool` branch — `agent.py`'s `_TOOLS`/`_APPROVAL_REQUIRED`/etc. are derived views.
 - Commit each finished feature to main; message says what + why; **no co-authored-by lines**. Parent-dir CLAUDE.md behavioral guidelines (think before coding, simplicity first, surgical changes) apply throughout.
 
@@ -44,7 +44,7 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 | `docs/tools.md` | Email, browser tools, screen monitoring, file search, browser automation, Home Assistant |
 | `docs/voice.md` | STT/TTS, wake word, native local voice loop, streaming + barge-in |
 | `docs/device-protocol.md` | `/events` → `/device` WebSocket protocol, satellites, device tokens |
-| `docs/remote-access.md` | Cloudflare Tunnel, single-origin design, PWA |
+| `docs/remote-access.md` | Cloudflare Tunnel, single-origin design, PWA, Telegram bridge |
 | `docs/desktop.md` | Electron + PyInstaller packaging (collect-all flags!), tray service |
 | `docs/memory.md` | Rolling summarization, reminders, DB backups |
 | `docs/frontend.md` | HUD theme, tool badges, holographic orb |

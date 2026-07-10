@@ -38,7 +38,7 @@ _TOOL_INSTRUCTIONS = (
     "When the user tells you something worth remembering, call save_fact. "
     "When asked to forget something, call forget_fact. "
     "Use list_inbox and read_email to check email. To send an email, first call draft_email, "
-    "then call send_email with the returned draft id — never skip the draft step. "
+    "then call send_email with the returned draft id (requires approval) — never skip the draft step. "
     "Use read_file and list_dir to inspect files and directories. Use write_file to create or "
     "overwrite a file, run_code to execute a Python or PowerShell snippet, run_shell to run a "
     "shell command, and open_app to launch an application. Use screenshot to capture what's "
@@ -121,7 +121,7 @@ _APPROVAL_REQUIRED = {
     "run_code", "run_shell", "write_file", "open_app", "screenshot", "watch_screen",
     "browser_navigate", "browser_click", "browser_fill", "browser_submit", "browser_get_text",
     "watch_system", "set_clipboard", "github_create_issue", "import_transactions",
-    "discord_send", "run_task",
+    "discord_send", "run_task", "send_email",
 }
 
 # Tools refused outright from a remote (public-tunnel) origin, even with a
@@ -1653,6 +1653,12 @@ def _describe_action(name: str, args: dict) -> str:
         return f"Send Discord message to {target}: {args.get('message')}"
     if name == "run_task":
         return f"Start autonomous background task: {args.get('goal')}"
+    if name == "send_email":
+        from tools.email import describe_draft  # lazy, like _run_tool's TOOLS import
+        desc = describe_draft(args.get("draft_id", ""))
+        # Recipient + subject, never the body (Milestone M — the approval is
+        # the prompt-injection checkpoint, the body may be attacker-shaped).
+        return f"Send email {desc}" if desc else f"Send email draft: {args.get('draft_id')}"
     return f"Run {name} with {args}"
 
 

@@ -94,3 +94,23 @@ async def test_discord_send_requires_approval(fake_acompletion):
     # The full message text is what the user approves — it must be visible.
     assert "Dinner at 7?" in result.approval.description
     assert "default channel" in result.approval.description
+
+
+async def test_send_email_requires_approval(fake_acompletion):
+    # Milestone M — outbound email is the prompt-injection checkpoint.
+    # Seed a real draft (in-memory only, no network) so the approval prompt
+    # can show recipient + subject.
+    from tools.email import _get_provider
+
+    draft_id = _get_provider().draft("bob@example.com", "Lunch plans", "the secret body")
+    fake_acompletion.responses.append(
+        make_tool_call_response("send_email", {"draft_id": draft_id}, call_id="call_1")
+    )
+    result = await agent.chat("Send that email", session_id="test-session")
+    assert result.approval is not None
+    assert len(agent._PENDING) == 1
+    # Recipient and subject are what the user approves — never the body,
+    # which may be attacker-shaped text the model was injected with.
+    assert "bob@example.com" in result.approval.description
+    assert "Lunch plans" in result.approval.description
+    assert "the secret body" not in result.approval.description

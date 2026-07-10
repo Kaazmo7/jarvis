@@ -38,3 +38,13 @@ async def draft_email(to: str, subject: str, body: str) -> str:
 async def send_email(draft_id: str) -> str:
     success = await asyncio.to_thread(_get_provider().send, draft_id)
     return "Email sent." if success else f"No draft found with id {draft_id}."
+
+
+def describe_draft(draft_id: str) -> str | None:
+    """Recipient + subject of a pending draft, for the send_email approval
+    prompt (Milestone M). Never the body — same redaction reasoning as
+    browser_fill's describer. None if the draft id is unknown."""
+    msg = _get_provider()._drafts.get(draft_id)
+    if msg is None:
+        return None
+    return f"to {msg['To']}, subject: {msg['Subject']}"

@@ -591,6 +591,17 @@ works, but a chat app is the natural phone interface. Telegram over Discord:
 long polling means **outbound-only** connections — the localhost-only bind and
 single-ingress rules stay intact (same posture as cloudflared), no webhook, no
 new endpoint.
+
+**Strategic upgrade (2026-07-10, from a peer-architecture review):** this is
+also the security-improving remote transport, not just an extra channel.
+OpenClaw's gateway model — the mature multi-channel pattern — explicitly avoids
+exposing the assistant to the public internet at all; messaging platforms'
+infrastructure does the delivery over outbound connections only. Once W works,
+the Cloudflare Tunnel (JWT password as the only gate in front of a
+shell-capable backend — the risk Milestone C accepted and J/L/R keep
+hardening) can become **optional**: Telegram for day-to-day remote use, tunnel
+kept for when the full HUD UI is wanted on the phone. That reframing is why W
+is first in the W–AB order.
 - New `backend/telegram.py`: a lifespan long-poll loop (gated by
   `TELEGRAM_BOT_TOKEN` in Settings, idle-until-configured like HA). Incoming
   message → `agent.chat()` → reply via `sendMessage`.

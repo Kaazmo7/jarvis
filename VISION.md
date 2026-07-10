@@ -495,8 +495,8 @@ browser confirms no behavior change.
 ## Queued milestones R–V (added 2026-07-10, from a full-project gap review)
 
 A gap review after Q found one real security hole (R, now fixed) plus four
-smaller hardening/robustness items. Recommended order: **R** (done) → **T**
-(locks R's class in) → **S** → **U** → **V**. All small; none is a rewrite.
+smaller hardening/robustness items. R and T are done. Recommended order:
+**R** → **T** (both done) → **S** → **U** → **V**. All small; none is a rewrite.
 
 ### R — Block remote `run_task` launch — DONE
 `run_task` was `requires_approval=True` but not `remote_blocked`, and its
@@ -510,19 +510,19 @@ correct gate, and the existing choke points refuse it before the approval
 branch (no `_PENDING`, `blocked-remote` audit entry). Local launch unchanged.
 Committed 2026-07-10; full suite **151 passed**. Write-up in `docs/security.md`.
 
-### T — Security-invariant tests over the tool-gating paths
-`tools/` and per-tool gating enforcement have zero automated coverage; R was
+### T — Security-invariant tests over the tool-gating paths — DONE
+`tools/` and per-tool gating enforcement had zero automated coverage; R was
 exactly the class that slips through when tool-level behavior isn't tested.
-Not about testing network calls — pin the invariants that currently rely on
-reading code.
-- New `tests/test_tool_gating.py` (pure logic, fake LLM), parametrized over
-  the sets so it stays correct as the registry grows: every `_REMOTE_BLOCKED`
-  tool is refused on a remote turn (no `_PENDING`, `blocked-remote` audit
-  entry); every `_APPROVAL_REQUIRED` tool pauses on a local turn; a guard test
-  asserting no `_REMOTE_BLOCKED` tool can execute via the autonomous loop
-  (locks in R and its class).
-**Verify:** green; temporarily reverting R's flag makes the autonomous-loop
-guard fail (proves it bites).
+Not about testing network calls — pin the invariants that relied on reading
+code. Shipped `tests/test_tool_gating.py` (pure logic, fake LLM): parametrized
+over the live sets (`_REMOTE_BLOCKED`/`_APPROVAL_REQUIRED`) — every
+remote-blocked tool refused on a remote turn (no `_PENDING`, `blocked-remote`
+audit), every approval-required tool pauses on a local turn — plus a by-name
+`_MUST_BLOCK_REMOTE` floor set (parametrization can't catch a tool *leaving*
+the set) and the coupled R guard (the sub-agent loop is unrestricted, so
+`run_task` must be remote-blocked). Verified both new guards fail when R's flag
+is reverted, nothing else. Committed 2026-07-10; full suite **183 passed** (32
+new). Write-up in `docs/testing.md`.
 
 ### S — Bound the `_PENDING` approval store
 `_PENDING` is only `.pop()`ed on explicit approve/deny. A device that

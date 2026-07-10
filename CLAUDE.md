@@ -492,6 +492,16 @@ Voice was turn-based: wake → **full** reply generated → **full** WAV synthes
 
 **Deliberately not done**: barge-in before first audio (cancelling a still-silent generation — nothing audible to interrupt); VAD/"just start talking" interruption (needs AEC everywhere; revisit post-GPU if wanted); streaming the `/device` typed-`text` path or display token deltas.
 
+## Remote read/exfiltration restrictions (VISION.md Milestone L)
+
+Milestone J blocked remote *mutation* but not remote *reading* — a leaked token over the tunnel could still read any file under home, read the clipboard, and (approving its own prompts) take screenshots or start `watch_screen`. **`_REMOTE_BLOCKED` widened** from the 4 host-mutation tools to also cover `screenshot`/`watch_screen`/`get_clipboard` (surveillance) and `read_file`/`list_dir`/`search_files`/`read_document` (file exfiltration) — a pure set-membership change; the two choke points (`_process_tool_calls`, `_stream_rounds`) already sit before the `_APPROVAL_REQUIRED` check, so blocked tools never create a `_PENDING` entry whether gated or not. The set is **no longer a subset of `_APPROVAL_REQUIRED`** (five of the new tools are ungated locally), which forced one companion fix: the two blocked-remote audit sites now call `_audit_detail(name, args)` instead of `_describe_action(name, args)` directly — `_describe_action`'s fallback echoes raw args, and only `_audit_detail` knows to log name-only for ungated tools. Same `blocked-remote` audit status and `remote_tool_restrictions` toggle as J.
+
+**Deliberately still allowed remotely:** email reading (`list_inbox`/`read_email`) — remote email is a core phone use case; blocking it would gut remote Jarvis. Accepted, documented trade-off.
+
+**Also:** removed the dead `app_host: "0.0.0.0"` default from `config.py` (and `APP_HOST` from `.env.sample`) — nothing ever read it (HANDOFF.md documented it as dead config) and it contradicted the load-bearing localhost-only-bind rule. Safe removal: `Settings` has `extra="ignore"`, so a real `.env` still containing `APP_HOST` is silently ignored.
+
+**Tests:** `test_remote_restrictions.py` gained the read-tool trio — remote `read_file` blocked (no pending, `blocked-remote` audit entry with **empty detail**, proving the `_audit_detail` switch), local `read_file` still runs ungated, toggle off restores remote reads. Full suite: **148 passed.**
+
 ---
 
 ## Behavioral guidelines

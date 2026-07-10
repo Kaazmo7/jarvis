@@ -365,12 +365,12 @@ See CLAUDE.md's Milestone K section for the full design.
 ## Queued milestones L–Q (added 2026-07-09, from a full-codebase review)
 
 A review pass after Milestone K ranked six concerns; each gets a milestone.
-None are started. Recommended order: **L → M** (small security wins, do first),
+L is done. Recommended order: **L → M** (small security wins, do first),
 **P** when the 3060 arrives (hardware-gated), then **N → O** (refactors), **Q**
 opportunistically. L/M/N/O are all small — the review's theme was "fixable with
 targeted moves, not rewrites."
 
-### L — Remote read/exfiltration restrictions
+### L — Remote read/exfiltration restrictions — DONE
 Milestone J blocked remote *mutation* (`_REMOTE_BLOCKED` = run_code/run_shell/
 write_file/open_app) but not remote *reading*: a leaked token over the tunnel
 can still read any file under home (`read_file`/`list_dir`/`search_files`/

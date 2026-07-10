@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 import agent
@@ -64,6 +66,49 @@ async def test_approval_denied_does_not_run_tool(fake_acompletion, monkeypatch):
 async def test_resolve_approval_unknown_id_raises():
     with pytest.raises(ValueError):
         await agent.resolve_approval("not-a-real-id", approved=True)
+
+
+def test_discard_pending_removes_entry(fake_acompletion):
+    # Milestone S — the device-disconnect cleanup hook.
+    agent._PENDING["abc"] = agent._PendingApproval(state=None, tool_call=None)
+    agent.discard_pending("abc")
+    assert "abc" not in agent._PENDING
+    agent.discard_pending("abc")  # idempotent — no KeyError on a second call
+
+
+async def test_expired_pending_is_rejected_on_resolve(fake_acompletion):
+    # Milestone S — an entry older than the TTL must not be resolvable, even if
+    # the lazy sweep hasn't run (no new approval created since).
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo hi"}, call_id="call_1")
+    )
+    result = await agent.chat("run echo hi", session_id="s")
+    approval_id = result.approval.id
+
+    agent._PENDING[approval_id].created_at = time.monotonic() - (agent._PENDING_TTL_SECONDS + 1)
+
+    with pytest.raises(ValueError):
+        await agent.resolve_approval(approval_id, approved=True)
+
+
+async def test_new_approval_evicts_expired_pending(fake_acompletion):
+    # Milestone S — inserting a new pending sweeps ones past the TTL, bounding
+    # _PENDING without a background loop.
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo one"}, call_id="call_1")
+    )
+    first = await agent.chat("run echo one", session_id="s")
+    stale_id = first.approval.id
+    agent._PENDING[stale_id].created_at = time.monotonic() - (agent._PENDING_TTL_SECONDS + 1)
+
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo two"}, call_id="call_2")
+    )
+    second = await agent.chat("run echo two", session_id="s")
+
+    assert stale_id not in agent._PENDING  # swept on the new insert
+    assert second.approval.id in agent._PENDING
+    assert len(agent._PENDING) == 1
 
 
 async def test_watch_screen_requires_approval(fake_acompletion):

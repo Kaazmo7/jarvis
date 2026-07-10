@@ -68,3 +68,12 @@ Adding a tool used to touch five places in `agent.py` (schema in `_TOOLS`, prose
 **Consequence:** every chat turn now issues streaming completions (`stream=True`), including image-attached turns and background loops — `conftest.fake_acompletion` already answered streaming calls (Milestone K), so the suite needed zero edits.
 
 **Verified** (2026-07-10): full suite 149 passed with no test edits, plus a throwaway script driving the real app over HTTP — `POST /chat` paused on a gated `run_shell` with the right description, `POST /chat/approve` (approve) resumed through the new streaming continuation with `tools_used=["run_shell"]`, a second round-trip denied cleanly, and both assistant replies landed in history in order.
+
+## Bounded `_PENDING` approval store (VISION.md Milestone S)
+
+`_PENDING` (`agent.py`, in-memory approval store) was only ever `.pop()`ed on explicit approve/deny. An approval that was never answered — a browser closed after a `/chat/stream` approval event, a `/device` connection dropped mid-prompt — leaked its `_PendingApproval` (which holds the whole `_ChatState`, including the message list) forever, and its `approval_id` stayed resolvable indefinitely. Two-part fix, no background loop (matching the project's lazy-cleanup convention):
+
+- **Lazy TTL.** `_PendingApproval` gained `created_at` (a `time.monotonic()` default). Both insert sites now go through `_add_pending()`, which first evicts entries older than `_PENDING_TTL_SECONDS` (1800s / 30 min — far beyond any real approval wait). `resolve_approval` **also** rejects an entry past the TTL even if no insert has swept it yet, so a stale `_ChatState` can never be resolved (the existing `ValueError` message already said "may have expired"). No new state, no reaper task.
+- **Explicit device-disconnect cleanup.** `device.py handle`'s `finally` now calls `agent.discard_pending(conn.pending_approval_id)` (a new one-line public helper) when a connection with an outstanding approval drops — the common case, cleaned immediately rather than waiting for the TTL.
+
+**Tests:** `test_agent_approval.py` — `discard_pending` idempotency, an expired entry rejected on resolve, and a new approval evicting a backdated one. `test_device.py::test_device_disconnect_drops_pending_approval` — a display device that receives an approval then closes without answering leaves `_PENDING` empty (polls briefly since `handle`'s `finally` runs on the TestClient portal thread). Full suite: **187 passed.**

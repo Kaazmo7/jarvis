@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
@@ -179,6 +180,28 @@ def test_device_approval_roundtrip(fake_acompletion, monkeypatch):
     assert reply["type"] == "display"
     assert reply["text"] == "Done, sir."
     assert reply["tools_used"] == ["run_shell"]
+
+
+def test_device_disconnect_drops_pending_approval(fake_acompletion):
+    # Milestone S — a device that disconnects with an unanswered approval must
+    # not leak its _PENDING entry (which holds the connection's _ChatState).
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_shell", {"command": "echo hi"})
+    )
+    with TestClient(main.app) as client:
+        with _device(client, ["display"]) as ws:
+            ws.send_json({"type": "text", "text": "run echo hi"})
+            assert ws.receive_json()["role"] == "user"
+            approval = ws.receive_json()
+            assert approval["type"] == "approval"
+            assert len(agent._PENDING) == 1  # pending exists while connected
+        # Socket closed without an approval_response — handle()'s finally runs on
+        # the portal thread, so poll briefly for the cleanup to land.
+        for _ in range(40):
+            if not agent._PENDING:
+                break
+            time.sleep(0.05)
+    assert agent._PENDING == {}
 
 
 def test_device_approval_auto_denied_without_display(fake_acompletion, monkeypatch):

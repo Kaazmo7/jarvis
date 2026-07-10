@@ -495,8 +495,8 @@ browser confirms no behavior change.
 ## Queued milestones R–V (added 2026-07-10, from a full-project gap review)
 
 A gap review after Q found one real security hole (R, now fixed) plus four
-smaller hardening/robustness items. R and T are done. Recommended order:
-**R** → **T** (both done) → **S** → **U** → **V**. All small; none is a rewrite.
+smaller hardening/robustness items. R, T, and S are done. Remaining: **U** →
+**V**. All small; none is a rewrite.
 
 ### R — Block remote `run_task` launch — DONE
 `run_task` was `requires_approval=True` but not `remote_blocked`, and its
@@ -524,22 +524,18 @@ the set) and the coupled R guard (the sub-agent loop is unrestricted, so
 is reverted, nothing else. Committed 2026-07-10; full suite **183 passed** (32
 new). Write-up in `docs/testing.md`.
 
-### S — Bound the `_PENDING` approval store
-`_PENDING` is only `.pop()`ed on explicit approve/deny. A device that
-disconnects mid-approval (`device.py handle`'s finally only unsubscribes from
-events) or a browser that closes after a `/chat/stream` approval event leaks
-its `_ChatState` (holds the message list) forever, and the `approval_id`
-stays resolvable indefinitely.
-- Explicit cleanup: `agent.discard_pending(approval_id)` helper, called in
-  `device.py handle`'s finally when `conn.pending_approval_id` is set.
-- Lazy TTL for HTTP orphans (no background loop — matches the "simplest
-  option" convention): add `created_at` to `_PendingApproval`; sweep entries
-  older than ~30 min on each new insert; `resolve_approval` treats an expired
-  id as unknown.
-- Tests: device disconnect with a pending drops it (`test_device.py`); a
-  backdated entry is evicted on the next insert and no longer resolves
-  (`test_agent_approval.py`).
-**Verify:** suite green; the two new cases pin both cleanup paths.
+### S — Bound the `_PENDING` approval store — DONE
+`_PENDING` was only `.pop()`ed on explicit approve/deny, so an unanswered
+approval (browser closed after a `/chat/stream` approval event, `/device`
+dropped mid-prompt) leaked its `_ChatState` forever and stayed resolvable
+indefinitely. Fixed two ways, no background loop: (1) lazy TTL —
+`_PendingApproval.created_at` + `_add_pending()` evicts entries older than
+`_PENDING_TTL_SECONDS` (30 min) on each insert, and `resolve_approval` also
+rejects a past-TTL entry even if unswept; (2) `agent.discard_pending()` called
+in `device.py handle`'s finally on disconnect. Tests: `discard_pending`
+idempotency, expired-rejected-on-resolve, new-approval-evicts-backdated
+(`test_agent_approval.py`), device-disconnect-drops-pending (`test_device.py`).
+Committed 2026-07-10; full suite **187 passed**. Write-up in `docs/agent.md`.
 
 ### U — Fix the screenshot-round tool-instruction residue
 The screenshot branch (`_append_tool_result`) drops `tools`/`tool_choice` for

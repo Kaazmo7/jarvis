@@ -135,6 +135,10 @@ async def handle(websocket, session_id: str) -> None:
         # In-flight chat tasks are NOT cancelled — the exchange already
         # happened and belongs in memory (same reasoning as briefing chats);
         # their sends to the dead socket fail into _fail/_set_idle harmlessly.
+        # Milestone S — but an unanswered approval left a _PENDING entry (holding
+        # this connection's _ChatState); drop it so it doesn't linger until TTL.
+        if conn.pending_approval_id:
+            agent.discard_pending(conn.pending_approval_id)
         events.unsubscribe(conn)
 
 

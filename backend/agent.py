@@ -149,11 +149,33 @@ class _PendingApproval:
     state: _ChatState
     tool_call: object
     remaining: list = field(default_factory=list)
+    created_at: float = field(default_factory=time.monotonic)  # Milestone S — for TTL eviction
 
 
 # In-memory, like the Gmail draft store — doesn't survive a backend restart,
 # acceptable for a single-user tool.
 _PENDING: dict[str, _PendingApproval] = {}
+
+# Milestone S — an approval that is never answered (browser closed after a
+# /chat/stream approval event, device dropped mid-prompt) would otherwise leak
+# its _ChatState forever and stay resolvable indefinitely. Evict entries older
+# than this on each new insert (lazy — no background loop, matching the project
+# convention), and reject a resolve of an entry past it.
+_PENDING_TTL_SECONDS = 1800  # 30 min — far longer than any real approval wait
+
+
+def _add_pending(approval_id: str, pending: _PendingApproval) -> None:
+    now = time.monotonic()
+    for stale in [k for k, p in _PENDING.items() if now - p.created_at > _PENDING_TTL_SECONDS]:
+        del _PENDING[stale]
+    _PENDING[approval_id] = pending
+
+
+def discard_pending(approval_id: str) -> None:
+    """Drop a pending approval without resolving it — device.py calls this when a
+    connection with an outstanding approval disconnects, so the abandoned
+    _ChatState doesn't linger."""
+    _PENDING.pop(approval_id, None)
 
 # One active screen watch at a time — in-memory, same survival caveats as _PENDING.
 _SCREEN_WATCH: dict | None = None  # {condition: str, interval_seconds: int, last_checked: float}
@@ -740,7 +762,7 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
 
         if name in _APPROVAL_REQUIRED:
             approval_id = str(uuid.uuid4())
-            _PENDING[approval_id] = _PendingApproval(state=state, tool_call=tc, remaining=tool_calls)
+            _add_pending(approval_id, _PendingApproval(state=state, tool_call=tc, remaining=tool_calls))
             return ChatResult(
                 session_id=state.session_id,
                 approval=ApprovalRequest(id=approval_id, description=_describe_action(name, args)),
@@ -843,11 +865,11 @@ async def _stream_rounds(state: _ChatState):
 
             if name in _APPROVAL_REQUIRED:
                 approval_id = str(uuid.uuid4())
-                _PENDING[approval_id] = _PendingApproval(
+                _add_pending(approval_id, _PendingApproval(
                     state=state,
                     tool_call=tc,
                     remaining=tool_calls[i + 1:],
-                )
+                ))
                 yield {
                     "type": "approval",
                     "id": approval_id,
@@ -974,7 +996,9 @@ async def chat(
 
 async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
     pending = _PENDING.pop(approval_id, None)
-    if pending is None:
+    # Milestone S — reject an expired entry even if the lazy sweep hasn't run
+    # yet (no new approval since), so a stale _ChatState can never be resolved.
+    if pending is None or time.monotonic() - pending.created_at > _PENDING_TTL_SECONDS:
         raise ValueError("No such pending approval — it may have expired or already been resolved.")
 
     tc = pending.tool_call

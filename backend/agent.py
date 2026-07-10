@@ -690,6 +690,17 @@ def _append_tool_result(state: _ChatState, tc, name: str, result: str) -> None:
         # tools for the round that actually sees the screenshot.
         state.kwargs.pop("tools", None)
         state.kwargs.pop("tool_choice", None)
+        # Milestone U — the system message from round 1 still carries
+        # _TOOL_INSTRUCTIONS (the model needed them to choose screenshot). Their
+        # prose ("Use screenshot to…", "call save_fact…") re-primes llava to emit
+        # tool-call-shaped JSON instead of describing the image, so strip that
+        # block for the vision round too — the same reason chat()'s image path
+        # omits tool instructions entirely (include_tools=False). _build_system_prompt
+        # joins _TOOL_INSTRUCTIONS as a discrete "\n\n"-delimited block, so this
+        # removes exactly it; a no-op if it was already absent.
+        sys_msg = state.kwargs["messages"][0]
+        if isinstance(sys_msg.get("content"), str):
+            sys_msg["content"] = sys_msg["content"].replace("\n\n" + _TOOL_INSTRUCTIONS, "")
         return
     state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
 

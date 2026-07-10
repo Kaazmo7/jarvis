@@ -36,6 +36,14 @@ async def test_screenshot_approval_injects_synthetic_image_message(fake_acomplet
     assert fake_acompletion.calls[-1]["model"] == f"ollama_chat/{isolated_db.ollama_vision_model}"
     assert "tools" not in fake_acompletion.calls[-1]
     assert "tool_choice" not in fake_acompletion.calls[-1]
+    # Milestone U — the system message for the vision round also drops the tool
+    # instructions (which otherwise re-prime the model to emit tool-call JSON).
+    system_content = fake_acompletion.calls[-1]["messages"][0]["content"]
+    assert agent._TOOL_INSTRUCTIONS not in system_content
+    # A distinctive phrase from the instructions is gone, but the base persona
+    # prompt is intact.
+    assert "Use screenshot to capture" not in system_content
+    assert "You are Jarvis" in system_content
 
 
 async def test_screenshot_denial_does_not_inject_image_message(fake_acompletion, monkeypatch):

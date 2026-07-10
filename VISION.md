@@ -495,8 +495,8 @@ browser confirms no behavior change.
 ## Queued milestones R–V (added 2026-07-10, from a full-project gap review)
 
 A gap review after Q found one real security hole (R, now fixed) plus four
-smaller hardening/robustness items. R, T, and S are done. Remaining: **U** →
-**V**. All small; none is a rewrite.
+smaller hardening/robustness items. R, T, S, and U are done. Remaining: **V**
+(and its item 1 is the only code part). All small; none is a rewrite.
 
 ### R — Block remote `run_task` launch — DONE
 `run_task` was `requires_approval=True` but not `remote_blocked`, and its
@@ -537,18 +537,19 @@ idempotency, expired-rejected-on-resolve, new-approval-evicts-backdated
 (`test_agent_approval.py`), device-disconnect-drops-pending (`test_device.py`).
 Committed 2026-07-10; full suite **187 passed**. Write-up in `docs/agent.md`.
 
-### U — Fix the screenshot-round tool-instruction residue
-The screenshot branch (`_append_tool_result`) drops `tools`/`tool_choice` for
-the round that sees the image but leaves `messages[0]` carrying full
+### U — Fix the screenshot-round tool-instruction residue — DONE
+The screenshot branch (`_append_tool_result`) dropped `tools`/`tool_choice`
+for the round that sees the image but left `messages[0]` carrying full
 `_TOOL_INSTRUCTIONS`, which primes llava to emit tool-call-shaped JSON instead
-of describing the screenshot (documented known risk in `docs/agent.md`).
-- In that branch, also rebuild the system message via
-  `_build_system_prompt(session_id, include_tools=False)` (the exact helper
-  `chat()`'s image path already uses) and overwrite `messages[0]`.
-- Test: after a `screenshot` tool result, the next `acompletion` call has no
-  `tools` AND its system message contains no tool-instruction text.
-**Verify:** test green; full behavioral confirmation waits on `ollama pull
-llava` (same live-model gap Phase 16/22 carry) — fold into Milestone P.
+of describing the screenshot. Fixed by stripping the instructions block from
+the existing system message in place (`replace("\n\n" + _TOOL_INSTRUCTIONS,
+"")`) — a string strip, not `_build_system_prompt(include_tools=False)`,
+because `_append_tool_result` is sync and the instructions are a discrete
+`"\n\n"`-joined block. `test_agent_screenshot.py` extended: the vision round's
+system message no longer contains the tool instructions while the persona
+prompt remains. Committed 2026-07-10; full suite **187 passed**. Full
+behavioral confirmation (llava describing vs hallucinating) still needs
+`ollama pull llava` — folded into P. Write-up in `docs/agent.md`.
 
 ### V — De-brittle the packaging (two independent items)
 1. **Hardcoded `C:\Users\dudle\Projects\jarvis\.env`** in `config.py` (and the

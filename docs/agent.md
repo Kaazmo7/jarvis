@@ -29,7 +29,7 @@ A second, unrelated confound surfaced during live testing: earlier broken test r
 
 **Verified live** against the real running backend with llava on CPU (~2-4 min per round-trip): with a clean session and clean facts, the model correctly describes the attached image's actual content instead of hallucinating a tool call. Description *accuracy* itself is mediocre (llava on CPU misread some details in testing) — that's model quality, not a plumbing bug.
 
-**Known related risk, not fixed:** the screenshot path drops `tools` from the API call for the round that actually sees the captured image, but the system message already in the conversation history from round 1 (built when tools were legitimately available, since the model needs them to decide to call `screenshot` in the first place) still carries the full tool-instructions text. The same hallucination class could theoretically resurface there — flagged, not reproduced or fixed.
+**Known related risk — fixed in Milestone U (see below):** the screenshot path dropped `tools` from the API call for the round that sees the captured image, but the system message from round 1 (built when tools were legitimately available, since the model needs them to decide to call `screenshot`) still carried the full tool-instructions text, so the same hallucination class could resurface there.
 
 ## Model / latency strategy (VISION.md Milestone G)
 
@@ -77,3 +77,11 @@ Adding a tool used to touch five places in `agent.py` (schema in `_TOOLS`, prose
 - **Explicit device-disconnect cleanup.** `device.py handle`'s `finally` now calls `agent.discard_pending(conn.pending_approval_id)` (a new one-line public helper) when a connection with an outstanding approval drops — the common case, cleaned immediately rather than waiting for the TTL.
 
 **Tests:** `test_agent_approval.py` — `discard_pending` idempotency, an expired entry rejected on resolve, and a new approval evicting a backdated one. `test_device.py::test_device_disconnect_drops_pending_approval` — a display device that receives an approval then closes without answering leaves `_PENDING` empty (polls briefly since `handle`'s `finally` runs on the TestClient portal thread). Full suite: **187 passed.**
+
+## Screenshot-round tool-instruction residue (VISION.md Milestone U)
+
+Closes the "known related risk" the vision section flagged. The `screenshot` branch of `_append_tool_result` already switched to the vision model and popped `tools`/`tool_choice` for the round that sees the captured image, but `messages[0]` (the system prompt built in round 1, when tools were legitimately offered so the model could choose `screenshot`) still carried the full `_TOOL_INSTRUCTIONS` prose — which re-primes llava to emit tool-call-shaped JSON instead of describing the image, the exact failure `chat()`'s image path avoids by building its system prompt with `include_tools=False`.
+
+**Fix:** the same branch now strips the tool-instructions block from the existing system message in place — `sys_msg["content"].replace("\n\n" + _TOOL_INSTRUCTIONS, "")`. Done as a string strip rather than an `await _build_system_prompt(session_id, include_tools=False)` because `_append_tool_result` is **sync** (making it async would ripple to all three call sites) and because `_build_system_prompt` joins `_TOOL_INSTRUCTIONS` as a discrete `"\n\n"`-delimited block, so the strip removes exactly it (no-op if already absent — e.g. a second screenshot in one turn). The base persona, date, facts, and summary blocks are untouched.
+
+**Tests:** `test_agent_screenshot.py`'s approval test extended — after the screenshot image is injected, the vision round's system message no longer contains `_TOOL_INSTRUCTIONS` (nor the distinctive "Use screenshot to capture" phrase) while `"You are Jarvis"` remains. Full suite: **187 passed.** **Full behavioral confirmation (llava actually describing the screenshot instead of hallucinating a call) still needs `ollama pull llava`** — same live-model gap Phase 16/22 carry; fold into Milestone P.

@@ -365,9 +365,8 @@ See CLAUDE.md's Milestone K section for the full design.
 ## Queued milestones L–Q (added 2026-07-09, from a full-codebase review)
 
 A review pass after Milestone K ranked six concerns; each gets a milestone.
-L, M, and N are done. Recommended order: **L → M** (small security wins, do first),
-**P** when the 3060 arrives (hardware-gated), then **N → O** (refactors), **Q**
-opportunistically. L/M/N/O are all small — the review's theme was "fixable with
+L, M, N, and O are done. Remaining: **P** when the 3060 arrives (hardware-gated),
+**Q** opportunistically. L/M/N/O are all small — the review's theme was "fixable with
 targeted moves, not rewrites."
 
 ### L — Remote read/exfiltration restrictions — DONE
@@ -436,7 +435,7 @@ gated/remote-blocked flags, and an optional describe fn.
 **Verify:** full suite green with no test edits (except imports); adding a
 dummy tool touches exactly one place, then delete it.
 
-### O — Fold the non-streaming chat path into the streaming one
+### O — Fold the non-streaming chat path into the streaming one — DONE
 `chat()`/`_run_rounds` duplicate `stream_chat()`/`_stream_rounds` almost
 line-for-line — Milestone J already paid the tax (the remote-block branch had
 to land in both). One copy of the round loop means one place for every future

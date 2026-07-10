@@ -757,32 +757,12 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
     return None
 
 
-async def _run_rounds(state: _ChatState) -> ChatResult:
-    while state.rounds_done < _MAX_ROUNDS:
-        state.rounds_done += 1
-        response = await litellm.acompletion(**state.kwargs)
-        msg = response.choices[0].message
-
-        if not msg.tool_calls:
-            reply = msg.content or ""
-            await memory.save_message(state.session_id, "assistant", reply)
-            return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used, images=state.images)
-
-        state.kwargs["messages"].append(msg)
-        pending = await _process_tool_calls(state, list(msg.tool_calls))
-        if pending is not None:
-            return pending
-
-    # Loop exhausted without a final text reply. Forcing another completion
-    # risks the model hallucinating garbage from the tool-call-laden history,
-    # so fail cleanly instead.
-    reply = "I wasn't able to complete that — could you try rephrasing?"
-    await memory.save_message(state.session_id, "assistant", reply)
-    return ChatResult(session_id=state.session_id, reply=reply, tools_used=state.tools_used, images=state.images)
-
-
 async def _stream_rounds(state: _ChatState):
-    """Streaming variant of _run_rounds. Yields event dicts instead of a ChatResult.
+    """The tool-call round loop (Milestone O folded the non-streaming copy into
+    this one — chat() and resolve_approval consume it via _collect_stream).
+    Yields event dicts: token {text}, tool {name}, approval {id, description,
+    session_id, tools_used, images}, done {session_id, tools_used, images},
+    error {message, session_id, tools_used, images}.
 
     Tool-call rounds accumulate deltas internally to keep _run_tool and
     _append_tool_result reusable. Only the final text-only round streams tokens.
@@ -872,6 +852,9 @@ async def _stream_rounds(state: _ChatState):
                     "type": "approval",
                     "id": approval_id,
                     "description": _describe_action(name, args),
+                    "session_id": state.session_id,
+                    "tools_used": state.tools_used,
+                    "images": state.images,
                 }
                 return
 
@@ -883,9 +866,18 @@ async def _stream_rounds(state: _ChatState):
             )
             yield {"type": "tool", "name": name}
 
+    # Loop exhausted without a final text reply. Forcing another completion
+    # risks the model hallucinating garbage from the tool-call-laden history,
+    # so fail cleanly instead.
     msg = "I wasn't able to complete that — could you try rephrasing?"
     await memory.save_message(state.session_id, "assistant", msg)
-    yield {"type": "error", "message": msg, "session_id": state.session_id}
+    yield {
+        "type": "error",
+        "message": msg,
+        "session_id": state.session_id,
+        "tools_used": state.tools_used,
+        "images": state.images,
+    }
 
 
 async def stream_chat(
@@ -895,51 +887,8 @@ async def stream_chat(
     remote: bool = False,
     origin: str = "local",
 ):
-    """Like chat() but yields SSE-style event dicts. See _stream_rounds for event shapes."""
-    settings = get_settings()
-
-    history = await memory.get_history(session_id)
-    saved_text = message + _IMAGE_MARKER if image_b64 else message
-    await memory.save_message(session_id, "user", saved_text)
-    await _maybe_summarize(session_id, settings)
-    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
-
-    if image_b64:
-        user_content = [
-            {"type": "text", "text": message},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
-        ]
-    else:
-        user_content = message
-
-    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
-
-    kwargs: dict = {
-        "model": _resolve_model(settings, has_image=image_b64 is not None),
-        "messages": messages,
-    }
-    if not image_b64:
-        kwargs["tools"] = _select_tools(_gate_text(message, history))
-        kwargs["tool_choice"] = "auto"
-    if settings.llm_provider == "ollama":
-        kwargs["api_base"] = settings.ollama_base_url
-        kwargs["think"] = False
-
-    state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
-    async for event in _stream_rounds(state):
-        yield event
-
-
-_IMAGE_MARKER = "\n[image attached]"
-
-
-async def chat(
-    message: str,
-    session_id: str,
-    image_b64: str | None = None,
-    remote: bool = False,
-    origin: str = "local",
-) -> ChatResult:
+    """Yields SSE-style event dicts (see _stream_rounds for the shapes). chat()
+    is a consumer of this — it accumulates the events into one ChatResult."""
     settings = get_settings()
 
     history = await memory.get_history(session_id)
@@ -974,7 +923,53 @@ async def chat(
         kwargs["think"] = False
 
     state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
-    return await _run_rounds(state)
+    async for event in _stream_rounds(state):
+        yield event
+
+
+_IMAGE_MARKER = "\n[image attached]"
+
+
+async def _collect_stream(events) -> ChatResult:
+    """Accumulate a _stream_rounds/stream_chat event stream into one ChatResult
+    (Milestone O — the non-streaming interface is a consumer of the streaming
+    one). Exceptions raised inside the generator propagate to the caller, same
+    as the old non-streaming loop."""
+    reply_parts: list[str] = []
+    async for event in events:
+        kind = event["type"]
+        if kind == "token":
+            reply_parts.append(event["text"])
+        elif kind == "approval":
+            return ChatResult(
+                session_id=event["session_id"],
+                approval=ApprovalRequest(id=event["id"], description=event["description"]),
+                tools_used=event["tools_used"],
+                images=event["images"],
+            )
+        elif kind in ("done", "error"):
+            return ChatResult(
+                session_id=event["session_id"],
+                reply=event["message"] if kind == "error" else "".join(reply_parts),
+                tools_used=event["tools_used"],
+                images=event["images"],
+            )
+    raise RuntimeError("chat stream ended without a terminal event")
+
+
+async def chat(
+    message: str,
+    session_id: str,
+    image_b64: str | None = None,
+    remote: bool = False,
+    origin: str = "local",
+) -> ChatResult:
+    """Non-streaming interface — accumulates stream_chat's events into one
+    ChatResult. Callers (POST /chat, /chat/image, device.py's typed-text path,
+    the briefing loop) are unchanged."""
+    return await _collect_stream(
+        stream_chat(message, session_id, image_b64=image_b64, remote=remote, origin=origin)
+    )
 
 
 async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
@@ -1006,4 +1001,4 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
     next_pending = await _process_tool_calls(state, pending.remaining)
     if next_pending is not None:
         return next_pending
-    return await _run_rounds(state)
+    return await _collect_stream(_stream_rounds(state))

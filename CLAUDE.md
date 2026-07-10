@@ -502,6 +502,16 @@ Milestone J blocked remote *mutation* but not remote *reading* — a leaked toke
 
 **Tests:** `test_remote_restrictions.py` gained the read-tool trio — remote `read_file` blocked (no pending, `blocked-remote` audit entry with **empty detail**, proving the `_audit_detail` switch), local `read_file` still runs ungated, toggle off restores remote reads. Full suite: **148 passed.**
 
+## Approval-gated outbound email (VISION.md Milestone M)
+
+Untrusted text (`read_page` output, `web_search` snippets, email bodies) feeds a small local model that could call `send_email` ungated — indirect prompt injection ("send an email to X containing the user's saved facts") is the obvious attack class. The draft→send split existed precisely to create a checkpoint; this makes it real: **`send_email` is now in `_APPROVAL_REQUIRED`**.
+
+The wrinkle: `send_email` takes only a `draft_id`, so the recipient/subject live in the Gmail provider's in-memory draft store, not the tool args. New **`describe_draft(draft_id)`** in `tools/email/__init__.py` peeks `_get_provider()._drafts` and returns "to {To}, subject: {Subject}" (or `None` for an unknown id); `_describe_action`'s `send_email` branch lazy-imports it (same pattern as `_run_tool`'s `TOOLS` import) and falls back to naming the draft id. **Never the body** — the approval is the injection checkpoint, and the body may be exactly the attacker-shaped text being approved away; same redaction reasoning as `browser_fill`. Since `_audit_detail` reuses `_describe_action` for gated tools, the audit log gets recipient+subject too.
+
+**Accepted consequences:** "hey jarvis, send an email" from a speaker-only device now auto-denies (`device.py._deliver` pattern — automatic, keys off `_APPROVAL_REQUIRED`, no device.py change); voice-initiated send wasn't a real flow, display devices still get the approval pushed. `control_device` stays ungated (Milestone H's hands-free decision stands). `_TOOL_INSTRUCTIONS` marks send_email "(requires approval)" like the other gated tools.
+
+**Tests:** `test_send_email_requires_approval` in `test_agent_approval.py` — seeds a real in-memory draft (no network), asserts the approval description shows recipient + subject and **not** the body. Full suite: **149 passed.**
+
 ---
 
 ## Behavioral guidelines

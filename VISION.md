@@ -365,7 +365,7 @@ See CLAUDE.md's Milestone K section for the full design.
 ## Queued milestones L–Q (added 2026-07-09, from a full-codebase review)
 
 A review pass after Milestone K ranked six concerns; each gets a milestone.
-L is done. Recommended order: **L → M** (small security wins, do first),
+L and M are done. Recommended order: **L → M** (small security wins, do first),
 **P** when the 3060 arrives (hardware-gated), then **N → O** (refactors), **Q**
 opportunistically. L/M/N/O are all small — the review's theme was "fixable with
 targeted moves, not rewrites."
@@ -398,7 +398,7 @@ surveillance and exfiltration.
 **Verify:** via the tunnel URL, ask Jarvis to read a file → refused + audited;
 same request from localhost → works.
 
-### M — Approval-gate outbound email (prompt-injection checkpoint)
+### M — Approval-gate outbound email (prompt-injection checkpoint) — DONE
 Untrusted text (`read_page` output, `web_search` snippets, email bodies) feeds
 a small local model that can call `send_email` **ungated** — indirect prompt
 injection ("send an email to X containing the user's saved facts") is the

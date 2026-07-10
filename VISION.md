@@ -572,6 +572,112 @@ behavioral confirmation (llava describing vs hallucinating) still needs
 root from a moved folder; item 2 — the frozen exe reaches uvicorn startup,
 installer launches.
 
+## Queued milestones W–AB (added 2026-07-10, from external-comparison gap review)
+
+A comparison against peer projects (Leon, Khoj, Agent Zero, Home Assistant's
+voice stack, QwenPaw/OpenClaw-class assistants) found six capability gaps worth
+closing. Jarvis already covers the 2026 "table stakes" (real actions, persistent
+memory, proactivity, self-hosted, voice); these are the genuine deltas. Proposed,
+not committed — the user green-lights each. Recommended order as written:
+**W–Z are buildable today on CPU; AA and AB wait for Milestone P (GPU)** — both
+add tool/model load the current CPU setup can't carry. Deliberately NOT adopted
+from peers: plugin marketplaces, multi-agent collaboration, multi-user support,
+learning loops — all conflict with the What-NOT-to-do rules for no single-user
+benefit.
+
+### W — Telegram bridge (message Jarvis from any device)
+The single biggest gap vs. every peer: no two-way messaging channel. The PWA
+works, but a chat app is the natural phone interface. Telegram over Discord:
+long polling means **outbound-only** connections — the localhost-only bind and
+single-ingress rules stay intact (same posture as cloudflared), no webhook, no
+new endpoint.
+- New `backend/telegram.py`: a lifespan long-poll loop (gated by
+  `TELEGRAM_BOT_TOKEN` in Settings, idle-until-configured like HA). Incoming
+  message → `agent.chat()` → reply via `sendMessage`.
+- **Security:** hard allowlist on `TELEGRAM_CHAT_ID` (single user); treat the
+  bridge as a **remote origin** — `_REMOTE_BLOCKED` applies exactly as for
+  tunnel requests, and approval-gated tools follow the speaker-only pattern
+  (description folded into the reply, auto-denied) unless/until an
+  inline-keyboard approve/deny is added as a follow-up.
+- Subscribe to `events.publish()` so reminders/briefings/task results push to
+  Telegram too (display-capable device semantics).
+- Tests: fake Telegram API (httpx mock), allowlist rejection, remote-blocked
+  tool refused via the bridge.
+**Verify:** text the bot from the phone → answer arrives; a shell-tool request
+via Telegram is refused + audited; a due reminder pushes to Telegram.
+
+### X — Voice follow-up window (no wake word for follow-ups)
+HA satellites support natural multi-turn follow-ups; Jarvis requires "hey
+jarvis" per exchange. After a spoken reply finishes (`playback_done` + decay
+tail), re-enter command capture directly for a short window instead of dropping
+back to wake-word listening.
+- Config: `FOLLOWUP_WINDOW_SECONDS` (0 = off, default off per the OFF-loop
+  precedent), Settings-editable.
+- Mirror the change in all three wake/silence machines (`device.py`,
+  `local_voice.py`, `satellite/`) — the mirror-don't-extract decision stands.
+- An empty/silent window (RMS silence with no speech, or empty transcript)
+  exits back to wake-word listening; barge-in behavior (Milestone K) unchanged.
+- Half-duplex still holds: the window opens only after playback fully ends.
+**Verify:** "hey jarvis, what time is it" → answer → "and the weather?" spoken
+without the wake word gets answered; staying silent returns to listening.
+
+### Y — Voice timers ("set a 5-minute timer")
+Table stakes for a voice assistant (HA ships it out of the box). Reminders
+almost cover it, but a timer wants second-level precision and a chime, not a
+notification row.
+- Tools: `set_timer(duration, label)`, `cancel_timer`, `list_timers` — ungated,
+  memory-tier; one `ToolDef` each + a `timers` entry in `_TOOL_GROUPS`.
+- In-process `asyncio.Task` per timer (no DB — a timer that doesn't survive a
+  restart is acceptable, same trade-off as `_PENDING`); fires a `timer_done`
+  event through `events.publish()`.
+- Speaker devices play a chime/spoken "timer done" via the existing `speak`
+  path; the frontend shows a countdown pill.
+**Verify:** "hey jarvis, set a 2-minute timer" → spoken confirmation → chime
+plus notification at zero; cancel works mid-countdown.
+
+### Z — Recurring scheduled tasks (cron for run_task)
+Briefings are fixed-shape and reminders are one-shot; there's no "every Friday,
+summarize my week's spending." A schedule that launches a `run_task` prompt on
+a cadence closes the gap Khoj's automations fill.
+- New `scheduled_tasks` table (`id, prompt, schedule, next_run_at, enabled`);
+  schedule as simple recurrence (daily/weekly@time), not full cron syntax.
+- A lifespan loop (pattern: `_briefing_loop`) launches due schedules through
+  the existing `run_task` machinery; results arrive as `task_result` events.
+- Creation via chat tool `schedule_task` — **approval-gated and remote-blocked**
+  (it mints future autonomous runs, so it inherits `run_task`'s R-milestone
+  posture); manage/delete from Settings.
+**Verify:** create a schedule 2 minutes out → task runs, result event arrives;
+disabled schedule doesn't fire; remote creation refused.
+
+### AA — MCP client (post-P; integrations without writing wrappers)
+Every peer assistant now speaks Model Context Protocol; each Jarvis integration
+is a hand-written `tools/*.py`. An MCP client maps external servers' tools into
+the registry — thousands of integrations for free. **GPU-gated by choice:** more
+offered tools makes the CPU model's tool choice worse, so this lands after P.
+- `mcp` Python SDK; servers declared in Settings (name + stdio command or URL).
+- On startup, connect + list tools, register each as a dynamic `ToolDef` in a
+  per-server group (Milestone G gating keeps them out of unrelated turns).
+- **Safe defaults:** MCP tools are approval-gated AND remote-blocked unless
+  explicitly whitelisted per-server in Settings. Idle until configured.
+**Verify:** add a reference MCP server → its tools appear and work via chat
+with approval prompts; removing the server removes the tools.
+
+### AB — Semantic memory (embeddings over notes/docs/scenes, post-P)
+Keyword search (Phase 23 precedent) hits its ceiling on "what did that PDF say
+about X" and on Milestone D's scene descriptions. Khoj's core value is exactly
+this. Keep the no-heavy-deps rule: local embeddings + SQLite, no vector-DB
+service.
+- Embeddings via Ollama (`nomic-embed-text` — small, runs acceptably even on
+  CPU) through the existing LiteLLM/Ollama plumbing; vectors in `sqlite-vec`
+  (a SQLite extension — one file stays the source of truth, Milestone I backups
+  still cover everything; note the PyInstaller `--collect-all` implication).
+- Index notes, facts, `read_document` targets, and scene-memory descriptions;
+  upgrade `search_files`/future `search_scene_memory` to hybrid keyword+vector.
+- This is also the enabler that makes Milestone D (scene memory) actually
+  answer "where did I leave my keys?" — revisit D's priority when this lands.
+**Verify:** ask about a document's content using words that don't appear in it
+verbatim → correct file found; keyword search still works unchanged.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

@@ -19,6 +19,7 @@ uvicorn main:app --reload        # dev (http://localhost:8000)
 python run_packaged.py           # production run (no reload)
 cd frontend && npm run build     # rebuild static export after frontend changes
 cd backend && pytest             # run before every commit (no CI); ~5 min — run once, log to a file
+cd frontend && npm test          # vitest — pure-logic frontend tests (lib/speakQueue)
 ```
 
 ## Architecture

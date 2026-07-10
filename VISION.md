@@ -365,8 +365,7 @@ See CLAUDE.md's Milestone K section for the full design.
 ## Queued milestones L–Q (added 2026-07-09, from a full-codebase review)
 
 A review pass after Milestone K ranked six concerns; each gets a milestone.
-L, M, N, and O are done. Remaining: **P** when the 3060 arrives (hardware-gated),
-**Q** opportunistically. L/M/N/O are all small — the review's theme was "fixable with
+L, M, N, O, and Q are done. Remaining: **P** when the 3060 arrives (hardware-gated). L/M/N/O are all small — the review's theme was "fixable with
 targeted moves, not rewrites."
 
 ### L — Remote read/exfiltration restrictions — DONE
@@ -473,7 +472,7 @@ deferred. When the RTX 3060 is installed:
 **Verify:** "hey jarvis, what's the weather" answers in seconds, not minutes;
 `read_page` is chosen when a URL is given.
 
-### Q — Frontend test coverage for the device-protocol logic
+### Q — Frontend test coverage for the device-protocol logic — DONE
 `page.tsx` (791 lines) holds real protocol invariants — the speak queue,
 `playback_done` timing (only after queue drain + `speak_done` seen),
 `stop_playback` cleanup (manual `onended` since `pause()` never fires it),

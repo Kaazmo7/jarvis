@@ -31,7 +31,7 @@ cd backend && pytest             # run before every commit (no CI); ~5 min — r
 - Secrets live in `.env` (gitignored), never committed or logged. All `.env` writes go through `envfile.write_env_values()`; user-editable settings need a `_FIELDS` entry in `setup_api.py`.
 - JWT auth on every route except `/health` and `/auth/login`.
 - Host-mutating tools are approval-gated (`_APPROVAL_REQUIRED` in `agent.py`); remote (tunnel) origins additionally hard-block shell/file/surveillance tools (`_REMOTE_BLOCKED`).
-- New agent tools: register in `tools/__init__.py` + `agent.py`'s `_TOOLS` + `_TOOL_INSTRUCTIONS` + a `_TOOL_GROUPS` bucket (registry-integrity test fails otherwise).
+- New agent tools: one `ToolDef` entry in `backend/tool_registry.py` (schema, usage text, group, gating flags) + the implementation in `tools/__init__.py`'s TOOLS dict or an inline `_run_tool` branch — `agent.py`'s `_TOOLS`/`_APPROVAL_REQUIRED`/etc. are derived views.
 - Commit each finished feature to main; message says what + why; **no co-authored-by lines**. Parent-dir CLAUDE.md behavioral guidelines (think before coding, simplicity first, surgical changes) apply throughout.
 
 ## Docs index — read when touching the area

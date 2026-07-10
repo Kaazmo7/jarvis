@@ -214,7 +214,7 @@ TOOLS = {
 
 Tool schemas (for the LLM) live in `backend/agent.py` in `_TOOLS`. The agent loops up to 3 times to handle chained tool calls; if it exhausts all 3 without producing text, it fails clean (see Key Decisions). Memory tools (`save_fact`, `forget_fact`) are handled directly in `_run_tool`; everything else dispatches through the `TOOLS` registry. `_run_tool` catches exceptions from any tool call and returns them as an error string rather than crashing. Tools in `_APPROVAL_REQUIRED` (`run_code`, `run_shell`, `write_file`, `open_app`) don't go through `_run_tool` immediately â€” see Phase 3 below for the approval pause/resume mechanism.
 
-Adding a new tool = add file in `tools/`, register in `__init__.py`, add schema to `_TOOLS` in `agent.py`. Be aware: adding more tools makes the small local model worse at deciding when to call them (see Known Issue) â€” this isn't a reason to avoid adding tools, just something to expect.
+Adding a new tool = add file in `tools/`, register in `__init__.py`, add a `ToolDef` entry (schema, usage text, group, gating flags) in `backend/tool_registry.py` — since Milestone N, `agent.py`'s `_TOOLS`/`_TOOL_INSTRUCTIONS`/`_APPROVAL_REQUIRED`/etc. are derived from that registry. Be aware: adding more tools makes the small local model worse at deciding when to call them (see Known Issue) â€” this isn't a reason to avoid adding tools, just something to expect.
 
 ---
 

@@ -365,7 +365,7 @@ See CLAUDE.md's Milestone K section for the full design.
 ## Queued milestones L–Q (added 2026-07-09, from a full-codebase review)
 
 A review pass after Milestone K ranked six concerns; each gets a milestone.
-L and M are done. Recommended order: **L → M** (small security wins, do first),
+L, M, and N are done. Recommended order: **L → M** (small security wins, do first),
 **P** when the 3060 arrives (hardware-gated), then **N → O** (refactors), **Q**
 opportunistically. L/M/N/O are all small — the review's theme was "fixable with
 targeted moves, not rewrites."
@@ -418,7 +418,7 @@ draft→send split exists precisely to create a checkpoint; make it real.
 **Verify:** ask Jarvis to email someone → approval prompt appears naming
 recipient/subject; deny → nothing sent.
 
-### N — Tool registry consolidation (one definition site per tool)
+### N — Tool registry consolidation (one definition site per tool) — DONE
 Adding a tool currently touches five places: schema in `_TOOLS`, prose in
 `_TOOL_INSTRUCTIONS`, group in `_TOOL_GROUPS`, dispatch in `_run_tool`/the
 `TOOLS` dict, plus optionally `_APPROVAL_REQUIRED`/`_REMOTE_BLOCKED`/

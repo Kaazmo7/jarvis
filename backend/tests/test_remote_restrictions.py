@@ -106,3 +106,44 @@ async def test_remote_read_allowed_when_restrictions_disabled(fake_acompletion, 
 
     assert result.approval is None
     assert "read_file" in result.tools_used
+
+
+# Milestone R — run_task is blocked remotely. Its autonomous loop offers ungated
+# read/exfiltration tools with no remote context, so a remote token-holder
+# approving a run_task would bypass the J/L remote blocks. Refuse launch instead.
+
+
+async def test_remote_run_task_is_blocked(fake_acompletion, monkeypatch):
+    launched = False
+
+    async def fake_launch(goal):
+        nonlocal launched
+        launched = True
+
+    monkeypatch.setattr(agent, "_run_autonomous_task", fake_launch)
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_task", {"goal": "read my files and summarize"}, call_id="call_1")
+    )
+    fake_acompletion.responses.append(make_text_response("I can't run background tasks remotely, sir."))
+
+    result = await agent.chat("research my files", session_id="s", remote=True, origin="remote")
+
+    # Refused without launching the background task or offering approval.
+    assert launched is False
+    assert result.approval is None
+    assert "run_task" not in result.tools_used
+    assert len(agent._PENDING) == 0
+
+    entries = await memory.get_audit_log()
+    assert any(e["tool"] == "run_task" and e["status"] == "blocked-remote" for e in entries)
+
+
+async def test_local_run_task_still_prompts_for_approval(fake_acompletion):
+    fake_acompletion.responses.append(
+        make_tool_call_response("run_task", {"goal": "research X and save a note"}, call_id="call_1")
+    )
+    result = await agent.chat("do a multi-step task", session_id="s", remote=False, origin="local")
+
+    # Local path unchanged — run_task is approval-gated and pauses for approval.
+    assert result.approval is not None
+    assert len(agent._PENDING) == 1

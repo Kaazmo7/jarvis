@@ -1201,6 +1201,12 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "run_task": ToolDef(
         group="core",
         requires_approval=True,
+        # Milestone R — a background task loses the request's remote context and
+        # its loop (agent._autonomous_task_loop) offers ungated read/exfiltration
+        # tools (read_file/search_files/get_clipboard/screenshot), so a remote
+        # token-holder approving a run_task would bypass the J/L remote blocks.
+        # Refuse launch from a remote origin; background tasks stay local-only.
+        remote_blocked=True,
         describe=_desc_run_task,
         usage=(
             "For compound multi-step requests ('research X, summarize it, and save a note'), use "

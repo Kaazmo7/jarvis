@@ -492,6 +492,80 @@ most likely lives.
 **Verify:** new tests green; live smoke of streamed voice + barge-in in the
 browser confirms no behavior change.
 
+## Queued milestones R–V (added 2026-07-10, from a full-project gap review)
+
+A gap review after Q found one real security hole (R, now fixed) plus four
+smaller hardening/robustness items. Recommended order: **R** (done) → **T**
+(locks R's class in) → **S** → **U** → **V**. All small; none is a rewrite.
+
+### R — Block remote `run_task` launch — DONE
+`run_task` was `requires_approval=True` but not `remote_blocked`, and its
+sub-agent loop (`_autonomous_task_loop`) offers ungated read/exfiltration
+tools (`read_file`/`search_files`/`get_clipboard`/`screenshot`) with no remote
+context — so a remote token-holder approving a `run_task` bypassed the J/L
+remote blocks and could exfiltrate local files to the remote browser via the
+`task_result`. Fixed by `remote_blocked=True` on `run_task`'s `ToolDef`: a
+background task loses the request's remote context, so launch is the only
+correct gate, and the existing choke points refuse it before the approval
+branch (no `_PENDING`, `blocked-remote` audit entry). Local launch unchanged.
+Committed 2026-07-10; full suite **151 passed**. Write-up in `docs/security.md`.
+
+### T — Security-invariant tests over the tool-gating paths
+`tools/` and per-tool gating enforcement have zero automated coverage; R was
+exactly the class that slips through when tool-level behavior isn't tested.
+Not about testing network calls — pin the invariants that currently rely on
+reading code.
+- New `tests/test_tool_gating.py` (pure logic, fake LLM), parametrized over
+  the sets so it stays correct as the registry grows: every `_REMOTE_BLOCKED`
+  tool is refused on a remote turn (no `_PENDING`, `blocked-remote` audit
+  entry); every `_APPROVAL_REQUIRED` tool pauses on a local turn; a guard test
+  asserting no `_REMOTE_BLOCKED` tool can execute via the autonomous loop
+  (locks in R and its class).
+**Verify:** green; temporarily reverting R's flag makes the autonomous-loop
+guard fail (proves it bites).
+
+### S — Bound the `_PENDING` approval store
+`_PENDING` is only `.pop()`ed on explicit approve/deny. A device that
+disconnects mid-approval (`device.py handle`'s finally only unsubscribes from
+events) or a browser that closes after a `/chat/stream` approval event leaks
+its `_ChatState` (holds the message list) forever, and the `approval_id`
+stays resolvable indefinitely.
+- Explicit cleanup: `agent.discard_pending(approval_id)` helper, called in
+  `device.py handle`'s finally when `conn.pending_approval_id` is set.
+- Lazy TTL for HTTP orphans (no background loop — matches the "simplest
+  option" convention): add `created_at` to `_PendingApproval`; sweep entries
+  older than ~30 min on each new insert; `resolve_approval` treats an expired
+  id as unknown.
+- Tests: device disconnect with a pending drops it (`test_device.py`); a
+  backdated entry is evicted on the next insert and no longer resolves
+  (`test_agent_approval.py`).
+**Verify:** suite green; the two new cases pin both cleanup paths.
+
+### U — Fix the screenshot-round tool-instruction residue
+The screenshot branch (`_append_tool_result`) drops `tools`/`tool_choice` for
+the round that sees the image but leaves `messages[0]` carrying full
+`_TOOL_INSTRUCTIONS`, which primes llava to emit tool-call-shaped JSON instead
+of describing the screenshot (documented known risk in `docs/agent.md`).
+- In that branch, also rebuild the system message via
+  `_build_system_prompt(session_id, include_tools=False)` (the exact helper
+  `chat()`'s image path already uses) and overwrite `messages[0]`.
+- Test: after a `screenshot` tool result, the next `acompletion` call has no
+  `tools` AND its system message contains no tool-instruction text.
+**Verify:** test green; full behavioral confirmation waits on `ollama pull
+llava` (same live-model gap Phase 16/22 carry) — fold into Milestone P.
+
+### V — De-brittle the packaging (two independent items)
+1. **Hardcoded `C:\Users\dudle\Projects\jarvis\.env`** in `config.py` (and the
+   twin in `voice.py`): add a `JARVIS_HOME` env override checked first,
+   hardcoded path as last-resort fallback, so a move/rename needs no code edit.
+2. **Stale Electron installer** (HANDOFF loose end): rebuild the PyInstaller
+   sidecar with the full documented `--collect-all` set **plus** the
+   Milestone J `pyotp`/`qrcode` smoke check, evaluate excluding torch/image-gen
+   to cut bundle size, rebuild the NSIS installer, smoke-test the exe. Manual
+   rebuild-and-verify on the target machine, not a code change.
+**Verify:** item 1 — a `JARVIS_HOME` override resolves `.env` from a moved
+folder; item 2 — the frozen exe reaches uvicorn startup, installer launches.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

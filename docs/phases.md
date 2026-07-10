@@ -1,0 +1,53 @@
+# Build phases
+
+> Split out of CLAUDE.md — detailed reference for this subsystem. Content preserved verbatim from the original phase/milestone notes.
+
+## Build phases
+
+| Phase | What | Status |
+|---|---|---|
+| 1a | Repo + structure + config + auth | Done |
+| 1b | `/chat` endpoint — LLM responds via LiteLLM | Done |
+| 1c | Memory — SQLite facts + history | Done |
+| 1d | Web search tool (DuckDuckGo) | Done |
+| 1e | Next.js chat UI | Done |
+| 2 | Email — Gmail done; ProtonMail pending Bridge setup | In progress |
+| 3 | Computer control — code/shell/file/app tools with approval gating | Done |
+| 4 | Voice — local Whisper STT + local Piper TTS, push-to-talk | Done |
+| 5 | Remote access | Done as VISION.md Milestone C — Cloudflare Tunnel at jarvis.m4tthew.org, see `docs/remote-access.md` |
+| 6 | Desktop app — Electron + PyInstaller, real Windows installer | Done |
+| 7 | Memory & personality upgrade — conversation summarization, defined persona | Done |
+| 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Done via Milestone C — manifest + icons, installable from the phone |
+| 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
+| 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
+| 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
+| 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
+| 13 | Always-on background service — system tray + autostart | Done |
+| 14 | Automated test suite (backend, pytest) | Done |
+| 15 | Calendar integration (CalDAV) — self-hosted Radicale, subscribable by local apps | Done |
+| 16 | Vision/multimodal input (image upload in chat) | Done |
+| 17 | Browser-level tool — fetch + read a specific page | Done |
+| 18 | Task/todo management — structured to-do list, separate from time-triggered reminders | Done |
+| 19 | Notes system — longer-form titled notes (meeting notes, ideas, reference material) | Done |
+| 20 | Contacts — structured people records (name, email, relationship, notes) | Done |
+| 21 | Better voice — Kokoro TTS replacing Piper (higher quality, still fully local/open-source) | Done |
+| 22 | Screen monitoring — periodic screenshots analyzed by vision model, condition-based alerts | Done |
+| 23 | Local file search / document Q&A — keyword or embedding-based search across local files | Done |
+| 24 | Browser automation — Playwright click/fill/submit, approval-gated (beyond Phase 17 read-only) | Done |
+| 25 | JARVIS holographic avatar — animated canvas orb, state-aware rings/waveform, two-column layout | Done |
+| 26 | Bug fixes & cleanup — `_MAX_ROUNDS=6`, config defaults, dep hygiene, wake word config | Done |
+| 27 | `delete_task` — permanently remove tasks by ID (only `complete_task` exists today) | Done |
+| 28 | Debounce `export_memory_md` — move disk write off the `/chat` hot path | Done |
+| 29 | LLM streaming — SSE `/chat/stream` endpoint + token-by-token frontend rendering | Done |
+| 30 | Weather — current conditions + forecast via Open-Meteo (free, no API key) | Done |
+| 31 | Spotify control — play/pause/skip/volume/now-playing via Spotify Web API | Done — needs one-time app registration + `tools/spotify_auth.py` run |
+| 32 | GitHub integration — list PRs/issues, PR summaries, create issues | Done — needs `GITHUB_TOKEN` in `.env` for use via chat |
+| 33 | System monitoring — CPU/RAM/disk/process stats + condition-based alerts | Done |
+| 34 | Scheduled briefings — proactive daily summary (calendar + tasks + email + weather) | Done — off by default, enable via `BRIEFING_ENABLED` |
+| 35 | Conditional reminders — weather/condition-triggered ("remind me if it rains tomorrow") | Done |
+| 36 | Clipboard integration — read/summarize current clipboard contents | Done |
+| 37 | Finance tracking — bank/card transaction import, spending summaries by category | Done |
+| 38 | Messaging platforms — Discord send (bot token via REST); other platforms opt-in later | Done — needs `DISCORD_BOT_TOKEN` in Settings for use via chat |
+| 39 | Image generation — local Stable Diffusion (sd-turbo), GPU-ready with CPU fallback, inline in chat | Done |
+| 40 | Multi-step autonomous tasks — `run_task` background sub-agent (ungated tools only), results via polling | Done |
+| 41 | Settings tab + first-run onboarding wizard — in-app config editing, one-click installers, in-app Spotify OAuth | Done |

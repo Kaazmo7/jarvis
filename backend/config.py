@@ -1,17 +1,33 @@
+import os
 import sys
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Resolved relative to this file, not cwd — .env lives in the project root,
-# but uvicorn is run from backend/, so a bare ".env" never matched.
-# When frozen (PyInstaller), __file__ resolves into the temp/_internal bundle
-# dir instead, so fall back to this machine's fixed install path.
-if getattr(sys, "frozen", False):
-    _ENV_FILE = Path(r"C:\Users\dudle\Projects\jarvis\.env")
-else:
-    _ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+# The fixed fallback install root, used only under a frozen build with no
+# JARVIS_HOME set. Kept as the last resort so an existing frozen install on this
+# machine keeps working with no env var.
+_DEFAULT_INSTALL_ROOT = Path(r"C:\Users\dudle\Projects\jarvis")
+
+
+def install_root() -> Path:
+    """The project root — the folder holding `.env` and `backend/`. Shared by
+    config (for `.env`) and voice (for `voice_models/`) so both resolve the same
+    way. In dev it's relative to this file. Under PyInstaller `__file__` points
+    into the temp/_internal bundle instead, so `JARVIS_HOME` (an OS environment
+    variable, set before launch — not read from `.env`, which this locates)
+    overrides the root so a moved/renamed install needs no code edit; absent, it
+    falls back to `_DEFAULT_INSTALL_ROOT`."""
+    if getattr(sys, "frozen", False):
+        home = os.environ.get("JARVIS_HOME")
+        return Path(home) if home else _DEFAULT_INSTALL_ROOT
+    # Resolved relative to this file, not cwd — .env lives in the project root,
+    # but uvicorn is run from backend/, so a bare ".env" never matched.
+    return Path(__file__).resolve().parent.parent
+
+
+_ENV_FILE = install_root() / ".env"
 
 
 class Settings(BaseSettings):

@@ -495,8 +495,9 @@ browser confirms no behavior change.
 ## Queued milestones R–V (added 2026-07-10, from a full-project gap review)
 
 A gap review after Q found one real security hole (R, now fixed) plus four
-smaller hardening/robustness items. R, T, S, and U are done. Remaining: **V**
-(and its item 1 is the only code part). All small; none is a rewrite.
+smaller hardening/robustness items. R, T, S, U, and V-item-1 are done. All
+code work from the review is complete; only **V item 2** (a manual on-machine
+installer rebuild) and hardware-gated **P** remain.
 
 ### R — Block remote `run_task` launch — DONE
 `run_task` was `requires_approval=True` but not `remote_blocked`, and its
@@ -552,16 +553,24 @@ behavioral confirmation (llava describing vs hallucinating) still needs
 `ollama pull llava` — folded into P. Write-up in `docs/agent.md`.
 
 ### V — De-brittle the packaging (two independent items)
-1. **Hardcoded `C:\Users\dudle\Projects\jarvis\.env`** in `config.py` (and the
-   twin in `voice.py`): add a `JARVIS_HOME` env override checked first,
-   hardcoded path as last-resort fallback, so a move/rename needs no code edit.
-2. **Stale Electron installer** (HANDOFF loose end): rebuild the PyInstaller
-   sidecar with the full documented `--collect-all` set **plus** the
+1. **Hardcoded `.env` path — DONE.** `config.py` and `voice.py` shared the
+   fixed `C:\Users\dudle\Projects\jarvis` fallback for frozen builds. Extracted
+   to one `config.install_root()` helper used by both: dev = `backend/`'s
+   parent (unchanged, byte-for-byte); frozen = `JARVIS_HOME` env var if set,
+   else `_DEFAULT_INSTALL_ROOT` fallback — so a moved/renamed install needs no
+   code edit, the existing build still works with no env var. `voice.py` drops
+   its own `sys`/frozen block and imports the helper. Tests: `test_config.py`
+   (dev path, frozen+JARVIS_HOME, frozen fallback). Committed 2026-07-10; full
+   suite **190 passed**. Write-up in `docs/desktop.md`.
+2. **Stale Electron installer** (HANDOFF loose end, STILL QUEUED): rebuild the
+   PyInstaller sidecar with the full documented `--collect-all` set **plus** the
    Milestone J `pyotp`/`qrcode` smoke check, evaluate excluding torch/image-gen
    to cut bundle size, rebuild the NSIS installer, smoke-test the exe. Manual
-   rebuild-and-verify on the target machine, not a code change.
-**Verify:** item 1 — a `JARVIS_HOME` override resolves `.env` from a moved
-folder; item 2 — the frozen exe reaches uvicorn startup, installer launches.
+   rebuild-and-verify on the target machine, not a code change — the last
+   non-hardware-gated item, but hands-on-machine rather than code.
+**Verify:** item 1 (done) — `test_config.py` proves `JARVIS_HOME` resolves the
+root from a moved folder; item 2 — the frozen exe reaches uvicorn startup,
+installer launches.
 
 ## What NOT to do
 

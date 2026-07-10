@@ -1,7 +1,6 @@
 import asyncio
 import io
 import re
-import sys
 import tempfile
 import wave
 from functools import lru_cache
@@ -13,12 +12,13 @@ from kokoro_onnx import Kokoro
 from openwakeword.model import Model as WakewordModel
 from piper import PiperVoice
 
-# When frozen (PyInstaller), __file__ resolves into the temp/_internal bundle
-# dir instead, so fall back to this machine's fixed install path.
-if getattr(sys, "frozen", False):
-    _VOICE_MODELS_DIR = Path(r"C:\Users\dudle\Projects\jarvis\backend\voice_models")
-else:
-    _VOICE_MODELS_DIR = Path(__file__).parent / "voice_models"
+from config import install_root
+
+# Shares config.install_root() so a frozen build (where __file__ points into the
+# PyInstaller bundle, not the project) resolves voice_models the same way .env
+# does — including the JARVIS_HOME override. In dev this equals
+# Path(__file__).parent / "voice_models" as before.
+_VOICE_MODELS_DIR = install_root() / "backend" / "voice_models"
 _PIPER_MODEL_PATH = _VOICE_MODELS_DIR / "en_US-lessac-medium.onnx"
 _KOKORO_MODEL_PATH = _VOICE_MODELS_DIR / "kokoro-v1.0.onnx"
 _KOKORO_VOICES_PATH = _VOICE_MODELS_DIR / "voices-v1.0.bin"

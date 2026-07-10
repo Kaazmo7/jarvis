@@ -52,3 +52,57 @@ async def test_remote_block_disabled_by_setting(fake_acompletion, isolated_db):
     # With the toggle off, even a remote request reaches the normal approval path.
     assert result.approval is not None
     assert len(agent._PENDING) == 1
+
+
+# Milestone L — the block also covers read/exfiltration tools (read_file etc.),
+# which are ungated locally.
+
+async def test_remote_read_file_is_blocked(fake_acompletion, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("top secret")
+    fake_acompletion.responses.append(
+        make_tool_call_response("read_file", {"path": str(secret)}, call_id="call_1")
+    )
+    fake_acompletion.responses.append(make_text_response("I can't read files remotely, sir."))
+
+    result = await agent.chat("read that file", session_id="s", remote=True, origin="remote")
+
+    assert result.approval is None
+    assert "read_file" not in result.tools_used
+    assert len(agent._PENDING) == 0
+
+    entries = await memory.get_audit_log()
+    blocked = [e for e in entries if e["tool"] == "read_file" and e["status"] == "blocked-remote"]
+    assert blocked
+    # Ungated tools log name-only detail (_audit_detail) — the raw path never lands in the log.
+    assert blocked[0]["detail"] == ""
+
+
+async def test_local_read_file_runs_ungated(fake_acompletion, tmp_path):
+    f = tmp_path / "note.txt"
+    f.write_text("hello from disk")
+    fake_acompletion.responses.append(
+        make_tool_call_response("read_file", {"path": str(f)}, call_id="call_1")
+    )
+    fake_acompletion.responses.append(make_text_response("It says hello from disk."))
+
+    result = await agent.chat("read that file", session_id="s", remote=False, origin="local")
+
+    # Local path unchanged — read_file is ungated and just runs.
+    assert result.approval is None
+    assert "read_file" in result.tools_used
+
+
+async def test_remote_read_allowed_when_restrictions_disabled(fake_acompletion, isolated_db, tmp_path):
+    isolated_db.remote_tool_restrictions = False
+    f = tmp_path / "note.txt"
+    f.write_text("hello from disk")
+    fake_acompletion.responses.append(
+        make_tool_call_response("read_file", {"path": str(f)}, call_id="call_1")
+    )
+    fake_acompletion.responses.append(make_text_response("It says hello from disk."))
+
+    result = await agent.chat("read that file", session_id="s", remote=True, origin="remote")
+
+    assert result.approval is None
+    assert "read_file" in result.tools_used

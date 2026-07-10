@@ -124,11 +124,18 @@ _APPROVAL_REQUIRED = {
     "discord_send", "run_task",
 }
 
-# Tools that execute or mutate the host — refused outright from a remote
-# (public-tunnel) origin, even with a valid token. Subset of _APPROVAL_REQUIRED.
-# The whole point is that a leaked password can't drive a shell remotely even
-# WITH approval, so these never reach the approval path (Milestone J).
-_REMOTE_BLOCKED = {"run_code", "run_shell", "write_file", "open_app"}
+# Tools refused outright from a remote (public-tunnel) origin, even with a
+# valid token: host mutation (Milestone J) plus surveillance/file exfiltration
+# (Milestone L). A leaked password can't drive a shell, watch the screen, or
+# read local files remotely — these never reach the approval path, gated or
+# not (the block branch sits before the _APPROVAL_REQUIRED check). Deliberate
+# exception: email reading (list_inbox/read_email) stays allowed remotely —
+# reading email from the phone is a core remote use case.
+_REMOTE_BLOCKED = {
+    "run_code", "run_shell", "write_file", "open_app",         # host mutation (J)
+    "screenshot", "watch_screen", "get_clipboard",             # surveillance (L)
+    "read_file", "list_dir", "search_files", "read_document",  # file exfiltration (L)
+}
 
 _TOOLS = [
     {
@@ -1936,7 +1943,7 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
             # drivable remotely even WITH approval. Fold a tool-result back so
             # the model continues and tells the user (same shape as the deny path).
             await memory.log_tool_call(
-                name, state.origin, _describe_action(name, args),
+                name, state.origin, _audit_detail(name, args),
                 status="blocked-remote", session_id=state.session_id,
             )
             result = f"Blocked: {name} cannot be run from a remote connection for security."
@@ -2058,7 +2065,7 @@ async def _stream_rounds(state: _ChatState):
 
             if state.remote and get_settings().remote_tool_restrictions and name in _REMOTE_BLOCKED:
                 await memory.log_tool_call(
-                    name, state.origin, _describe_action(name, args),
+                    name, state.origin, _audit_detail(name, args),
                     status="blocked-remote", session_id=state.session_id,
                 )
                 result = f"Blocked: {name} cannot be run from a remote connection for security."

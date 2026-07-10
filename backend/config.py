@@ -27,8 +27,9 @@ class Settings(BaseSettings):
     # (opt-in, so upgrading never locks the user out). Managed via /setup/2fa/*.
     totp_secret: str = ""
 
-    # Milestone J — refuse host-mutating tools (run_code/run_shell/write_file/
-    # open_app) when a chat arrives through the public tunnel. Secure default.
+    # Milestones J+L — refuse host-mutating and surveillance/file-reading tools
+    # (agent._REMOTE_BLOCKED) when a chat arrives through the public tunnel.
+    # Secure default.
     remote_tool_restrictions: bool = True
 
     # LLM
@@ -41,7 +42,6 @@ class Settings(BaseSettings):
     ollama_vision_model: str = "llava"
 
     # App
-    app_host: str = "0.0.0.0"
     app_port: int = 8000
     debug: bool = False
     cors_origins: list[str] = ["http://localhost:3000"]

@@ -24,6 +24,10 @@
       "target": "nsis",
       "icon": "../frontend/app/favicon.ico"
     },
+    "nsis": {
+      "oneClick": true,
+      "runAfterFinish": true
+    },
     "directories": {
       "output": "dist"
     }

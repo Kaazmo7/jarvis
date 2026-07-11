@@ -58,7 +58,7 @@
 | 46 | MCP client — map external MCP servers' tools into the registry | Planned (GPU-gated, after Milestone P) — VISION.md Milestone AA |
 | 47 | Semantic memory — local embeddings (Ollama + sqlite-vec) over notes/docs/scenes | Planned (after Milestone P) — VISION.md Milestone AB |
 | 48 | Onboarding overhaul — guided brain choice with live validation, per-integration Test buttons, Telegram pairing, voice check, security step, setup health panel | Done — VISION.md Milestone AC |
-| 49 | One-file setup.exe — OpenClaw-style install→deps→autostart→wizard path; absorbs the V-item2 installer rebuild; depends on AC | Planned — VISION.md Milestone AD |
+| 49 | One-file setup.exe — OpenClaw-style install→deps→autostart→wizard path; absorbs the V-item2 installer rebuild; depends on AC | Done — VISION.md Milestone AD; `desktop/build-installer.ps1`, torch excluded by default |
 | 50 | Ollama efficiency quick wins — `keep_alive` + cache-stable system-prompt ordering | Done — VISION.md Milestone AE |
 | 51 | Sleep-time memory consolidation — idle-loop fact dedupe, summary rewrite, unsaved-fact extraction | Done — VISION.md Milestone AF; off by default, enable via `SLEEP_MEMORY_ENABLED` |
 | 52 | Heartbeat loop — periodic open-ended "anything need attention?" agent turn, silent-OK sentinel | Done — VISION.md Milestone AG; off by default, enable via `HEARTBEAT_ENABLED` + a note titled "heartbeat checklist" |

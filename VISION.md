@@ -822,6 +822,21 @@ path. **Absorbs V item 2** (the stale-installer rebuild becomes step one).
 run `Jarvis Setup.exe` → reboot → Jarvis is in the tray → first window is the
 wizard → finish it → working chat + voice, having never touched a terminal.
 
+**Done (2026-07-11)** — `desktop/build-installer.ps1` is the one-command
+build: deps → PyInstaller with the full `--collect-all` set (kokoro chain,
+language_tags/csvw/segments, sounddevice) → frozen-exe smoke test (must serve
+`/health` within 120s on a scratch port — `run_packaged.py` now reads
+`settings.app_port`, still localhost-only; module imports incl. pyotp/qrcode
+all run before uvicorn, so the probe proves the bundle) → frontend export →
+electron-builder NSIS. **torch/diffusers excluded by default** (image_gen
+lazy-imports and degrades to its "not installed" message): exe 266MB and
+installer 342MB, down from 440/518 — `-IncludeImageGen` opts back in.
+`runAfterFinish: true` pinned in package.json: install → app launches →
+`setLoginItemSettings` registers autostart (Phase 13) → login lands in AC's
+wizard while default credentials are active. V item 2 absorbed (built and
+smoke-tested on this machine 2026-07-11). Clean-profile end-to-end run
+remains the outstanding live check. Write-up: docs/desktop.md.
+
 ## Queued milestones AE–AJ (added 2026-07-11, from a second external-comparison review)
 
 A second landscape review (OpenClaw's heartbeat/skills patterns, Hermes
@@ -1027,9 +1042,10 @@ reply audio. 3 new tests in test_device.py. Write-up: docs/device-protocol.md.
 
 ## Loose ends carried over (still true from HANDOFF.md)
 
-- Electron installer rebuild (stale frontend; new PyInstaller `--collect-all`
-  flags needed; torch now bloats it — consider excluding image gen from the
-  bundle).
+- ~~Electron installer rebuild~~ — done via Milestone AD's
+  `desktop/build-installer.ps1` (2026-07-11): fresh exe + installer, full
+  `--collect-all` set, torch/image-gen excluded by default (266MB exe / 342MB
+  installer, down from 440/518).
 - Spotify/Discord/GitHub need credentials in Settings for live use.
 - Phase 11 (bare "Jarvis" wake word) — custom model training, still deferred.
 - Local-CPU reality: one tool-schema-laden qwen3:8b round ≈ 3.5 min (measured

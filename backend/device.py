@@ -19,6 +19,9 @@ same as the old /voice/listen):
                 connection busy from when it sends audio until this arrives —
                 but during that window mic frames feed the wake-word model for
                 barge-in (Milestone K) instead of being dropped outright.
+                After it, with FOLLOWUP_WINDOW_SECONDS > 0, the server listens
+                for a follow-up command with no wake word (Milestone X) —
+                invisible on the wire, clients need no change.
             (image_frame and button are reserved for later milestones — until
             then they fall through to the unknown-type error like anything else)
 
@@ -92,10 +95,14 @@ class DeviceConnection:
         # with internal streaming state — two simultaneously-streaming mic
         # devices would corrupt each other's detection. Accepted: single user,
         # one physical mic in practice.
-        self.mode = "listening"  # "listening" | "awake"
+        self.mode = "listening"  # "listening" | "awake" | "followup" (Milestone X)
         self.command_buffer = bytearray()
         self.silence_frames = 0
         self.command_frames = 0
+        # Milestone X — frames left in the follow-up window (>0 only while
+        # mode == "followup"). Server-internal: on the wire, followup still
+        # reports "listening" — clients need no protocol change.
+        self.followup_frames = 0
 
     def has(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -189,6 +196,22 @@ async def _handle_audio(conn: DeviceConnection, chunk: bytes, session_id: str) -
             await _barge_in(conn, session_id)
         return True
 
+    if conn.mode == "followup":
+        # Milestone X — a spoken reply just finished; for a short window a
+        # voiced frame starts command capture directly, no wake word needed.
+        rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
+        if rms >= settings.silence_rms_threshold:
+            conn.mode = "awake"  # speech began — capture it, this frame included
+            conn.command_buffer = bytearray(chunk)
+            conn.silence_frames = 0
+            conn.command_frames = 1
+            await conn.send_json({"type": "state", "value": "awake"})
+            return True
+        conn.followup_frames -= 1
+        if conn.followup_frames <= 0:
+            conn.mode = "listening"  # silent window — back to wake-word listening
+        return True
+
     if conn.mode == "listening":
         if voice.predict_wakeword(samples) > settings.wakeword_threshold:
             conn.mode = "awake"
@@ -250,7 +273,13 @@ async def _handle_json(conn: DeviceConnection, raw: str, session_id: str) -> Non
         conn.awaiting_playback = False
         conn.speaking = False
         voice.reset_wakeword()  # wipe any streaming state before listening resumes
-        await _set_idle(conn)
+        # Milestone X — the reply was fully played (half-duplex held): open the
+        # follow-up window instead of dropping straight to wake-word listening.
+        settings = get_settings()
+        if settings.followup_window_seconds > 0 and conn.has("mic"):
+            await _enter_followup(conn, settings)
+        else:
+            await _set_idle(conn)
         return
 
     await conn.send_json({"type": "error", "message": f"unknown message type: {kind}"})
@@ -469,6 +498,28 @@ async def _playback_timeout(conn: DeviceConnection, epoch: int) -> None:
     if conn.awaiting_playback and conn.playback_epoch == epoch:
         conn.awaiting_playback = False
         await _set_idle(conn)
+
+
+async def _enter_followup(conn: DeviceConnection, settings) -> None:
+    """Milestone X — same reset as _set_idle, but the machine parks in
+    "followup" for followup_window_seconds' worth of frames (12.5/s at the
+    16kHz/1280-sample contract). On the wire it's still "listening" — the
+    window is a server-internal sub-state, no client changes needed."""
+    conn.busy = False
+    conn.awaiting_playback = False
+    conn.speaking = False
+    conn.pending_approval_id = None
+    conn.mode = "followup"
+    conn.followup_frames = max(
+        1, int(settings.followup_window_seconds * voice.SAMPLE_RATE / voice.FRAME_SAMPLES)
+    )
+    conn.command_buffer = bytearray()
+    conn.silence_frames = 0
+    conn.command_frames = 0
+    try:
+        await conn.send_json({"type": "state", "value": "listening"})
+    except Exception:
+        pass  # device went away mid-chat — nothing left to tell it
 
 
 async def _set_idle(conn: DeviceConnection) -> None:

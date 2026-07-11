@@ -1,4 +1,4 @@
-# Voice — STT/TTS, wake word, native local voice, streaming + barge-in
+# Voice — STT/TTS, wake word, native local voice, streaming + barge-in, follow-up window
 
 > Split out of CLAUDE.md — detailed reference for this subsystem. Content preserved verbatim from the original phase/milestone notes.
 
@@ -63,3 +63,14 @@ Voice was turn-based: wake → **full** reply generated → **full** WAV synthes
 **Tests**: `test_sentence_chunker.py` (6, pure function). `conftest.py`'s `fake_acompletion` now answers `stream=True` calls by converting the same queued `FakeResponse`s into delta chunks — so the device voice tests exercise the real `_stream_rounds` accumulation, not a mock of it. `test_device.py`: speaker tests updated for chunk(s)+speak_done, plus `test_device_bargein_interrupts_playback` (a fake `agent.stream_chat` parks mid-stream on an Event so the barge-in provably lands mid-generation → stop_playback + state awake + `[interrupted]` in history). Full suite: **145 passed.** `local_voice.py`/`satellite.py` stay out of pytest scope (Phase 14 convention) — both were verified via throwaway scripts driving the real state machines with fake audio/stream layers (streaming overlap, barge-in partial save, follow-up capture, satellite queue/stop semantics).
 
 **Deliberately not done**: barge-in before first audio (cancelling a still-silent generation — nothing audible to interrupt); VAD/"just start talking" interruption (needs AEC everywhere; revisit post-GPU if wanted); streaming the `/device` typed-`text` path or display token deltas.
+
+## Follow-up window (VISION.md Milestone X)
+
+Multi-turn voice without repeating the wake word — the feature HA's ESPHome-protocol satellites call "continue conversation". With `FOLLOWUP_WINDOW_SECONDS > 0` (Settings, read per-frame, no restart; default 0 = off), a finished spoken reply parks the wake/silence machine in a new **`followup`** mode instead of `listening`: the first **voiced** frame (RMS ≥ `silence_rms_threshold`) starts command capture directly — that frame included, exactly as if the wake word had been said — and a window that stays silent falls back to wake-word listening.
+
+- **Two mirrored machines** (mirror-don't-extract, as always): `device.py` — the window opens in the `playback_done` handler (`_enter_followup`, gated on the mic capability), so half-duplex holds by construction: playback has fully ended before the window exists. `local_voice.py` — the mic loop opens it when a pipeline finishes with `cmd.spoken` non-empty (a reply was actually played; the decay tail + drain already ran inside `_run_command`).
+- **The satellite and browser need zero changes** — their machine IS `device.py`'s; on the wire the window still reports `state: "listening"` (`followup` is a server-internal sub-state), and `state: "awake"` is sent when speech starts capture.
+- **No window after**: empty transcripts (false wake), failures, `_playback_timeout` force-idles, or barge-in (which goes straight to `awake` anyway). Barge-in behavior is unchanged — during playback frames still feed the wake-word model at `bargein_threshold`.
+- **Whisper-hallucination guard by design**: the window never transcribes silence (capture only starts on a voiced frame), so Whisper's notorious "Thank you." on silent audio can't produce ghost turns. A voiced false-positive (cough, TV) still ends at the existing empty-transcript guard or one junk turn — same exposure the wake word already has.
+- **Echo caveat**: capture can begin the frame after `playback_done`; the satellite's client-side decay tail runs *before* it reports, the browser has AEC, but a bare client that reports instantly could catch room reverb. `silence_rms_threshold` is the shared knob.
+- Tests: `test_device.py` — follow-up captured without wake word (full two-command round-trip), silent window expiry (voiced frame after expiry must not capture), disabled-by-default. `local_voice.py` mirror stays out of pytest scope (Phase 14 convention).

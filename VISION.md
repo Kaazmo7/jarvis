@@ -642,6 +642,17 @@ back to wake-word listening.
 **Verify:** "hey jarvis, what time is it" → answer → "and the weather?" spoken
 without the wake word gets answered; staying silent returns to listening.
 
+**Done (2026-07-10)** — one deviation from the sketch: only TWO machines needed
+code (device.py + local_voice.py) — the satellite and browser have no machine
+of their own (device.py's server-side one IS theirs), so they inherit the
+window with zero client changes; on the wire, followup still reports
+"listening". Implemented as a new `followup` mode: first voiced frame (RMS ≥
+silence_rms_threshold) starts capture directly — which also means silence is
+never transcribed, sidestepping Whisper's "Thank you." hallucination. No window
+after empty transcripts, failures, playback timeouts, or barge-in. 3 new tests
+in test_device.py; full suite **202 passed**. Live-mic tuning folds into P's
+session like K's. Write-up: docs/voice.md.
+
 ### Y — Voice timers ("set a 5-minute timer")
 Table stakes for a voice assistant (HA ships it out of the box). Reminders
 almost cover it, but a timer wants second-level precision and a chime, not a

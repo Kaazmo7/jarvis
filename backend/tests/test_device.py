@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 import agent
+import device
 import events
 import main
 import memory
@@ -352,3 +353,128 @@ def test_device_binary_without_mic_capability():
             with pytest.raises(WebSocketDisconnect) as exc:
                 ws.receive_json()
             assert exc.value.code == 1002
+
+
+# Milestone X — follow-up window. device.py binds get_settings at import, so
+# these tests patch device.get_settings to the isolated test settings (with
+# the window enabled) — same trick test_telegram.py uses.
+
+_SILENCE = b"\x00" * 2560              # 1280 int16 zeros: RMS 0
+_VOICED = b"\xb8\x0b" * 1280           # 1280 int16 samples of 3000: RMS 3000
+
+
+def _enable_followup(isolated_db, monkeypatch, seconds=2.0):
+    isolated_db.followup_window_seconds = seconds
+    monkeypatch.setattr(device, "get_settings", lambda: isolated_db)
+    return max(1, int(seconds * voice.SAMPLE_RATE / voice.FRAME_SAMPLES))
+
+
+def test_device_followup_window_captures_second_command(fake_acompletion, monkeypatch, isolated_db):
+    _enable_followup(isolated_db, monkeypatch)
+    monkeypatch.setattr(voice, "predict_wakeword", lambda samples: 1.0)
+    monkeypatch.setattr(voice, "reset_wakeword", lambda: None)
+
+    transcripts = iter(["hello there", "and the weather"])
+
+    async def fake_transcribe_pcm(pcm):
+        return next(transcripts)
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "transcribe_pcm", fake_transcribe_pcm)
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+    fake_acompletion.responses.append(make_text_response("Good evening, sir."))
+    fake_acompletion.responses.append(make_text_response("Sunny, sir."))
+
+    with TestClient(main.app) as client:
+        with _device(client, ["mic", "speaker", "display"]) as ws:
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_bytes(_SILENCE)  # wake word (predict patched to 1.0)
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+            for _ in range(isolated_db.silence_frames_to_stop):
+                ws.send_bytes(_SILENCE)
+            assert ws.receive_json() == {"type": "state", "value": "processing"}
+            assert ws.receive_json()["role"] == "user"
+            assert ws.receive_json()["role"] == "jarvis"
+            assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "speak_done"}
+            ws.send_json({"type": "playback_done"})
+            # Window open — on the wire it still reads "listening".
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            # A voiced frame inside the window starts capture with NO wake word
+            # (predict_wakeword isn't consulted in followup mode).
+            ws.send_bytes(_VOICED)
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+            for _ in range(isolated_db.silence_frames_to_stop):
+                ws.send_bytes(_SILENCE)
+            assert ws.receive_json() == {"type": "state", "value": "processing"}
+            assert ws.receive_json() == {
+                "type": "display", "role": "user", "text": "and the weather",
+            }
+            reply = ws.receive_json()
+            assert reply["role"] == "jarvis" and reply["text"] == "Sunny, sir."
+            # Drain the delivery so the connection closes idle, not mid-chat.
+            assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "speak_done"}
+            ws.send_json({"type": "playback_done"})
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+
+
+def test_device_followup_window_expires_silently(fake_acompletion, monkeypatch, isolated_db):
+    window_frames = _enable_followup(isolated_db, monkeypatch)
+    # No wake word at all in this test — only the follow-up window could ever
+    # start a capture, so anything after expiry proves the window closed.
+    monkeypatch.setattr(voice, "predict_wakeword", lambda samples: 0.0)
+    monkeypatch.setattr(voice, "reset_wakeword", lambda: None)
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+    fake_acompletion.responses.append(make_text_response("Hello, sir."))
+
+    with TestClient(main.app) as client:
+        with _device(client, ["mic", "speaker", "display"]) as ws:
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_json({"type": "text", "text": "hi"})  # typed chat also opens the window
+            assert ws.receive_json()["role"] == "user"
+            assert ws.receive_json()["role"] == "jarvis"
+            assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "speak_done"}
+            ws.send_json({"type": "playback_done"})
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            # Stay silent past the whole window...
+            for _ in range(window_frames + 1):
+                ws.send_bytes(_SILENCE)
+            # ...then speech must NOT start a capture (back to wake-word-only).
+            ws.send_bytes(_VOICED)
+            ws.send_json({"type": "nonsense"})  # sync point
+            assert ws.receive_json()["type"] == "error"
+
+
+def test_device_followup_disabled_by_default(fake_acompletion, monkeypatch):
+    # Without the setting, playback_done drops straight to wake-word listening —
+    # a voiced frame does nothing (real settings: followup_window_seconds = 0).
+    monkeypatch.setattr(voice, "predict_wakeword", lambda samples: 0.0)
+    monkeypatch.setattr(voice, "reset_wakeword", lambda: None)
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+    fake_acompletion.responses.append(make_text_response("Hello, sir."))
+
+    with TestClient(main.app) as client:
+        with _device(client, ["mic", "speaker", "display"]) as ws:
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_json({"type": "text", "text": "hi"})
+            assert ws.receive_json()["role"] == "user"
+            assert ws.receive_json()["role"] == "jarvis"
+            assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "speak_done"}
+            ws.send_json({"type": "playback_done"})
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_bytes(_VOICED)  # no window — must not start capture
+            ws.send_json({"type": "nonsense"})  # sync point
+            assert ws.receive_json()["type"] == "error"

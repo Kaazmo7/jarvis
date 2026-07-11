@@ -29,6 +29,13 @@ Milestone K made the reply streaming and interruptible:
   can't retrigger the wake word. bargein_threshold and _PLAYBACK_TAIL_SECONDS
   are the knobs most likely to need real-world tuning.
 
+Milestone X — follow-up window: with FOLLOWUP_WINDOW_SECONDS > 0, after a
+spoken reply finishes (playback + decay tail) the machine parks in "followup"
+instead of "listening": the first voiced frame (RMS over the silence threshold)
+starts command capture directly — no wake word — and a silent window falls back
+to wake-word listening. Mirrors device.py's server-side machine, which covers
+the browser and satellites.
+
 - ONE MIC SOURCE AT A TIME. voice.predict_wakeword wraps ONE process-global
   openwakeword model with streaming state (see device.py). This local loop and a
   browser always-listen session would corrupt each other's detection — they are
@@ -107,10 +114,11 @@ async def run(session_id: str) -> None:
     print("Local voice active — say 'hey jarvis' to talk.")
     output_device = _parse_device(get_settings().audio_output_device)
 
-    mode = "listening"  # "listening" | "awake"
+    mode = "listening"  # "listening" | "awake" | "followup" (Milestone X)
     command_buffer = bytearray()
     silence_frames = 0
     command_frames = 0
+    followup_frames = 0  # frames left in the follow-up window
     cmd: _Command | None = None
 
     try:
@@ -148,7 +156,35 @@ async def run(session_id: str) -> None:
                         silence_frames = 0
                         command_frames = 0
                     continue
+                finished = cmd
                 cmd = None  # pipeline finished (it drained + reset before exiting)
+                # Milestone X — a reply was actually spoken: open the follow-up
+                # window so the next command needs no wake word. Empty-transcript
+                # and failed pipelines (nothing spoken) fall back to listening;
+                # barge-in never reaches here (it clears cmd in its own branch).
+                if settings.followup_window_seconds > 0 and finished.spoken:
+                    mode = "followup"
+                    followup_frames = max(
+                        1,
+                        int(settings.followup_window_seconds * voice.SAMPLE_RATE / voice.FRAME_SAMPLES),
+                    )
+                    command_buffer = bytearray()
+                    silence_frames = 0
+                    command_frames = 0
+                    continue
+
+            if mode == "followup":
+                rms = float(np.sqrt(np.mean(samples.astype(np.float64) ** 2)))
+                if rms >= settings.silence_rms_threshold:
+                    mode = "awake"  # speech began — capture it, this frame included
+                    command_buffer = bytearray(chunk)
+                    silence_frames = 0
+                    command_frames = 1
+                    continue
+                followup_frames -= 1
+                if followup_frames <= 0:
+                    mode = "listening"  # silent window — back to wake-word listening
+                continue
 
             if mode == "listening":
                 if voice.predict_wakeword(samples) > settings.wakeword_threshold:

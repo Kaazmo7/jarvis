@@ -134,6 +134,11 @@ class Settings(BaseSettings):
     bargein_enabled: bool = True
     bargein_threshold: float = 0.75
 
+    # Milestone X — follow-up window: after a spoken reply finishes, listen
+    # this many seconds for a follow-up command WITHOUT the wake word (speech
+    # detected by RMS). 0 = off (default, matching the OFF-loop precedent).
+    followup_window_seconds: float = 0.0
+
 
 @lru_cache
 def get_settings() -> Settings:

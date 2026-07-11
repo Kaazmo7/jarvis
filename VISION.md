@@ -741,6 +741,36 @@ integration later) guided, validated, and confidence-inspiring instead of
 without editing files by hand; every Test button correctly flags a bad
 credential; Telegram pairing fills the chat id automatically.
 
+### AD — One-file setup.exe (added 2026-07-10, user request; OpenClaw-style)
+Steal OpenClaw's install shape: one artifact → verify/install runtime deps →
+install the app → register the always-on piece → land directly in onboarding.
+(Their `install.sh` checks Node, npm-installs, then launches `onboard
+--install-daemon`; `OPENCLAW_HOME` picks the root — Jarvis's `JARVIS_HOME`
+from V already mirrors that.) Jarvis has the parts; this welds them into ONE
+path. **Absorbs V item 2** (the stale-installer rebuild becomes step one).
+**Depends on AC** (the wizard the installer lands in).
+1. **Rebuild the base installer** (= V item 2): PyInstaller sidecar with the
+   full `--collect-all` set (+ sounddevice, pyotp/qrcode smoke), evaluate
+   excluding torch/image-gen for size, electron-builder NSIS.
+2. **First-run dependency step, in-app:** on launch with missing pieces, the
+   wizard's brain step handles them — Ollama: detect → offer download/install
+   → pull model with progress (installer/downloader plumbing from Phase 41
+   exists); Claude API path skips Ollama entirely. Voice models
+   (whisper/Kokoro/wakeword) download on first use with progress instead of
+   manual scripts — no more README setup commands.
+3. **Autostart by default:** the NSIS install registers the tray app to run
+   at login (Phase 13 mechanics), so "installed = always on", like OpenClaw's
+   daemon step.
+4. **Land in AC's wizard** on first launch — password rotation → brain choice
+   → live round-trip → optional integrations.
+5. **Distribution:** a `desktop/build-installer.ps1` one-command build; the
+   signed-artifact/`install.ps1`-one-liner question deferred (repo is
+   private; a GitHub Release on it still needs auth — revisit if Jarvis is
+   ever shared).
+**Verify:** on a machine (or clean user profile) with nothing preinstalled:
+run `Jarvis Setup.exe` → reboot → Jarvis is in the tray → first window is the
+wizard → finish it → working chat + voice, having never touched a terminal.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

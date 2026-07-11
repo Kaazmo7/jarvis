@@ -878,6 +878,19 @@ messages the user or answers a sentinel that is silently dropped).
 disk → an unprompted alert arrives (Telegram + HUD); healthy state →
 silence and no history rows.
 
+**Done (2026-07-11)** — new `backend/heartbeat.py`. Deviations from the
+sketch, both simplifications: the checklist is a normal NOTE titled
+"heartbeat checklist" (chat-editable via existing note tools, no new table),
+and alerts ride the monitor precedent (due-now reminder + `events.notify()` —
+already reaches HUD/devices/Telegram) instead of a new alert event type. The
+turn is a dedicated mini tool loop (never `agent.chat()`, so zero history
+rows): ungated tools only, gated hallucinations refused, AI's taint gate in
+refuse mode, round exhaustion = OK (never alert on uncertainty). Sentinel
+checked by containment. Deliberately does NOT touch the AF activity clock (a
+heartbeat ≤ the idle threshold would starve sleep-memory passes).
+`HEARTBEAT_ENABLED` (off) + `HEARTBEAT_INTERVAL_MINUTES` (30, live) in
+Settings. `tests/test_heartbeat.py` (7 tests). Write-up: docs/memory.md.
+
 ### AH — Skills library (markdown procedural memory, post-AB)
 OpenClaw (AgentSkills folders) and Hermes (curator-maintained skill library,
 agents writing 8–12 reusable skills/month from routine work) both converged

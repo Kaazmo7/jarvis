@@ -20,6 +20,7 @@ import json
 import agent
 import device
 import events
+import heartbeat
 import local_voice
 import memory
 import sleep_memory
@@ -241,6 +242,10 @@ async def lifespan(app: FastAPI):
     app.state.sleep_memory = (
         asyncio.create_task(sleep_memory.run()) if settings.sleep_memory_enabled else None
     )
+    # Milestone AG — heartbeat checks over the checklist note
+    app.state.heartbeat = (
+        asyncio.create_task(heartbeat.run()) if settings.heartbeat_enabled else None
+    )
 
     yield
 
@@ -255,6 +260,8 @@ async def lifespan(app: FastAPI):
         monitors.append(app.state.telegram)
     if app.state.sleep_memory is not None:
         monitors.append(app.state.sleep_memory)
+    if app.state.heartbeat is not None:
+        monitors.append(app.state.heartbeat)
     for monitor in monitors:
         monitor.cancel()
         try:

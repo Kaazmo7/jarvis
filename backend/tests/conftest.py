@@ -6,6 +6,7 @@ import pytest
 
 import agent
 import config
+import heartbeat
 import local_voice
 import main
 import memory
@@ -117,6 +118,7 @@ async def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(memory, "get_settings", lambda: test_settings)
     monkeypatch.setattr(agent, "get_settings", lambda: test_settings)
     monkeypatch.setattr(sleep_memory, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(heartbeat, "get_settings", lambda: test_settings)
     await memory.init_db()
     yield test_settings
 
@@ -145,6 +147,17 @@ def no_sleep_memory_loop(monkeypatch):
         return
 
     monkeypatch.setattr(sleep_memory, "run", _noop)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def no_heartbeat_loop(monkeypatch):
+    """Same reasoning as no_sleep_memory_loop, for HEARTBEAT_ENABLED. run_once
+    and _heartbeat_turn stay real for test_heartbeat.py."""
+    async def _noop(*args, **kwargs):
+        return
+
+    monkeypatch.setattr(heartbeat, "run", _noop)
     yield
 
 

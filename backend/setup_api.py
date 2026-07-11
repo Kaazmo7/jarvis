@@ -94,6 +94,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     # read per-iteration via get_settings(), no restart needed
     "sleep_memory_enabled": _FieldMeta(restart_required=True),
     "sleep_memory_idle_minutes": _FieldMeta(),
+    # Heartbeat — loop created (or not) in lifespan; interval read per cycle
+    "heartbeat_enabled": _FieldMeta(restart_required=True),
+    "heartbeat_interval_minutes": _FieldMeta(),
     # Voice wake-word tuning
     "wakeword_threshold": _FieldMeta(),
     "silence_rms_threshold": _FieldMeta(),

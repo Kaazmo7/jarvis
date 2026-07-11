@@ -1,4 +1,4 @@
-# Memory — summarization, reminders, backups, sleep-time consolidation
+# Memory — summarization, reminders, backups, sleep-time consolidation, heartbeat
 
 > Split out of CLAUDE.md — detailed reference for this subsystem. Content preserved verbatim from the original phase/milestone notes.
 
@@ -43,3 +43,15 @@ Letta's "sleep-time compute" pattern: memory maintenance runs only when Jarvis i
 **Config:** `SLEEP_MEMORY_ENABLED` (default OFF per the loop precedent, `restart_required`) + `SLEEP_MEMORY_IDLE_MINUTES` (default 30, read per-iteration). Started from `main.py`'s lifespan like the briefing/backup loops; Settings has a "Sleep-time memory" section. A `no_sleep_memory_loop` autouse fixture mirrors `no_local_voice` (same lifespan-under-real-settings leak).
 
 **Tests:** `tests/test_sleep_memory.py` — merge+audit, suspicious-shrink rejection, unchanged-facts never re-pay a completion, summary rewrite preserves the cursor, short summary skipped, extraction saves new facts / never overwrites / advances the cursor / never re-mines, no pass while active, pass runs when idle.
+
+## Heartbeat loop (VISION.md Milestone AG)
+
+OpenClaw's signature proactivity pattern: a periodic agent turn that reads a small standing checklist and decides **for itself** whether anything needs attention — open-ended "notice things", vs. briefings (fixed shape) and conditional reminders (single YES/NO condition each). `backend/heartbeat.py`, off by default (`HEARTBEAT_ENABLED`, `restart_required`) with `HEARTBEAT_INTERVAL_MINUTES` (default 30, read per cycle — live).
+
+- **The checklist is a normal note** titled `heartbeat checklist` (case-insensitive lookup) — editable via chat with the existing note tools, stored/backed up with everything else. No note (or an empty one) = the loop idles (the idle-until-configured convention).
+- **The turn is a dedicated mini tool loop** (the `evaluate_condition`/`_autonomous_task_loop` shape), NOT `agent.chat()` — it must never write conversation history. Offers only ungated tools (a background check can never sit blocked on an approval prompt); hallucinated gated calls are refused; Milestone AI's taint gate applies in refuse mode with `blocked-taint` audit entries. Round budget 6; exhaustion = OK (never alert on uncertainty, the `evaluate_condition` precedent).
+- **Sentinel:** the prompt ends with "reply with exactly HEARTBEAT_OK" and the check is by **containment** (local models are sloppy about exact single-token replies). OK → dropped silently, zero rows anywhere.
+- **Alerts ride the monitor precedent** — a due-now reminder + `events.notify()` (the same path the screen/system monitors use), so delivery to the HUD, display devices, and Telegram needed zero new event plumbing. (VISION's sketch said "alert-type event"; the reminder path *is* the wired alert mechanism — deliberate deviation.)
+- **Deliberately does not touch `agent.touch_activity()`:** a heartbeat interval ≤ the sleep-memory idle threshold would otherwise keep Milestone AF permanently "active". Two background loops occasionally sharing one Ollama just queue — harmless.
+
+**Tests:** `tests/test_heartbeat.py` — no-note idles, OK dropped (no reminders, no history), alert creates the due reminder (no history), tool-use round-trip, gated-hallucination refused (no `_PENDING`), taint-gate refusal audited, round exhaustion doesn't alert.

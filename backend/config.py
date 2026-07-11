@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     sleep_memory_enabled: bool = False
     sleep_memory_idle_minutes: int = 30
 
+    # Milestone AG — heartbeat: a periodic agent turn over the checklist note
+    # ("heartbeat checklist") that alerts only when something needs attention.
+    # Off by default (the OFF-loop precedent).
+    heartbeat_enabled: bool = False
+    heartbeat_interval_minutes: int = 30
+
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""

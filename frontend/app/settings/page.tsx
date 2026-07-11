@@ -115,6 +115,17 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Heartbeat",
+    fields: [
+      {
+        name: "heartbeat_enabled",
+        label: 'Periodic checks of the note titled "heartbeat checklist" — alerts only when something needs attention',
+        kind: "checkbox",
+      },
+      { name: "heartbeat_interval_minutes", label: "Minutes between checks", kind: "text" },
+    ],
+  },
+  {
     title: "Backups",
     fields: [
       { name: "backup_enabled", label: "Scheduled DB backups (on startup + daily)", kind: "checkbox" },

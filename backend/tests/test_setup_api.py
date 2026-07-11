@@ -299,3 +299,85 @@ async def test_spotify_connect_writes_token_and_clears_cache(setup_env, monkeypa
     assert spotify_tool._token_cache == {}
     # A fresh Settings() sees it, so the spotify tools work without restart.
     assert setup_api.get_settings().spotify_refresh_token == "fresh-refresh-token"
+
+
+# --- Milestone AC: integration test endpoints, pairing, anthropic_model --------
+
+
+def test_resolve_model_uses_anthropic_model_field():
+    s = config.Settings(llm_provider="claude", anthropic_model="claude-haiku-4-5")
+    assert agent._resolve_model(s) == "claude-haiku-4-5"
+
+
+def test_test_endpoint_unknown_and_auth(setup_env, auth_headers):
+    with TestClient(main.app) as client:
+        assert client.post("/setup/test/llm").status_code == 401
+        assert client.post("/setup/test/nonsense", headers=auth_headers).status_code == 404
+
+
+def test_test_llm_round_trip(setup_env, auth_headers, monkeypatch):
+    import litellm
+
+    calls = {}
+
+    async def fake_acompletion(**kwargs):
+        calls.update(kwargs)
+
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
+    with TestClient(main.app) as client:
+        body = client.post("/setup/test/llm", headers=auth_headers).json()
+    assert body["ok"] is True
+    assert calls["max_tokens"] == 1
+    assert calls["model"] in body["detail"]
+
+
+def test_test_llm_reports_provider_error(setup_env, auth_headers, monkeypatch):
+    import litellm
+
+    async def bad_acompletion(**kwargs):
+        raise RuntimeError("invalid x-api-key")
+
+    monkeypatch.setattr(litellm, "acompletion", bad_acompletion)
+    with TestClient(main.app) as client:
+        body = client.post("/setup/test/llm", headers=auth_headers).json()
+    assert body["ok"] is False
+    assert "invalid x-api-key" in body["detail"]
+
+
+def test_test_not_configured_integrations_fail_cleanly(setup_env, auth_headers):
+    # Sample tmp .env has an app password but no gmail address, and no discord token.
+    with TestClient(main.app) as client:
+        for name in ("email", "discord", "homeassistant"):
+            body = client.post(f"/setup/test/{name}", headers=auth_headers).json()
+            assert body["ok"] is False
+            assert "not configured" in body["detail"]
+
+
+def test_telegram_pair_requires_token(setup_env, auth_headers):
+    with TestClient(main.app) as client:
+        resp = client.post("/setup/telegram/pair", headers=auth_headers)
+    assert resp.status_code == 400
+
+
+async def test_telegram_pair_writes_chat_id(setup_env, monkeypatch):
+    import telegram as telegram_bridge
+
+    envfile.write_env_values({"TELEGRAM_BOT_TOKEN": "123:abc"})
+    setup_api.get_settings.cache_clear()
+
+    calls = []
+
+    async def fake_api(settings, method, payload, timeout=15.0):
+        calls.append(payload)
+        if payload.get("offset") == -1:  # backlog probe — one stale update
+            return {"result": [{"update_id": 7, "message": {"chat": {"id": 999}}}]}
+        assert payload["offset"] == 8  # stale update skipped
+        return {"result": [{"update_id": 8, "message": {"chat": {"id": 42, "first_name": "M"}}}]}
+
+    monkeypatch.setattr(telegram_bridge, "_api", fake_api)
+    setup_api._JOBS["telegram_pair"] = {"status": "running", "progress": None, "detail": ""}
+    await setup_api._run_telegram_pair("telegram_pair")
+
+    assert "42" in setup_api._JOBS["telegram_pair"]["detail"]
+    lines = setup_env.read_text(encoding="utf-8").splitlines()
+    assert "TELEGRAM_CHAT_ID=42" in lines

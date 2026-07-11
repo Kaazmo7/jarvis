@@ -777,6 +777,21 @@ integration later) guided, validated, and confidence-inspiring instead of
 without editing files by hand; every Test button correctly flags a bad
 credential; Telegram pairing fills the chat id automatically.
 
+**Done (2026-07-11)** — built as specced: `POST /setup/test/{integration}`
+(7 testers, one cheap real call each, `{ok, detail}` with the actual error);
+`anthropic_model` Settings field + dropdown (sonnet-4-6 default, sonnet-5 /
+opus-4-8 / haiku-4-5) read by `agent._resolve_model`; brain step "Save & test"
+= 1-token live round-trip; guided Telegram pairing (`/setup/telegram/pair`
+job: skips backlog, first message's chat id → TELEGRAM_CHAT_ID); voice step
+with sounddevice pickers (`GET /setup/voice/devices`), speaker test via
+`/voice/speak`, and a `voice_check` job (4s record → peak RMS + wake-word
+score vs the thresholds); Security step's Skip hidden while
+`needs_onboarding`; Settings "Setup health" panel (configured pill + Test per
+integration, `/setup/status` gained `telegram`). Wizard is now 7 steps
+(Security/Brain/Email/GitHub/Spotify/Telegram/Voice), all skippable except
+forced first-run security. +7 tests in test_setup_api.py. Write-up:
+docs/settings.md.
+
 ### AD — One-file setup.exe (added 2026-07-10, user request; OpenClaw-style)
 Steal OpenClaw's install shape: one artifact → verify/install runtime deps →
 install the app → register the always-on piece → land directly in onboarding.

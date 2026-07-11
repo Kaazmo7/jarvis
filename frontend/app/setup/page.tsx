@@ -7,16 +7,29 @@ import {
   getInstallStatus,
   getSetupConfig,
   getSetupStatus,
+  listAudioDevices,
   login,
+  pairTelegram,
   putSetupConfig,
   secureCredentials,
   startInstall,
+  synthesizeSpeech,
+  testIntegration,
+  type AudioDevice,
   type InstallJob,
   type SetupField,
   type SetupStatus,
+  type TestResult,
 } from "@/lib/api";
 
-const STEPS = ["Security", "LLM", "Email", "GitHub", "Spotify", "Voice & models"];
+const STEPS = ["Security", "Brain", "Email", "GitHub", "Spotify", "Telegram", "Voice & models"];
+
+const CLAUDE_MODELS = [
+  "claude-sonnet-4-6",
+  "claude-sonnet-5",
+  "claude-opus-4-8",
+  "claude-haiku-4-5",
+];
 
 const INPUT_CLASS =
   "w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-3 py-2 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 placeholder-cyan-800 transition-all";
@@ -48,6 +61,8 @@ export default function SetupWizard() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
+  const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -65,6 +80,12 @@ export default function SetupWizard() {
     getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
   }, [token]);
 
+  // Voice step: load audio devices when the user reaches it.
+  useEffect(() => {
+    if (!token || step !== 6 || audioDevices.length > 0) return;
+    listAudioDevices(token).then(setAudioDevices).catch(() => {});
+  }, [token, step, audioDevices.length]);
+
   const anyRunning = Object.values(jobs).some((j) => j.status === "running");
   useEffect(() => {
     if (!token || !anyRunning) return;
@@ -74,6 +95,7 @@ export default function SetupWizard() {
         setJobs(j);
         if (!Object.values(j).some((x) => x.status === "running")) {
           setStatus(await getSetupStatus(token));
+          setConfig(await getSetupConfig(token)); // pairing writes telegram_chat_id
         }
       } catch {
         // transient — next tick retries
@@ -108,27 +130,61 @@ export default function SetupWizard() {
     );
   }
 
-  async function saveAndContinue(names: string[]) {
-    if (!token) return;
+  async function saveFields(names: string[]): Promise<boolean> {
+    if (!token) return false;
     const edited: Record<string, unknown> = {};
     for (const n of names) if (n in values) edited[n] = values[n];
-    if (Object.keys(edited).length === 0) {
-      next();
-      return;
-    }
-    setBusy(true);
-    setNote("");
+    if (Object.keys(edited).length === 0) return true;
     try {
       await putSetupConfig(edited, token);
       const [c, s] = await Promise.all([getSetupConfig(token), getSetupStatus(token)]);
       setConfig(c);
       setStatus(s);
-      next();
+      return true;
     } catch (e) {
       setNote(e instanceof Error ? e.message : "Save failed");
-    } finally {
-      setBusy(false);
+      return false;
     }
+  }
+
+  async function saveAndContinue(names: string[]) {
+    setBusy(true);
+    setNote("");
+    if (await saveFields(names)) next();
+    setBusy(false);
+  }
+
+  // Test buttons everywhere: save the section's typed values first, then make
+  // one cheap real call and show pass/fail with the actual error.
+  async function handleTest(name: string, fieldsToSave: string[]) {
+    if (!token) return;
+    setNote("");
+    setTests((prev) => ({ ...prev, [name]: "running" }));
+    if (!(await saveFields(fieldsToSave))) {
+      setTests((prev) => ({ ...prev, [name]: { ok: false, detail: "Save failed" } }));
+      return;
+    }
+    try {
+      const result = await testIntegration(name, token);
+      setTests((prev) => ({ ...prev, [name]: result }));
+    } catch (e) {
+      setTests((prev) => ({
+        ...prev,
+        [name]: { ok: false, detail: e instanceof Error ? e.message : "Test failed" },
+      }));
+    }
+  }
+
+  function testBadge(name: string) {
+    const t = tests[name];
+    if (!t) return null;
+    if (t === "running") return <p className="text-xs text-cyan-300">Testing…</p>;
+    return (
+      <p className={`text-xs ${t.ok ? "text-cyan-300" : "text-red-300"}`}>
+        {t.ok ? "✓ " : "✗ "}
+        {t.detail}
+      </p>
+    );
   }
 
   async function handleSecure() {
@@ -176,14 +232,7 @@ export default function SetupWizard() {
     if (!token) return;
     setNote("");
     try {
-      // Save typed credentials first so connect uses them.
-      const edited: Record<string, unknown> = {};
-      if (values.spotify_client_id) edited.spotify_client_id = values.spotify_client_id;
-      if (values.spotify_client_secret) edited.spotify_client_secret = values.spotify_client_secret;
-      if (Object.keys(edited).length) {
-        await putSetupConfig(edited, token);
-        setStatus(await getSetupStatus(token));
-      }
+      if (!(await saveFields(["spotify_client_id", "spotify_client_secret"]))) return;
       await connectSpotify(token);
       setJobs((prev) => ({
         ...prev,
@@ -194,10 +243,64 @@ export default function SetupWizard() {
     }
   }
 
+  async function handlePairTelegram() {
+    if (!token) return;
+    setNote("");
+    try {
+      if (!(await saveFields(["telegram_bot_token"]))) return;
+      await pairTelegram(token);
+      setJobs((prev) => ({
+        ...prev,
+        telegram_pair: { status: "running", progress: null, detail: "Starting…" },
+      }));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Failed to start pairing");
+    }
+  }
+
+  async function handleSpeakerTest() {
+    if (!token) return;
+    setNote("");
+    try {
+      const blob = await synthesizeSpeech("Hello. I am Jarvis, and your speakers are working.", token);
+      await new Audio(URL.createObjectURL(blob)).play();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Speaker test failed");
+    }
+  }
+
+  function deviceSelect(name: string, label: string, kind: "inputs" | "outputs") {
+    const cfg = config?.[name];
+    const current = name in values ? values[name] : String(cfg?.value ?? "");
+    return (
+      <label className="block space-y-1">
+        <span className="text-[10px] text-cyan-700 uppercase tracking-wider">{label}</span>
+        <select
+          value={current}
+          onChange={(e) => setValues((prev) => ({ ...prev, [name]: e.target.value }))}
+          className={INPUT_CLASS}
+        >
+          <option value="" className="bg-slate-900">System default</option>
+          {audioDevices
+            .filter((d) => d[kind] > 0)
+            .map((d) => (
+              <option key={d.index} value={String(d.index)} className="bg-slate-900">
+                {d.index}: {d.name}
+              </option>
+            ))}
+        </select>
+      </label>
+    );
+  }
+
   if (!token) return null;
 
   const provider = values.llm_provider ?? String(config?.llm_provider?.value ?? "claude");
+  const claudeModel = values.anthropic_model ?? String(config?.anthropic_model?.value ?? CLAUDE_MODELS[0]);
   const spotifyJob = jobs.spotify_oauth;
+  const pairJob = jobs.telegram_pair;
+  const voiceCheckJob = jobs.voice_check;
+  const forcedSecurity = Boolean(status?.needs_onboarding);
 
   return (
     <main className="min-h-screen flex items-center justify-center font-hudmono text-gray-100">
@@ -232,6 +335,7 @@ export default function SetupWizard() {
               <p className="text-xs text-cyan-200/80 leading-relaxed">
                 Set a real password. This also generates a fresh JWT signing secret,
                 replacing the insecure defaults.
+                {forcedSecurity && " This step is required before anything else."}
               </p>
               {status && !status.needs_onboarding && (
                 <p className="text-xs text-cyan-400">Credentials are already secured — you can skip this step.</p>
@@ -254,7 +358,9 @@ export default function SetupWizard() {
                 <button onClick={handleSecure} disabled={busy || !newPassword} className={BUTTON_CLASS}>
                   {busy ? "Securing..." : "Secure & continue"}
                 </button>
-                <button onClick={next} className={SKIP_CLASS}>skip</button>
+                {!forcedSecurity && (
+                  <button onClick={next} className={SKIP_CLASS}>skip</button>
+                )}
               </div>
             </>
           )}
@@ -262,8 +368,9 @@ export default function SetupWizard() {
           {step === 1 && (
             <>
               <p className="text-xs text-cyan-200/80 leading-relaxed">
-                Pick the model provider Jarvis thinks with. Ollama is fully local and
-                needs no key; cloud providers need an API key.
+                Pick the brain Jarvis thinks with. Ollama is fully local and needs no
+                key; cloud providers need an API key. Test runs one live round-trip so
+                you see it working before moving on.
               </p>
               <label className="block space-y-1">
                 <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Provider</span>
@@ -277,7 +384,23 @@ export default function SetupWizard() {
                   ))}
                 </select>
               </label>
-              {provider === "claude" && field("anthropic_api_key", "Anthropic API key", "password")}
+              {provider === "claude" && (
+                <>
+                  {field("anthropic_api_key", "Anthropic API key", "password")}
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Claude model</span>
+                    <select
+                      value={claudeModel}
+                      onChange={(e) => setValues((prev) => ({ ...prev, anthropic_model: e.target.value }))}
+                      className={INPUT_CLASS}
+                    >
+                      {CLAUDE_MODELS.map((m) => (
+                        <option key={m} value={m} className="bg-slate-900">{m}</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               {provider === "openai" && field("openai_api_key", "OpenAI API key", "password")}
               {provider === "gemini" && field("google_api_key", "Google API key", "password")}
               {provider === "ollama" && (
@@ -289,23 +412,34 @@ export default function SetupWizard() {
                   )}
                 </>
               )}
-              <div className="flex items-center justify-between">
-                <button
-                  onClick={() =>
-                    saveAndContinue([
-                      "llm_provider",
-                      "anthropic_api_key",
-                      "openai_api_key",
-                      "google_api_key",
-                      "ollama_base_url",
-                      "ollama_model",
-                    ])
-                  }
-                  disabled={busy}
-                  className={BUTTON_CLASS}
-                >
-                  {busy ? "Saving..." : "Save & continue"}
-                </button>
+              {testBadge("llm")}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() =>
+                      handleTest("llm", [
+                        "llm_provider", "anthropic_api_key", "anthropic_model",
+                        "openai_api_key", "google_api_key", "ollama_base_url", "ollama_model",
+                      ])
+                    }
+                    disabled={tests.llm === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    {tests.llm === "running" ? "Testing..." : "Save & test brain"}
+                  </button>
+                  <button
+                    onClick={() =>
+                      saveAndContinue([
+                        "llm_provider", "anthropic_api_key", "anthropic_model",
+                        "openai_api_key", "google_api_key", "ollama_base_url", "ollama_model",
+                      ])
+                    }
+                    disabled={busy}
+                    className={BUTTON_CLASS}
+                  >
+                    {busy ? "Saving..." : "Continue"}
+                  </button>
+                </div>
                 <button onClick={next} className={SKIP_CLASS}>skip</button>
               </div>
             </>
@@ -319,14 +453,24 @@ export default function SetupWizard() {
               </p>
               {field("gmail_email", "Gmail address")}
               {field("gmail_app_password", "Gmail app password", "password")}
-              <div className="flex items-center justify-between">
-                <button
-                  onClick={() => saveAndContinue(["gmail_email", "gmail_app_password"])}
-                  disabled={busy}
-                  className={BUTTON_CLASS}
-                >
-                  {busy ? "Saving..." : "Save & continue"}
-                </button>
+              {testBadge("email")}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => handleTest("email", ["gmail_email", "gmail_app_password"])}
+                    disabled={tests.email === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    {tests.email === "running" ? "Testing..." : "Test"}
+                  </button>
+                  <button
+                    onClick={() => saveAndContinue(["gmail_email", "gmail_app_password"])}
+                    disabled={busy}
+                    className={BUTTON_CLASS}
+                  >
+                    {busy ? "Saving..." : "Save & continue"}
+                  </button>
+                </div>
                 <button onClick={next} className={SKIP_CLASS}>skip</button>
               </div>
             </>
@@ -340,14 +484,24 @@ export default function SetupWizard() {
               </p>
               {field("github_token", "Personal access token", "password")}
               {field("github_default_repo", "Default repo (owner/name)")}
-              <div className="flex items-center justify-between">
-                <button
-                  onClick={() => saveAndContinue(["github_token", "github_default_repo"])}
-                  disabled={busy}
-                  className={BUTTON_CLASS}
-                >
-                  {busy ? "Saving..." : "Save & continue"}
-                </button>
+              {testBadge("github")}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => handleTest("github", ["github_token", "github_default_repo"])}
+                    disabled={tests.github === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    {tests.github === "running" ? "Testing..." : "Test"}
+                  </button>
+                  <button
+                    onClick={() => saveAndContinue(["github_token", "github_default_repo"])}
+                    disabled={busy}
+                    className={BUTTON_CLASS}
+                  >
+                    {busy ? "Saving..." : "Save & continue"}
+                  </button>
+                </div>
                 <button onClick={next} className={SKIP_CLASS}>skip</button>
               </div>
             </>
@@ -362,6 +516,7 @@ export default function SetupWizard() {
               </p>
               {field("spotify_client_id", "Client ID")}
               {field("spotify_client_secret", "Client secret", "password")}
+              {testBadge("spotify")}
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <button
@@ -372,7 +527,13 @@ export default function SetupWizard() {
                     {spotifyJob?.status === "running" ? "Waiting for browser..." : "Connect Spotify"}
                   </button>
                   {(spotifyJob?.status === "done" || status?.spotify.connected) && (
-                    <span className="text-xs text-cyan-300">connected ✓</span>
+                    <button
+                      onClick={() => handleTest("spotify", [])}
+                      disabled={tests.spotify === "running"}
+                      className={BUTTON_CLASS}
+                    >
+                      {tests.spotify === "running" ? "Testing..." : "Test"}
+                    </button>
                   )}
                   {spotifyJob?.status === "error" && (
                     <span className="text-xs text-red-300">{spotifyJob.detail}</span>
@@ -388,10 +549,85 @@ export default function SetupWizard() {
           {step === 5 && (
             <>
               <p className="text-xs text-cyan-200/80 leading-relaxed">
-                Download the local voice and browser components Jarvis uses. Everything
-                runs on this machine — no accounts. You can start these and leave;
-                they keep going in the background.
+                Message Jarvis from your phone. Create a bot with @BotFather on
+                Telegram, paste its token, then Pair — send your bot any message and
+                Jarvis locks onto your chat automatically.
               </p>
+              {field("telegram_bot_token", "Bot token", "password")}
+              {status?.telegram.paired && (
+                <p className="text-xs text-cyan-400">✓ Paired — chat id is saved.</p>
+              )}
+              {pairJob?.status === "running" && (
+                <p className="text-xs text-cyan-300">{pairJob.detail || "Waiting…"}</p>
+              )}
+              {pairJob?.status === "done" && (
+                <p className="text-xs text-cyan-300">✓ {pairJob.detail}</p>
+              )}
+              {pairJob?.status === "error" && (
+                <p className="text-xs text-red-300">{pairJob.detail}</p>
+              )}
+              {testBadge("telegram")}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handlePairTelegram}
+                    disabled={pairJob?.status === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    {pairJob?.status === "running" ? "Waiting for message..." : "Save & pair"}
+                  </button>
+                  <button
+                    onClick={() => handleTest("telegram", ["telegram_bot_token"])}
+                    disabled={tests.telegram === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    {tests.telegram === "running" ? "Testing..." : "Test"}
+                  </button>
+                </div>
+                <button onClick={next} className={SKIP_CLASS}>skip</button>
+              </div>
+              <p className="text-[10px] text-cyan-800">
+                Note: if the Telegram bridge is already running with this token, pairing
+                can conflict with it — restart the backend after pairing.
+              </p>
+            </>
+          )}
+
+          {step === 6 && (
+            <>
+              <p className="text-xs text-cyan-200/80 leading-relaxed">
+                Pick audio devices and check them — everything runs on this machine.
+                The mic check listens for 4 seconds and reports level + wake-word
+                score, so say “hey jarvis” while it runs.
+              </p>
+              {deviceSelect("audio_input_device", "Microphone", "inputs")}
+              {deviceSelect("audio_output_device", "Speakers", "outputs")}
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => saveFields(["audio_input_device", "audio_output_device"])}
+                  className={BUTTON_CLASS}
+                >
+                  Save devices
+                </button>
+                <button onClick={handleSpeakerTest} className={BUTTON_CLASS}>
+                  Test speakers
+                </button>
+                <button
+                  onClick={() => handleInstall("voice_check")}
+                  disabled={voiceCheckJob?.status === "running"}
+                  className={BUTTON_CLASS}
+                >
+                  {voiceCheckJob?.status === "running" ? "Listening..." : "Mic + wake word check"}
+                </button>
+              </div>
+              {voiceCheckJob && voiceCheckJob.status !== "running" && (
+                <p className={`text-xs ${voiceCheckJob.status === "done" ? "text-cyan-300" : "text-red-300"}`}>
+                  {voiceCheckJob.detail}
+                </p>
+              )}
+              {voiceCheckJob?.status === "running" && (
+                <p className="text-xs text-cyan-300">{voiceCheckJob.detail || "Listening…"}</p>
+              )}
               <div className="space-y-2">
                 {INSTALLERS.map((inst) => {
                   const job = jobs[inst.name];

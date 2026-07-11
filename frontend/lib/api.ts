@@ -187,6 +187,7 @@ export type SetupStatus = {
   email: { configured: boolean };
   github: { configured: boolean };
   discord: { configured: boolean };
+  telegram: { configured: boolean; paired: boolean };
   homeassistant: { configured: boolean };
   spotify: { credentials: boolean; connected: boolean };
   calendar: { configured: boolean };
@@ -262,6 +263,38 @@ export async function startInstall(name: string, token: string): Promise<void> {
   });
   handleUnauthorized(res);
   if (!res.ok && res.status !== 409) throw new Error("Failed to start install");
+}
+
+// Milestone AC — integration test endpoints, Telegram pairing, audio devices.
+export type TestResult = { ok: boolean; detail: string };
+
+export async function testIntegration(name: string, token: string): Promise<TestResult> {
+  const res = await fetch(`${apiBase()}/setup/test/${name}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Test failed to start");
+  return res.json();
+}
+
+export async function pairTelegram(token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/setup/telegram/pair`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to start pairing");
+  }
+}
+
+export type AudioDevice = { index: number; name: string; inputs: number; outputs: number };
+
+export async function listAudioDevices(token: string): Promise<AudioDevice[]> {
+  const { devices } = await (await getAuthed("/setup/voice/devices", token)).json();
+  return devices;
 }
 
 export async function getInstallStatus(token: string): Promise<Record<string, InstallJob>> {

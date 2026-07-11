@@ -14,6 +14,7 @@ import os
 import json
 import secrets
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -48,6 +49,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     # LLM
     "llm_provider": _FieldMeta(),
     "anthropic_api_key": _FieldMeta(secret=True),
+    "anthropic_model": _FieldMeta(),
     "openai_api_key": _FieldMeta(secret=True),
     "google_api_key": _FieldMeta(secret=True),
     "ollama_base_url": _FieldMeta(),
@@ -120,6 +122,7 @@ _FIELDS: dict[str, _FieldMeta] = {
 _LLM_FIELDS = {
     "llm_provider",
     "anthropic_api_key",
+    "anthropic_model",
     "openai_api_key",
     "google_api_key",
     "ollama_base_url",
@@ -272,6 +275,10 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         "email": {"configured": bool(settings.gmail_email and settings.gmail_app_password)},
         "github": {"configured": bool(settings.github_token)},
         "discord": {"configured": bool(settings.discord_bot_token)},
+        "telegram": {
+            "configured": bool(settings.telegram_bot_token),
+            "paired": bool(settings.telegram_chat_id),
+        },
         "homeassistant": {"configured": bool(settings.homeassistant_url and settings.homeassistant_token)},
         "spotify": {
             "credentials": bool(settings.spotify_client_id and settings.spotify_client_secret),
@@ -396,6 +403,48 @@ async def _install_wakeword(job: str) -> None:
     )
 
 
+async def _run_voice_check(job: str) -> None:
+    """Milestone AC — record a few seconds from the configured input device and
+    report peak RMS + wake-word score, so voice tuning stops being .env
+    guesswork. Runs through the install-job machinery (start via
+    POST /setup/install/voice_check, watch detail via /setup/install/status)."""
+    import numpy as np
+    import sounddevice as sd
+
+    from local_voice import _parse_device
+
+    settings = get_settings()
+    seconds = 4
+    _JOBS[job]["detail"] = "Listening for 4 seconds — say 'hey jarvis'"
+
+    def record() -> np.ndarray:
+        rec = sd.rec(
+            int(seconds * voice.SAMPLE_RATE),
+            samplerate=voice.SAMPLE_RATE,
+            channels=1,
+            dtype="int16",
+            device=_parse_device(settings.audio_input_device),
+        )
+        sd.wait()
+        return rec[:, 0]
+
+    audio = await asyncio.to_thread(record)
+    frames = [
+        audio[i : i + voice.FRAME_SAMPLES]
+        for i in range(0, len(audio) - voice.FRAME_SAMPLES + 1, voice.FRAME_SAMPLES)
+    ]
+    peak_rms = max(float(np.sqrt(np.mean(f.astype(np.float64) ** 2))) for f in frames)
+    detail = f"peak RMS {peak_rms:.0f} (silence threshold {settings.silence_rms_threshold})"
+    try:
+        voice.reset_wakeword()
+        score = max(float(voice.predict_wakeword(f)) for f in frames)
+        voice.reset_wakeword()  # don't leave test audio in the live model's buffer
+        detail += f"; wake-word score {score:.2f} (threshold {settings.wakeword_threshold})"
+    except Exception as e:
+        detail += f"; wake-word model unavailable ({e})"
+    _JOBS[job]["detail"] = detail
+
+
 _RUNNERS = {
     "ollama_model": _install_ollama_model,
     "ollama_vision_model": _install_ollama_model,
@@ -403,6 +452,7 @@ _RUNNERS = {
     "piper_voice": _install_piper,
     "kokoro_model": _install_kokoro,
     "wakeword_model": _install_wakeword,
+    "voice_check": _run_voice_check,
 }
 
 
@@ -537,3 +587,213 @@ async def twofa_disable(req: TwoFADisable, user: Annotated[str, Depends(get_curr
     envfile.write_env_values({"TOTP_SECRET": ""})
     get_settings.cache_clear()
     return {"enabled": False}
+
+
+# --- Integration test endpoints (Milestone AC) ---------------------------------
+# One cheap REAL call per integration, reporting pass/fail with the actual
+# error — no more silent misconfig. Each tester returns a human detail string
+# on success and raises on failure (a "not configured" RuntimeError included).
+
+
+async def _test_llm() -> str:
+    """1-token live round-trip on the configured provider/model — the brain-choice
+    validation. Same litellm plumbing as agent.py, so a pass here means chat works."""
+    import litellm
+
+    settings = get_settings()
+    kwargs: dict = {
+        "model": agent._resolve_model(settings),
+        "messages": [{"role": "user", "content": "Say OK"}],
+        "max_tokens": 1,
+    }
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
+    await litellm.acompletion(**kwargs)
+    return f"Live round-trip OK on {kwargs['model']}"
+
+
+def _test_email_sync() -> str:
+    import imaplib
+
+    settings = get_settings()
+    if not (settings.gmail_email and settings.gmail_app_password):
+        raise RuntimeError("Gmail is not configured — save address and app password first")
+    with imaplib.IMAP4_SSL("imap.gmail.com") as imap:
+        imap.login(settings.gmail_email, settings.gmail_app_password)
+    return f"IMAP login OK as {settings.gmail_email}"
+
+
+async def _test_email() -> str:
+    return await asyncio.to_thread(_test_email_sync)
+
+
+async def _test_github() -> str:
+    settings = get_settings()
+    if not settings.github_token:
+        raise RuntimeError("GitHub is not configured — save a token first")
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(
+            "https://api.github.com/user",
+            headers={"Authorization": f"Bearer {settings.github_token}"},
+        )
+        resp.raise_for_status()
+        return f"Authenticated as {resp.json().get('login', '?')}"
+
+
+def _test_spotify_sync() -> str:
+    from spotipy.cache_handler import MemoryCacheHandler
+    from spotipy.oauth2 import SpotifyOAuth
+
+    from tools.spotify import _REDIRECT_URI, _SCOPE
+
+    settings = get_settings()
+    if not (settings.spotify_client_id and settings.spotify_client_secret
+            and settings.spotify_refresh_token):
+        raise RuntimeError("Spotify is not connected — save credentials and Connect first")
+    oauth = SpotifyOAuth(
+        client_id=settings.spotify_client_id,
+        client_secret=settings.spotify_client_secret,
+        redirect_uri=_REDIRECT_URI,
+        scope=_SCOPE,
+        cache_handler=MemoryCacheHandler(),
+        open_browser=False,
+    )
+    oauth.refresh_access_token(settings.spotify_refresh_token)
+    return "Token refresh OK — Spotify is connected"
+
+
+async def _test_spotify() -> str:
+    return await asyncio.to_thread(_test_spotify_sync)
+
+
+async def _test_discord() -> str:
+    settings = get_settings()
+    if not settings.discord_bot_token:
+        raise RuntimeError("Discord is not configured — save a bot token first")
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(
+            "https://discord.com/api/v10/users/@me",
+            headers={"Authorization": f"Bot {settings.discord_bot_token}"},
+        )
+        resp.raise_for_status()
+        return f"Bot authenticated as {resp.json().get('username', '?')}"
+
+
+async def _test_telegram() -> str:
+    import telegram as telegram_bridge
+
+    settings = get_settings()
+    if not settings.telegram_bot_token:
+        raise RuntimeError("Telegram is not configured — save a bot token first")
+    data = await telegram_bridge._api(settings, "getMe", {})
+    username = (data.get("result") or {}).get("username", "?")
+    chat = f"paired with chat {settings.telegram_chat_id}" if settings.telegram_chat_id \
+        else "no chat paired yet"
+    return f"Bot @{username} OK; {chat}"
+
+
+async def _test_homeassistant() -> str:
+    settings = get_settings()
+    if not (settings.homeassistant_url and settings.homeassistant_token):
+        raise RuntimeError("Home Assistant is not configured — save URL and token first")
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(
+            f"{settings.homeassistant_url.rstrip('/')}/api/",
+            headers={"Authorization": f"Bearer {settings.homeassistant_token}"},
+        )
+        resp.raise_for_status()
+        return "Home Assistant API reachable"
+
+
+_TESTERS = {
+    "llm": _test_llm,
+    "email": _test_email,
+    "github": _test_github,
+    "spotify": _test_spotify,
+    "discord": _test_discord,
+    "telegram": _test_telegram,
+    "homeassistant": _test_homeassistant,
+}
+
+
+@router.post("/test/{integration}")
+async def test_integration(
+    integration: str, user: Annotated[str, Depends(get_current_user)]
+) -> dict:
+    if integration not in _TESTERS:
+        raise HTTPException(status_code=404, detail=f"Unknown integration: {integration}")
+    try:
+        detail = await asyncio.wait_for(_TESTERS[integration](), timeout=30)
+        return {"ok": True, "detail": detail}
+    except asyncio.TimeoutError:
+        return {"ok": False, "detail": "Timed out after 30s"}
+    except Exception as e:
+        return {"ok": False, "detail": str(e) or type(e).__name__}
+
+
+# --- Guided Telegram pairing (Milestone AC) -------------------------------------
+# Paste bot token → backend polls getUpdates → "now message your bot" → the
+# first sender's chat id auto-fills TELEGRAM_CHAT_ID. NOTE: Telegram allows one
+# getUpdates consumer — if the bridge loop is already polling (token was set at
+# startup), Telegram returns 409; pair before restarting, or expect that error.
+
+
+async def _run_telegram_pair(job: str) -> None:
+    import telegram as telegram_bridge
+
+    settings = get_settings()
+    if not settings.telegram_bot_token:
+        raise RuntimeError("Save telegram_bot_token first")
+    # Skip any backlog so a stale message can't pair the wrong chat.
+    data = await telegram_bridge._api(settings, "getUpdates", {"offset": -1}, timeout=15)
+    stale = data.get("result", [])
+    offset = stale[-1]["update_id"] + 1 if stale else 0
+    _JOBS[job]["detail"] = "Now send your bot any message from your phone…"
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        data = await telegram_bridge._api(
+            settings, "getUpdates", {"offset": offset, "timeout": 20}, timeout=30
+        )
+        for update in data.get("result", []):
+            offset = update["update_id"] + 1
+            chat = (update.get("message") or {}).get("chat") or {}
+            if chat.get("id"):
+                envfile.write_env_values({"TELEGRAM_CHAT_ID": str(chat["id"])})
+                get_settings.cache_clear()
+                name = chat.get("first_name") or chat.get("username") or chat["id"]
+                _JOBS[job]["detail"] = f"Paired with {name} (chat {chat['id']})"
+                return
+    raise RuntimeError("No message received within 2 minutes — start pairing again")
+
+
+@router.post("/telegram/pair")
+async def telegram_pair(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    if not get_settings().telegram_bot_token:
+        raise HTTPException(status_code=400, detail="Save telegram_bot_token first")
+    _start_job("telegram_pair", _run_telegram_pair)
+    return {"started": "telegram_pair"}
+
+
+# --- Audio device listing (Milestone AC voice check) ----------------------------
+
+
+@router.get("/voice/devices")
+async def voice_devices(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    try:
+        import sounddevice as sd
+
+        devices = await asyncio.to_thread(sd.query_devices)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not query audio devices: {e}")
+    return {
+        "devices": [
+            {
+                "index": i,
+                "name": d["name"],
+                "inputs": d["max_input_channels"],
+                "outputs": d["max_output_channels"],
+            }
+            for i, d in enumerate(devices)
+        ]
+    }

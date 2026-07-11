@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""
+    # Milestone AC — Claude model is a proper settings field (like OLLAMA_MODEL)
+    anthropic_model: str = "claude-sonnet-4-6"
     openai_api_key: str = ""
     google_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"

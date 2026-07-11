@@ -37,7 +37,6 @@ _TOOL_INSTRUCTIONS = " ".join(
 )
 
 _PROVIDER_MODELS: dict[str, str] = {
-    "claude": "claude-sonnet-4-6",
     "openai": "gpt-4o",
     "gemini": "gemini/gemini-1.5-pro",
 }
@@ -245,7 +244,9 @@ def _resolve_model(settings: Settings, has_image: bool = False) -> str:
         # think=False: thinking tokens multiply CPU latency ~6x per round, and
         # Ollama silently ignores the flag for non-thinking models (llama3.1).
         return f"ollama_chat/{model}"
-    return _PROVIDER_MODELS.get(settings.llm_provider, "claude-sonnet-4-6")
+    if settings.llm_provider == "claude":
+        return settings.anthropic_model  # Milestone AC — Settings-editable, like ollama_model
+    return _PROVIDER_MODELS.get(settings.llm_provider, settings.anthropic_model)
 
 
 async def _check_screen_condition(condition: str, image_b64: str, settings: Settings) -> str:

@@ -19,6 +19,7 @@ import {
   login,
   putSetupConfig,
   revokeDevice,
+  testIntegration,
   updateSchedule,
   secureCredentials,
   startInstall,
@@ -28,6 +29,7 @@ import {
   type ScheduledTask,
   type SetupField,
   type SetupStatus,
+  type TestResult,
   type TwoFAGenerate,
 } from "@/lib/api";
 
@@ -40,12 +42,30 @@ type FieldDef = {
 
 type SectionDef = { title: string; fields: FieldDef[]; spotify?: boolean };
 
+// Milestone AC — setup health panel: every integration as configured/untested/
+// failing, reusing the /setup/test endpoints so post-onboarding drift is visible.
+const HEALTH_ROWS: { name: string; label: string; configured: (s: SetupStatus) => boolean }[] = [
+  { name: "llm", label: "LLM brain", configured: (s) => s.llm.credentials },
+  { name: "email", label: "Gmail", configured: (s) => s.email.configured },
+  { name: "github", label: "GitHub", configured: (s) => s.github.configured },
+  { name: "spotify", label: "Spotify", configured: (s) => s.spotify.connected },
+  { name: "discord", label: "Discord", configured: (s) => s.discord.configured },
+  { name: "telegram", label: "Telegram", configured: (s) => s.telegram.configured },
+  { name: "homeassistant", label: "Home Assistant", configured: (s) => s.homeassistant.configured },
+];
+
 const SECTIONS: SectionDef[] = [
   {
     title: "LLM",
     fields: [
       { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "ollama"] },
       { name: "anthropic_api_key", label: "Anthropic API key", kind: "password" },
+      {
+        name: "anthropic_model",
+        label: "Claude model",
+        kind: "select",
+        options: ["claude-sonnet-4-6", "claude-sonnet-5", "claude-opus-4-8", "claude-haiku-4-5"],
+      },
       { name: "openai_api_key", label: "OpenAI API key", kind: "password" },
       { name: "google_api_key", label: "Google API key", kind: "password" },
       { name: "ollama_base_url", label: "Ollama base URL", kind: "text" },
@@ -219,6 +239,7 @@ export default function SettingsPage() {
   const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
+  const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
   const [twofaBusy, setTwofaBusy] = useState(false);
@@ -387,6 +408,20 @@ export default function SettingsPage() {
       setDevices(await listDevices(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to revoke satellite");
+    }
+  }
+
+  async function handleRunTest(name: string) {
+    if (!token) return;
+    setTests((prev) => ({ ...prev, [name]: "running" }));
+    try {
+      const result = await testIntegration(name, token);
+      setTests((prev) => ({ ...prev, [name]: result }));
+    } catch (e) {
+      setTests((prev) => ({
+        ...prev,
+        [name]: { ok: false, detail: e instanceof Error ? e.message : "Test failed" },
+      }));
     }
   }
 
@@ -837,6 +872,48 @@ export default function SettingsPage() {
                 </div>
               ))
             )}
+          </div>
+        </section>
+
+        {/* Setup health (Milestone AC) */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Setup health</h2>
+          <p className="text-[10px] text-cyan-700">
+            Each Test makes one real call to the integration and reports the actual error.
+          </p>
+          <div className="space-y-2">
+            {HEALTH_ROWS.map((row) => {
+              const configured = status ? row.configured(status) : false;
+              const t = tests[row.name];
+              return (
+                <div
+                  key={row.name}
+                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                >
+                  <span className="text-xs text-cyan-100 min-w-0">
+                    {row.label}
+                    <span className="text-[10px] block">
+                      <span className={configured ? "text-cyan-500" : "text-cyan-800"}>
+                        {configured ? "configured" : "not configured"}
+                      </span>
+                      {t && t !== "running" && (
+                        <span className={t.ok ? " text-cyan-300" : " text-red-300"}>
+                          {" · "}{t.ok ? "✓" : "✗"} {t.detail}
+                        </span>
+                      )}
+                      {t === "running" && <span className="text-cyan-300"> · testing…</span>}
+                    </span>
+                  </span>
+                  <button
+                    onClick={() => handleRunTest(row.name)}
+                    disabled={tests[row.name] === "running"}
+                    className={BUTTON_CLASS}
+                  >
+                    Test
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </section>
 

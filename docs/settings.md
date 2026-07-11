@@ -17,3 +17,21 @@ All integration setup (LLM keys, Gmail, GitHub, Spotify, voice models, Ollama mo
 - **Frontend gotcha (fixed, don't reintroduce)**: don't gate initial page-load fetches on one `Promise.all` — a slow `/setup/status` probe can land a stale install-jobs snapshot after an Install click and clobber its running state. Set state per-fetch; set the running job optimistically after POST.
 
 Tests: `tests/test_envfile.py`, `tests/test_setup_api.py` (72 total). The fixture patches `setup_api.get_settings` with an `lru_cache`d fake so `cache_clear()` works, and strips Settings keys from `os.environ` so the tmp `.env` actually governs.
+
+## Onboarding overhaul (VISION.md Milestone AC)
+
+First-run (and adding any integration later) is guided, validated, and confidence-inspiring instead of "paste values and hope".
+
+**Test buttons everywhere** — `POST /setup/test/{integration}` (`llm`, `email`, `github`, `spotify`, `discord`, `telegram`, `homeassistant`) makes **one cheap real call** and returns `{ok, detail}` with the actual error, never an exception: a 1-token litellm round-trip on the configured provider/model (the brain-choice live validation), an IMAP login, `GET /user`, a Spotify token refresh, `GET /users/@me`, `getMe`, `GET /api/`. Unconfigured integrations fail cleanly with "not configured". 30s timeout. Wizard sections and the Settings health panel both drive these.
+
+**Guided brain choice** — `ANTHROPIC_MODEL` is a proper Settings field (`anthropic_model`, default `claude-sonnet-4-6`; dropdown also offers `claude-sonnet-5`, `claude-opus-4-8`, `claude-haiku-4-5`); `agent._resolve_model` reads it for the claude provider (and as the unknown-provider fallback) instead of a hardcoded constant. The wizard's Brain step has a "Save & test brain" button — the live round-trip the user SEES working before continuing.
+
+**Guided Telegram pairing** — `POST /setup/telegram/pair` starts a `telegram_pair` job (the standard `_JOBS` machinery, so the frontend polls `/setup/install/status`): skips the getUpdates backlog (a stale message can't pair the wrong chat), then long-polls up to 2 minutes for the first incoming message and writes its chat id to `TELEGRAM_CHAT_ID`. Caveat (documented in the wizard): Telegram allows one getUpdates consumer — if the bridge loop is already polling, Telegram returns 409; pair first, then restart.
+
+**Voice check step** — `GET /setup/voice/devices` lists sounddevice devices (index/name/inputs/outputs) feeding input/output pickers (saved as index strings into `audio_input_device`/`audio_output_device`); "Test speakers" plays a synthesized line through the existing `POST /voice/speak`; "Mic + wake word check" is a `voice_check` job runner that records 4s from the configured input and reports peak RMS vs `silence_rms_threshold` plus max wake-word score vs `wakeword_threshold` (wake-word part degrades gracefully if the model isn't installed).
+
+**Security step forced on first run** — the wizard hides Skip on the Security step while `needs_onboarding` (default credentials) is true; nothing else blocks core chat.
+
+**Setup health panel** — a persistent Settings section listing every integration as configured/not-configured with a Test button per row (reusing the same endpoints), so post-onboarding drift is visible at a glance. `/setup/status` gained a `telegram: {configured, paired}` entry.
+
+Tests: `test_setup_api.py` +7 (anthropic_model resolution, unknown-integration 404 + auth, llm test round-trip via monkeypatched litellm, provider error surfaced, unconfigured integrations fail cleanly, pairing requires token, pairing writes chat id and skips backlog).

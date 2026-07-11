@@ -89,6 +89,15 @@ export default function ChatPage() {
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
   const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
+  // Milestone Y — active countdown timers (from timer_set/timer_done/timer_cancelled events)
+  const [timers, setTimers] = useState<{ id: number; label: string; endsAt: string }[]>([]);
+  const [, setTimerTick] = useState(0); // re-render each second while timers run
+
+  useEffect(() => {
+    if (timers.length === 0) return;
+    const interval = setInterval(() => setTimerTick((t) => t + 1), 1000);
+    return () => clearInterval(interval);
+  }, [timers.length]);
 
   const attachedImagePreviewUrl = useMemo(
     () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
@@ -147,6 +156,17 @@ export default function ChatPage() {
           ...prev,
           { role: "jarvis", text: `Task complete: ${event.goal}\n\n${event.content}`, time: Date.now() },
         ]);
+      } else if (event.type === "timer_set") {
+        setTimers((prev) => [
+          ...prev.filter((t) => t.id !== event.id),
+          { id: event.id, label: event.label, endsAt: event.ends_at },
+        ]);
+      } else if (event.type === "timer_done") {
+        notify("Jarvis — Timer", event.message);
+        setTimers((prev) => prev.filter((t) => t.id !== event.id));
+        setMessages((prev) => [...prev, { role: "jarvis", text: event.message, time: Date.now() }]);
+      } else if (event.type === "timer_cancelled") {
+        setTimers((prev) => prev.filter((t) => t.id !== event.id));
       }
     }
 
@@ -173,7 +193,10 @@ export default function ChatPage() {
     );
 
     function handleDeviceMessage(msg: DeviceMessage) {
-      if (msg.type === "reminder" || msg.type === "briefing" || msg.type === "task_result") {
+      if (
+        msg.type === "reminder" || msg.type === "briefing" || msg.type === "task_result" ||
+        msg.type === "timer_set" || msg.type === "timer_done" || msg.type === "timer_cancelled"
+      ) {
         handleEvent(msg);
       } else if (msg.type === "state") {
         // The server sends state transitions whenever a mic is declared —
@@ -718,6 +741,30 @@ export default function ChatPage() {
           </span>
         </div>
       </div>
+
+      {/* Milestone Y — active timer countdown pills */}
+      {timers.length > 0 && (
+        <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 shrink-0">
+          {timers.map((t) => {
+            const remaining = Math.max(
+              0,
+              Math.floor((new Date(t.endsAt).getTime() - Date.now()) / 1000)
+            );
+            const mm = Math.floor(remaining / 60);
+            const ss = String(remaining % 60).padStart(2, "0");
+            return (
+              <span
+                key={t.id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-cyan-700/60 bg-cyan-950/40 px-3 py-1 text-xs text-cyan-200 shadow-[0_0_8px_rgba(56,189,248,0.15)]"
+              >
+                <span className="text-cyan-400">⏱</span>
+                {t.label && <span>{t.label}</span>}
+                <span className="tabular-nums">{mm}:{ss}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       {/* Attached image preview */}
       {attachedImagePreviewUrl && (

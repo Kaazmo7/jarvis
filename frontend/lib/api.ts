@@ -164,7 +164,10 @@ export async function* streamMessage(
 export type JarvisEvent =
   | { type: "reminder"; id: number; message: string; fire_at: string }
   | { type: "briefing"; id: number; content: string; created_at: string }
-  | { type: "task_result"; id: number; goal: string; content: string; created_at: string };
+  | { type: "task_result"; id: number; goal: string; content: string; created_at: string }
+  | { type: "timer_set"; id: number; label: string; ends_at: string; duration_seconds: number }
+  | { type: "timer_done"; id: number; label: string; message: string }
+  | { type: "timer_cancelled"; id: number; label: string };
 
 // Everything the /device socket can push (Milestone B device protocol).
 export type DeviceMessage =

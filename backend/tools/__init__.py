@@ -20,6 +20,7 @@ from tools.search import web_search
 from tools.spotify import (
     spotify_next, spotify_now_playing, spotify_pause, spotify_play, spotify_volume,
 )
+from tools.timers import cancel_timer, list_timers, set_timer
 from tools.weather import get_weather
 
 # Maps tool name → async callable.
@@ -28,6 +29,9 @@ TOOLS: dict[str, Callable] = {
     "web_search": web_search,
     "read_page": read_page,
     "get_weather": get_weather,
+    "set_timer": set_timer,
+    "cancel_timer": cancel_timer,
+    "list_timers": list_timers,
     "search_files": search_files,
     "read_document": read_document,
     "browser_navigate": browser_navigate,

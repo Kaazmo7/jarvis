@@ -218,6 +218,68 @@ TOOL_DEFS: dict[str, ToolDef] = {
             },
         },
     ),
+    "set_timer": ToolDef(
+        group="timers",
+        usage=(
+            "Use set_timer(duration_seconds, label) for countdown timers ('set a 5-minute "
+            "timer') — convert the spoken duration to seconds yourself. cancel_timer and "
+            "list_timers manage them. Timers chime when done; use create_reminder for "
+            "date/time-based reminders instead."
+        ),
+        schema={
+            "type": "function",
+            "function": {
+                "name": "set_timer",
+                "description": (
+                    "Start a countdown timer that chimes and notifies when it ends. For "
+                    "durations ('in 10 minutes' as a countdown); for clock times or dates "
+                    "use create_reminder instead. Timers do not survive a backend restart."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "duration_seconds": {
+                            "type": "integer",
+                            "description": "Timer length in seconds, e.g. 300 for 5 minutes",
+                        },
+                        "label": {
+                            "type": "string",
+                            "description": "Optional short label, e.g. 'tea'",
+                        },
+                    },
+                    "required": ["duration_seconds"],
+                },
+            },
+        },
+    ),
+    "cancel_timer": ToolDef(
+        group="timers",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "cancel_timer",
+                "description": "Cancel an active timer by its id (from list_timers or the set_timer confirmation).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "timer_id": {"type": "integer", "description": "The timer id"},
+                    },
+                    "required": ["timer_id"],
+                },
+            },
+        },
+    ),
+    "list_timers": ToolDef(
+        group="timers",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "list_timers",
+                "description": "List active timers with their remaining time.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    ),
     "get_weather": ToolDef(
         group="weather",
         usage=(
@@ -1574,6 +1636,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
 # match whole tokens (so "art" never fires on "start"); multi-word keywords
 # match as a substring of the lowercased text.
 GROUP_KEYWORDS: dict[str, set[str]] = {
+    "timers": {"countdown", "timer", "timers"},
     "weather": {
         "cold", "forecast", "hot", "humid", "rain", "raining", "snow", "sunny", "temperature",
         "umbrella", "weather", "wind", "windy",

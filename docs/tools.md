@@ -87,3 +87,13 @@ Home Assistant (HA) integration — the iconic "turn off the lights" capability.
 **Wiring** is the standard tool-add checklist: registered in `tools/__init__.py` (dispatch is automatic via `_run_tool`'s catch-all `TOOLS[name](**args)` — no inline branch), schemas in `agent.py`'s `_TOOLS`, usage text in `_TOOL_INSTRUCTIONS`, and a **`smart_home` group in `_TOOL_GROUPS`** (required — Milestone G's `test_registry_integrity` fails on any unbucketed tool). Tests: `test_tool_selection.py` extended (registry integrity + a "turn off the living room lights" gating assertion); no test file for `homeassistant.py` itself (network I/O, out of pytest scope per Phase 14, same as Spotify/Discord/GitHub).
 
 **Live end-to-end is deferred until an HA instance exists** — the user will stand one up. Until then the tools return `_NOT_CONFIGURED`; the true acceptance test ("turn off the office light" actually toggling a physical device) runs once the URL+token point at a real HA.
+
+## Voice timers (VISION.md Milestone Y)
+
+"Set a 5-minute timer" — table stakes for a voice assistant. `backend/tools/timers.py`: `set_timer(duration_seconds, label)`, `cancel_timer(timer_id)`, `list_timers()` — all ungated, registered as a `timers` group (keywords: timer/timers/countdown).
+
+**In-process, no DB** — one `asyncio.Task` per timer in a module-level `_timers` dict (the `_PENDING` precedent); a timer that doesn't survive a backend restart is acceptable, reminders stay the durable option. Firing publishes `{"type":"timer_done", id, label, message}` through `events.publish()`; `set_timer`/`cancel_timer` publish `timer_set` (with `ends_at` + `duration_seconds`) / `timer_cancelled` so the HUD can track state. If nothing is connected when a timer fires the event is lost by design — no offline buffer for something ephemeral.
+
+**Delivery is entirely the existing event fan-out:** display devices and the HUD get the typed events pass-through (the HUD renders countdown pills from `timer_set`, ticking client-side at 1 Hz, plus a notification and chat line on `timer_done`); Telegram's `_format_event` gained a one-line `timer_done` case; speaker devices get the chime spoken via Milestone AJ's announcer (docs/device-protocol.md) — there is no separate chime asset or path.
+
+**The model converts spoken durations to seconds itself** (usage text says so) — no duration-string parsing in the tool; nonpositive durations are rejected with a plain message. Tests: `tests/test_timers.py` (publish/fire, cancel-stops-fire, list-remaining, unknown-cancel, nonpositive rejection; real 1-second timers, not mocked clocks).

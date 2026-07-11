@@ -73,6 +73,8 @@ def _format_event(event: dict) -> str:
         return f"Briefing:\n{event.get('content', '')}"
     if kind == "task_result":
         return f"Task finished — {event.get('goal', '')}:\n{event.get('content', '')}"
+    if kind == "timer_done":
+        return event.get("message", "Timer done")
     return ""
 
 

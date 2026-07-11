@@ -22,6 +22,7 @@ import device
 import events
 import local_voice
 import memory
+import sleep_memory
 import telegram
 import voice
 from agent import setup_llm
@@ -236,6 +237,10 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(telegram.run(DEFAULT_SESSION_ID))
         if settings.telegram_bot_token else None
     )
+    # Milestone AF — sleep-time memory consolidation while idle
+    app.state.sleep_memory = (
+        asyncio.create_task(sleep_memory.run()) if settings.sleep_memory_enabled else None
+    )
 
     yield
 
@@ -248,6 +253,8 @@ async def lifespan(app: FastAPI):
         monitors.append(app.state.backup_loop)
     if app.state.telegram is not None:
         monitors.append(app.state.telegram)
+    if app.state.sleep_memory is not None:
+        monitors.append(app.state.sleep_memory)
     for monitor in monitors:
         monitor.cancel()
         try:

@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     # Secure default.
     taint_tool_restrictions: bool = True
 
+    # Milestone AF — sleep-time memory consolidation: after this many idle
+    # minutes, run fact-dedupe / summary-rewrite / fact-extraction passes.
+    # Off by default (the OFF-loop precedent).
+    sleep_memory_enabled: bool = False
+    sleep_memory_idle_minutes: int = 30
+
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""

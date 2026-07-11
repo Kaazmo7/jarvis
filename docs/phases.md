@@ -60,7 +60,7 @@
 | 48 | Onboarding overhaul — guided brain choice with live validation, per-integration Test buttons, Telegram pairing, voice check, security step, setup health panel | Planned — VISION.md Milestone AC |
 | 49 | One-file setup.exe — OpenClaw-style install→deps→autostart→wizard path; absorbs the V-item2 installer rebuild; depends on AC | Planned — VISION.md Milestone AD |
 | 50 | Ollama efficiency quick wins — `keep_alive` + cache-stable system-prompt ordering | Done — VISION.md Milestone AE |
-| 51 | Sleep-time memory consolidation — idle-loop fact dedupe, summary rewrite, unsaved-fact extraction | Planned — VISION.md Milestone AF |
+| 51 | Sleep-time memory consolidation — idle-loop fact dedupe, summary rewrite, unsaved-fact extraction | Done — VISION.md Milestone AF; off by default, enable via `SLEEP_MEMORY_ENABLED` |
 | 52 | Heartbeat loop — periodic open-ended "anything need attention?" agent turn, silent-OK sentinel | Planned — VISION.md Milestone AG |
 | 53 | Skills library — markdown procedural memory, agent-authored skills, approval-gated writes | Planned (after Milestone AB) — VISION.md Milestone AH |
 | 54 | read_page exfiltration taint gate — approval on URL fetches once untrusted content enters a turn | Done — VISION.md Milestone AI |

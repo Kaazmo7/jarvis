@@ -90,6 +90,10 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Briefings — scheduler task is created (or not) in lifespan
     "briefing_enabled": _FieldMeta(restart_required=True),
     "briefing_time": _FieldMeta(restart_required=True),
+    # Sleep-time memory — loop created (or not) in lifespan; idle threshold
+    # read per-iteration via get_settings(), no restart needed
+    "sleep_memory_enabled": _FieldMeta(restart_required=True),
+    "sleep_memory_idle_minutes": _FieldMeta(),
     # Voice wake-word tuning
     "wakeword_threshold": _FieldMeta(),
     "silence_rms_threshold": _FieldMeta(),

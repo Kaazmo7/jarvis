@@ -1,4 +1,4 @@
-# Memory — summarization, reminders, backups
+# Memory — summarization, reminders, backups, sleep-time consolidation
 
 > Split out of CLAUDE.md — detailed reference for this subsystem. Content preserved verbatim from the original phase/milestone notes.
 
@@ -29,3 +29,17 @@ The entire relationship with Jarvis lives in **one SQLite file** (`backend/jarvi
 **Restore — `backend/manage_backups.py`** (mirrors `manage_devices.py`, talks to the DB/filesystem directly, no running backend needed): `backup` (on-demand snapshot), `list`, `restore <name>` (saves the current DB to `jarvis.db.pre-restore` first, then copies the snapshot over `jarvis.db` — stop the backend first, restart after).
 
 **Test-isolation note:** `main`'s lifespan starts `_backup_loop()` under the **real, unpatched** settings (`main` captured `get_settings` at import — the same leak `no_local_voice` addresses), so under TestClient it would snapshot the real DB into `backend/backups/`. A `no_backup_loop` autouse fixture in `tests/conftest.py` replaces `main._backup_loop` (not `memory.backup_db`, which `test_memory.py` calls directly) with a no-op. `test_memory.py` covers `backup_db` (readable-snapshot round-trip + retention pruning); no test for the CLI or the loop timing (same convention as `manage_devices.py`/`_briefing_loop`).
+
+## Sleep-time memory consolidation (VISION.md Milestone AF)
+
+Letta's "sleep-time compute" pattern: memory maintenance runs only when Jarvis is **idle**, so a minutes-long CPU completion costs nothing the user notices. `_maybe_summarize` stays the hot-path appender; `backend/sleep_memory.py` is the idle-time janitor — three plain no-tools completion passes (the `_maybe_summarize` trick, sidestepping local-model tool flakiness):
+
+- **`consolidate_facts`** — the model returns the FULL revised fact set as JSON plus a `changes` list. Conservative bias, enforced in code, not just the prompt: an empty result, a shrink below half, or a no-op is rejected outright; every applied merge is written to the **audit log** (`memory_consolidation` / `background`) so nothing is ever silently deleted — and Milestone I's daily snapshots are the recovery path regardless.
+- **`rewrite_summary`** — rewrites the rolling summary for coherence (the hot-path summarizer only ever appends). Skips summaries under 400 chars; rejects an empty or >1.5× ballooned rewrite; **never moves `last_summarized_id`** (rewriting content is orthogonal to what's been folded in).
+- **`extract_facts`** — mines conversation the user never explicitly asked to save for durable personal facts, telling the model the existing keys so it doesn't repeat them; existing keys are also never overwritten in code. Cursor-tracked in the new **`sleep_state`** table (persistent, unlike the in-process fingerprints) and advanced after every attempt — a missed fact is cheaper than duplicate-fact churn from re-mining.
+
+**Idleness** comes from `agent.last_activity()` — a monotonic clock touched at every `stream_chat` entry, every `_stream_rounds` round, `resolve_approval`, and every autonomous-task round, so a minutes-long CPU turn keeps refreshing it and a running background task counts as activity. `run_pass` re-checks idleness **between** sub-passes, so a chat that starts mid-pass stops further work. Fingerprint gates (facts JSON, summary text — in-process, recorded after every *attempt* including rejections/parse failures) make unchanged inputs a free no-op and stop a failing prompt from burning a completion every check interval.
+
+**Config:** `SLEEP_MEMORY_ENABLED` (default OFF per the loop precedent, `restart_required`) + `SLEEP_MEMORY_IDLE_MINUTES` (default 30, read per-iteration). Started from `main.py`'s lifespan like the briefing/backup loops; Settings has a "Sleep-time memory" section. A `no_sleep_memory_loop` autouse fixture mirrors `no_local_voice` (same lifespan-under-real-settings leak).
+
+**Tests:** `tests/test_sleep_memory.py` — merge+audit, suspicious-shrink rejection, unchanged-facts never re-pay a completion, summary rewrite preserves the cursor, short summary skipped, extraction saves new facts / never overwrites / advances the cursor / never re-mines, no pass while active, pass runs when idle.

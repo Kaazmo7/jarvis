@@ -104,6 +104,17 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Sleep-time memory",
+    fields: [
+      {
+        name: "sleep_memory_enabled",
+        label: "Idle memory consolidation (fact dedupe, summary rewrite, fact extraction)",
+        kind: "checkbox",
+      },
+      { name: "sleep_memory_idle_minutes", label: "Idle minutes before a pass", kind: "text" },
+    ],
+  },
+  {
     title: "Backups",
     fields: [
       { name: "backup_enabled", label: "Scheduled DB backups (on startup + daily)", kind: "checkbox" },

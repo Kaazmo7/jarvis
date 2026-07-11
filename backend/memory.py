@@ -140,6 +140,11 @@ async def init_db() -> None:
                 detail      TEXT NOT NULL DEFAULT '',        -- human summary, NEVER raw secret args
                 session_id  TEXT NOT NULL DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS sleep_state (
+                key    TEXT PRIMARY KEY,   -- Milestone AF cursors (e.g. extraction_cursor)
+                value  TEXT NOT NULL
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -212,6 +217,27 @@ async def get_facts() -> dict[str, str]:
         async with db.execute("SELECT key, value FROM facts ORDER BY key") as cursor:
             rows = await cursor.fetchall()
     return {r["key"]: r["value"] for r in rows}
+
+
+async def get_sleep_cursor(key: str) -> int:
+    """Milestone AF — persistent cursor for the sleep-memory passes (like the
+    summary table's last_summarized_id, but not tied to a summary row)."""
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute("SELECT value FROM sleep_state WHERE key = ?", (key,)) as cursor:
+            row = await cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
+async def save_sleep_cursor(key: str, value: int) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            """
+            INSERT INTO sleep_state (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, str(value)),
+        )
+        await db.commit()
 
 
 async def get_summary(session_id: str) -> str:

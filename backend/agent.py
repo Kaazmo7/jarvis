@@ -213,6 +213,22 @@ def setup_llm(settings: Settings) -> None:
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
 
 
+# Milestone AF — activity clock for the sleep-memory loop. Touched at every
+# chat-turn entry and every tool round (a minutes-long CPU turn keeps
+# refreshing it), so "idle" means no conversation OR background-task work is
+# in flight, not merely that no turn has started lately.
+_LAST_ACTIVITY = time.monotonic()
+
+
+def touch_activity() -> None:
+    global _LAST_ACTIVITY
+    _LAST_ACTIVITY = time.monotonic()
+
+
+def last_activity() -> float:
+    return _LAST_ACTIVITY
+
+
 # Milestone AE — keep the model resident between turns. Ollama's default is to
 # unload after 5 idle minutes, so the next turn pays the full multi-GB model
 # reload on top of the round itself; an always-on assistant wants it loaded.
@@ -450,6 +466,7 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     tainted = False  # Milestone AI — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
+        touch_activity()  # a running background task counts as activity (Milestone AF)
         response = await litellm.acompletion(**kwargs)
         msg = response.choices[0].message
         if not msg.tool_calls:
@@ -857,6 +874,7 @@ async def _stream_rounds(state: _ChatState):
     """
     while state.rounds_done < _MAX_ROUNDS:
         state.rounds_done += 1
+        touch_activity()
 
         streaming_resp = await litellm.acompletion(**state.kwargs, stream=True)
 
@@ -981,6 +999,7 @@ async def stream_chat(
 ):
     """Yields SSE-style event dicts (see _stream_rounds for the shapes). chat()
     is a consumer of this — it accumulates the events into one ChatResult."""
+    touch_activity()
     settings = get_settings()
 
     history = await memory.get_history(session_id)
@@ -1066,6 +1085,7 @@ async def chat(
 
 
 async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
+    touch_activity()
     pending = _PENDING.pop(approval_id, None)
     # Milestone S — reject an expired entry even if the lazy sweep hasn't run
     # yet (no new approval since), so a stale _ChatState can never be resolved.

@@ -844,6 +844,20 @@ SQLite stays the source of truth; `export_memory_md` stays the window.
 merges and rewrites them; a fact stated in chat but never saved appears after
 the pass; no pass ever runs while a chat turn is active.
 
+**Done (2026-07-11)** — new `backend/sleep_memory.py` (three no-tools passes)
++ `agent.touch_activity()`/`last_activity()` monotonic clock (touched at
+stream_chat entry, every round, resolve_approval, and autonomous-task rounds
+— so in-flight work counts as activity and `run_pass` re-checks idleness
+between sub-passes). Conservative guards enforced in code: suspicious-shrink
+rejection on facts, no-balloon guard on the summary rewrite (cursor never
+moves), existing fact keys never overwritten, extraction cursor persisted in
+a new `sleep_state` table and advanced after every attempt (never re-mine).
+Every change audited (`memory_consolidation`/`summary_rewrite`/
+`fact_extraction`, origin `background`). In-process fingerprints stop
+unchanged inputs (or a failing prompt) from re-paying completions.
+`SLEEP_MEMORY_ENABLED` (off) + `SLEEP_MEMORY_IDLE_MINUTES` (30) in Settings.
+`tests/test_sleep_memory.py` (8 tests). Write-up: docs/memory.md.
+
 ### AG — Heartbeat loop (open-ended proactivity, OpenClaw pattern)
 Distinct from Z (cron for FIXED prompts): a periodic agent turn that reads a
 small standing checklist and decides for itself whether anything needs

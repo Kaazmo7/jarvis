@@ -9,6 +9,7 @@ import config
 import local_voice
 import main
 import memory
+import sleep_memory
 
 
 @dataclass
@@ -115,6 +116,7 @@ async def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "get_settings", lambda: test_settings)
     monkeypatch.setattr(memory, "get_settings", lambda: test_settings)
     monkeypatch.setattr(agent, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(sleep_memory, "get_settings", lambda: test_settings)
     await memory.init_db()
     yield test_settings
 
@@ -130,6 +132,19 @@ def no_local_voice(monkeypatch):
         return
 
     monkeypatch.setattr(local_voice, "run", _noop)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def no_sleep_memory_loop(monkeypatch):
+    """Same lifespan-under-real-settings leak as local_voice/backup above —
+    if the real .env ever enables SLEEP_MEMORY_ENABLED, TestClient tests would
+    start the idle loop against the patched-away fake LLM. No-op the loop;
+    the pass functions themselves stay real for test_sleep_memory.py."""
+    async def _noop(*args, **kwargs):
+        return
+
+    monkeypatch.setattr(sleep_memory, "run", _noop)
     yield
 
 

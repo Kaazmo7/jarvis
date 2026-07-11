@@ -53,7 +53,7 @@
 | 41 | Settings tab + first-run onboarding wizard — in-app config editing, one-click installers, in-app Spotify OAuth | Done |
 | 42 | Telegram bridge — two-way messaging channel (long polling, remote-origin security posture) | Done — VISION.md Milestone W; needs `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` in Settings for live use |
 | 43 | Voice follow-up window — multi-turn voice without repeating the wake word | Done — VISION.md Milestone X; off by default, enable via `FOLLOWUP_WINDOW_SECONDS` |
-| 44 | Voice timers — set_timer/cancel_timer/list_timers, chime via `speak`, countdown pill | Planned — VISION.md Milestone Y |
+| 44 | Voice timers — set_timer/cancel_timer/list_timers, chime via `speak`, countdown pill | Done — VISION.md Milestone Y |
 | 45 | Recurring scheduled tasks — cron-style schedules that launch `run_task` prompts | Planned — VISION.md Milestone Z |
 | 46 | MCP client — map external MCP servers' tools into the registry | Planned (GPU-gated, after Milestone P) — VISION.md Milestone AA |
 | 47 | Semantic memory — local embeddings (Ollama + sqlite-vec) over notes/docs/scenes | Planned (after Milestone P) — VISION.md Milestone AB |
@@ -64,4 +64,4 @@
 | 52 | Heartbeat loop — periodic open-ended "anything need attention?" agent turn, silent-OK sentinel | Done — VISION.md Milestone AG; off by default, enable via `HEARTBEAT_ENABLED` + a note titled "heartbeat checklist" |
 | 53 | Skills library — markdown procedural memory, agent-authored skills, approval-gated writes | Planned (after Milestone AB) — VISION.md Milestone AH |
 | 54 | read_page exfiltration taint gate — approval on URL fetches once untrusted content enters a turn | Done — VISION.md Milestone AI |
-| 55 | Spoken proactive announcements — reminders/briefings/timers speak on idle speaker devices | Planned — VISION.md Milestone AJ |
+| 55 | Spoken proactive announcements — reminders/briefings/timers speak on idle speaker devices | Done — VISION.md Milestone AJ; off by default, enable via `ANNOUNCE_ENABLED` |

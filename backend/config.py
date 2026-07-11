@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     heartbeat_enabled: bool = False
     heartbeat_interval_minutes: int = 30
 
+    # Milestone AJ — speak deliverable events (reminders, briefings, task
+    # results, timer chimes) on speaker-capable devices. Decided per connection
+    # at the /device handshake, so changes apply to NEW connections.
+    announce_enabled: bool = False
+
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""

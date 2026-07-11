@@ -681,6 +681,15 @@ notification row.
 **Verify:** "hey jarvis, set a 2-minute timer" → spoken confirmation → chime
 plus notification at zero; cancel works mid-countdown.
 
+**Done (2026-07-11)** — built as specced, together with AJ (shared event→speak
+path): `backend/tools/timers.py` (in-process `asyncio.Task` per timer, no DB;
+`timer_set`/`timer_done`/`timer_cancelled` through `events.publish()`), three
+ToolDefs + a `timers` keyword group, Telegram gets a one-line `timer_done`
+ping, and the HUD renders live countdown pills from `timer_set` events (1 Hz
+tick, cleared on done/cancelled; `timer_done` also raises a notification and a
+chat line). The spoken chime IS an AJ announcement — no separate chime path.
+`tests/test_timers.py` (5 tests). Write-up: docs/tools.md.
+
 ### Z — Recurring scheduled tasks (cron for run_task)
 Briefings are fixed-shape and reminders are one-shot; there's no "every Friday,
 summarize my week's spending." A schedule that launches a `run_task` prompt on
@@ -965,6 +974,19 @@ devices and Telegram, but speaker-only satellites stay silent.
   together if Y is next.
 **Verify:** a due reminder speaks aloud on an idle satellite; an announcement
 never barges into an active voice exchange; toggle off restores silence.
+
+**Done (2026-07-11)** — built as specced, together with Y: a `_Announcer`
+duck-types the `events.publish` subscriber interface (telegram's
+`_EventForwarder` precedent) and is subscribed at the `/device` handshake for
+speaker-capable connections when `ANNOUNCE_ENABLED` — decided at handshake,
+not per event, so a subscribed-but-off announcer can never mark rows delivered
+while silently eating them. Events render to one spoken line
+(`_announcement_text`, unknown types skipped) and queue on the connection;
+`_kick_announcements` plays them only when truly idle (`not busy` and
+`mode == "listening"`) — the queue drains one at a time via the normal
+speak/`playback_done` → `_set_idle` cycle, and the follow-up-window close is
+also a drain point. Zero client changes: unprompted `speak` chunks play like
+reply audio. 3 new tests in test_device.py. Write-up: docs/device-protocol.md.
 
 ## What NOT to do
 

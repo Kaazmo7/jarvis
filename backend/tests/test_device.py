@@ -123,6 +123,73 @@ def test_device_without_display_not_subscribed_to_events():
             assert not events.has_subscribers()
 
 
+# --- Milestone AJ — spoken announcements ----------------------------------------
+
+
+def _enable_announce(isolated_db, monkeypatch):
+    isolated_db.announce_enabled = True
+    monkeypatch.setattr(device, "get_settings", lambda: isolated_db)
+
+    async def fake_synthesize(text):
+        return b"RIFFfake"
+
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+
+
+def test_device_speaker_announces_due_reminder(monkeypatch, isolated_db):
+    _enable_announce(isolated_db, monkeypatch)
+    past = (datetime.now() - timedelta(minutes=1)).isoformat()
+    with TestClient(main.app) as client:
+        asyncio.run(memory.create_reminder("Stand up, sir.", past))
+        with _device(client, ["speaker"]) as ws:
+            first = ws.receive_json()
+            assert first["type"] == "speak"
+            while True:
+                msg = ws.receive_json()
+                if msg["type"] == "speak_done":
+                    break
+                assert msg["type"] == "speak"
+            ws.send_json({"type": "playback_done"})
+            # Sync point: the error round-trip proves playback_done was processed.
+            ws.send_json({"type": "nonsense"})
+            assert ws.receive_json()["type"] == "error"
+    assert asyncio.run(memory.get_due_reminders()) == []
+
+
+def test_announcement_queues_while_busy_and_drains_on_idle(monkeypatch, isolated_db):
+    _enable_announce(isolated_db, monkeypatch)
+    sent: list[dict] = []
+
+    class FakeWS:
+        async def send_json(self, payload):
+            sent.append(payload)
+
+    async def scenario():
+        conn = device.DeviceConnection(FakeWS(), {"speaker"})
+        announcer = device._Announcer(conn)
+        conn.busy = True  # an exchange is in flight
+        await announcer.send_json({"type": "reminder", "message": "Tea time"})
+        assert conn.announce_queue == ["Reminder: Tea time"]
+        assert sent == []  # never interrupts
+
+        await device._set_idle(conn)  # exchange over — queue drains
+        await conn.task
+        assert conn.announce_queue == []
+        if conn.playback_guard is not None:
+            conn.playback_guard.cancel()
+
+    asyncio.run(scenario())
+    kinds = [m["type"] for m in sent]
+    assert "speak" in kinds
+    assert kinds[-1] == "speak_done"
+
+
+def test_announcement_text_shapes():
+    assert device._announcement_text({"type": "timer_done", "message": "Timer done: tea"}) == "Timer done: tea"
+    assert device._announcement_text({"type": "reminder", "message": "x"}) == "Reminder: x"
+    assert device._announcement_text({"type": "unknown_thing"}) == ""
+
+
 def test_device_text_chat_displays_reply(fake_acompletion):
     fake_acompletion.responses.append(make_text_response("Hello, sir."))
     with TestClient(main.app) as client:

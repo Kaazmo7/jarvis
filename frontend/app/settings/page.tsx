@@ -126,6 +126,17 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Announcements",
+    fields: [
+      {
+        name: "announce_enabled",
+        label:
+          "Speak reminders, briefings, task results and timer chimes on speaker devices (applies to newly connected devices)",
+        kind: "checkbox",
+      },
+    ],
+  },
+  {
     title: "Backups",
     fields: [
       { name: "backup_enabled", label: "Scheduled DB backups (on startup + daily)", kind: "checkbox" },

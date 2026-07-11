@@ -97,6 +97,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Heartbeat — loop created (or not) in lifespan; interval read per cycle
     "heartbeat_enabled": _FieldMeta(restart_required=True),
     "heartbeat_interval_minutes": _FieldMeta(),
+    # Announcements — read at the /device handshake; applies to new connections
+    "announce_enabled": _FieldMeta(),
     # Voice wake-word tuning
     "wakeword_threshold": _FieldMeta(),
     "silence_rms_threshold": _FieldMeta(),

@@ -40,7 +40,17 @@ same as the old /voice/listen):
                 deliverables passed through unchanged (display devices only:
                 get_due_* marks rows delivered on publish, and a device that
                 can't render them would silently eat them)
+            {"type": "timer_set"|"timer_done"|"timer_cancelled", ...} —
+                Milestone Y timer events, same display-device pass-through
+                (the HUD renders a countdown pill from them)
             {"type": "error", "message": ...}
+
+Milestone AJ — spoken announcements: with ANNOUNCE_ENABLED, speaker-capable
+devices additionally get deliverable events (reminders, briefings, task
+results, timer chimes) as synthesized "speak" pushes through the normal
+speak/speak_done/playback_done machinery. Announcements never interrupt an
+in-flight exchange — they queue until the connection is idle. No client
+changes: unprompted speak chunks play exactly like reply audio.
 """
 
 import asyncio
@@ -103,6 +113,9 @@ class DeviceConnection:
         # mode == "followup"). Server-internal: on the wire, followup still
         # reports "listening" — clients need no protocol change.
         self.followup_frames = 0
+        # Milestone AJ — spoken announcements waiting for the connection to go
+        # idle (never interrupt an in-flight exchange).
+        self.announce_queue: list[str] = []
 
     def has(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -119,9 +132,18 @@ async def handle(websocket, session_id: str) -> None:
     if conn is None:
         return
     conn.remote = came_via_tunnel(websocket.headers)
+    announcer = None
     if conn.has("display"):
         events.subscribe(conn)
         events.notify()  # flush any backlog that accumulated while nobody was connected
+    if conn.has("speaker") and get_settings().announce_enabled:
+        # Milestone AJ — decided at handshake, not per event: a subscribed
+        # announcer that dropped events while "off" would still mark rows
+        # delivered (has_subscribers() gates the drain), silently eating them.
+        # Toggling ANNOUNCE_ENABLED therefore applies to new connections.
+        announcer = _Announcer(conn)
+        events.subscribe(announcer)
+        events.notify()
     try:
         if conn.has("mic"):
             await conn.send_json({"type": "state", "value": "listening"})
@@ -147,6 +169,8 @@ async def handle(websocket, session_id: str) -> None:
         if conn.pending_approval_id:
             agent.discard_pending(conn.pending_approval_id)
         events.unsubscribe(conn)
+        if announcer is not None:
+            events.unsubscribe(announcer)
 
 
 async def _handshake(websocket) -> DeviceConnection | None:
@@ -210,6 +234,7 @@ async def _handle_audio(conn: DeviceConnection, chunk: bytes, session_id: str) -
         conn.followup_frames -= 1
         if conn.followup_frames <= 0:
             conn.mode = "listening"  # silent window — back to wake-word listening
+            _kick_announcements(conn)  # Milestone AJ — window closed, connection idle
         return True
 
     if conn.mode == "listening":
@@ -483,6 +508,71 @@ async def _deliver(conn: DeviceConnection, result: agent.ChatResult,
     await _set_idle(conn)
 
 
+def _announcement_text(event: dict) -> str:
+    """Render a deliverable event as a spoken line. Unknown types return ""
+    (skipped) — same shape as telegram._format_event."""
+    kind = event.get("type")
+    if kind == "reminder":
+        return f"Reminder: {event.get('message', '')}"
+    if kind == "briefing":
+        return event.get("content", "")
+    if kind == "task_result":
+        return f"Task finished: {event.get('goal', '')}. {event.get('content', '')}"
+    if kind == "timer_done":
+        return event.get("message", "Timer done")
+    return ""
+
+
+class _Announcer:
+    """Milestone AJ — duck-types the events.publish subscriber interface (like
+    telegram's _EventForwarder): converts deliverable events into queued spoken
+    announcements on one speaker connection."""
+
+    def __init__(self, conn: DeviceConnection):
+        self.conn = conn
+
+    async def send_json(self, event: dict) -> None:
+        text = _announcement_text(event)
+        if not text:
+            return
+        self.conn.announce_queue.append(text)
+        _kick_announcements(self.conn)
+
+
+def _kick_announcements(conn: DeviceConnection) -> None:
+    """Start playing queued announcements if the connection is truly idle —
+    never over a chat, a playing reply, command capture, or a follow-up
+    window (half-duplex; the queue drains on the next _set_idle otherwise)."""
+    if not conn.announce_queue or conn.busy or conn.mode != "listening":
+        return
+    conn.busy = True
+    conn.task = asyncio.create_task(_play_announcement(conn))
+
+
+async def _play_announcement(conn: DeviceConnection) -> None:
+    """Speak one queued announcement through the normal speak/playback cycle;
+    the playback_done → _set_idle path drains the rest one at a time."""
+    try:
+        text = conn.announce_queue.pop(0)
+        conn.interrupted = False
+        conn.spoken = []
+        conn.stream_saved = True  # not a chat reply — nothing to save on barge-in
+        sentences, rest = voice.pop_sentences(text)
+        for sentence in sentences:
+            await _send_speak(conn, sentence)
+        if rest.strip():
+            await _send_speak(conn, rest.strip())
+        if conn.speaking:
+            _await_playback(conn)
+            await conn.send_json({"type": "speak_done"})
+            return
+        await _set_idle(conn)
+    except asyncio.CancelledError:
+        raise  # barge-in — _barge_in already restored the connection state
+    except Exception as e:
+        await _fail(conn, e)
+
+
 def _await_playback(conn: DeviceConnection) -> None:
     """Hold the connection busy until playback_done, with a timeout safety net."""
     conn.awaiting_playback = True
@@ -536,6 +626,7 @@ async def _set_idle(conn: DeviceConnection) -> None:
             await conn.send_json({"type": "state", "value": "listening"})
         except Exception:
             pass  # device went away mid-chat — nothing left to tell it
+    _kick_announcements(conn)  # Milestone AJ — idle is when queued announcements play
 
 
 async def _fail(conn: DeviceConnection, exc: Exception) -> None:

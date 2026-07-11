@@ -63,5 +63,5 @@
 | 51 | Sleep-time memory consolidation — idle-loop fact dedupe, summary rewrite, unsaved-fact extraction | Planned — VISION.md Milestone AF |
 | 52 | Heartbeat loop — periodic open-ended "anything need attention?" agent turn, silent-OK sentinel | Planned — VISION.md Milestone AG |
 | 53 | Skills library — markdown procedural memory, agent-authored skills, approval-gated writes | Planned (after Milestone AB) — VISION.md Milestone AH |
-| 54 | read_page exfiltration taint gate — approval on URL fetches once untrusted content enters a turn | Planned — VISION.md Milestone AI |
+| 54 | read_page exfiltration taint gate — approval on URL fetches once untrusted content enters a turn | Done — VISION.md Milestone AI |
 | 55 | Spoken proactive announcements — reminders/briefings/timers speak on idle speaker devices | Planned — VISION.md Milestone AJ |

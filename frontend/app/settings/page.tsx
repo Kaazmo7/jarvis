@@ -362,6 +362,17 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleToggleTaintRestrictions(checked: boolean) {
+    if (!token) return;
+    setError("");
+    try {
+      await putSetupConfig({ taint_tool_restrictions: checked }, token);
+      setConfig(await getSetupConfig(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update setting");
+    }
+  }
+
   async function handleGenerate2FA() {
     if (!token) return;
     setTwofaNote("");
@@ -503,6 +514,22 @@ export default function SettingsPage() {
                 <span className="block text-[10px] text-cyan-700">
                   Refuse run_code, run_shell, write_file and open_app when a chat arrives through
                   the public tunnel, even with a valid token.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={Boolean(config?.taint_tool_restrictions?.value ?? true)}
+                onChange={(e) => handleToggleTaintRestrictions(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-cyan-400"
+              />
+              <span className="text-xs text-cyan-100">
+                Guard web fetches after untrusted content
+                <span className="block text-[10px] text-cyan-700">
+                  Once a web page, search result or email has been read in a turn, further
+                  web_search / read_page calls ask for approval — blocks prompt-injection
+                  data exfiltration.
                 </span>
               </span>
             </label>

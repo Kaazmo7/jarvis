@@ -50,6 +50,14 @@ _APPROVAL_REQUIRED = {name for name, d in TOOL_DEFS.items() if d.requires_approv
 # (Milestone L); full rationale on ToolDef.remote_blocked in tool_registry.py.
 _REMOTE_BLOCKED = {name for name, d in TOOL_DEFS.items() if d.remote_blocked}
 
+# Milestone AI — prompt-injection exfiltration guard (the "lethal trifecta":
+# private data + untrusted content + an egress channel). Once a tool whose
+# result is attacker-authorable text runs in a turn, further URL/query egress
+# pauses for approval (interactive) or is refused (autonomous tasks). Full
+# rationale on the ToolDef flags in tool_registry.py.
+_UNTRUSTED_SOURCES = {name for name, d in TOOL_DEFS.items() if d.untrusted_source}
+_TAINT_GATED = {name for name, d in TOOL_DEFS.items() if d.taint_gated}
+
 _TOOLS = [d.schema for d in TOOL_DEFS.values()]
 
 # --- Context-gated tool exposure (Milestone G) --------------------------------
@@ -127,6 +135,7 @@ class _ChatState:
     images: list[str] = field(default_factory=list)  # base64 PNGs for the frontend, never the model
     remote: bool = False   # request came through the public tunnel (Milestone J)
     origin: str = "local"  # audit label: local | remote | device | background
+    tainted: bool = False  # an _UNTRUSTED_SOURCES result entered this turn (Milestone AI)
 
 
 @dataclass
@@ -439,6 +448,7 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    tainted = False  # Milestone AI — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
         response = await litellm.acompletion(**kwargs)
         msg = response.choices[0].message
@@ -447,10 +457,23 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
         messages.append(msg)
         for tc in msg.tool_calls:
             name = tc.function.name
+            args = json.loads(tc.function.arguments)
             if name in excluded:
                 result = f"{name} is not available in autonomous background tasks."
+            elif tainted and name in _TAINT_GATED and get_settings().taint_tool_restrictions:
+                # Milestone AI — a background task can't pause for approval, so
+                # the taint gate refuses outright (same posture as blocked-remote).
+                await memory.log_tool_call(
+                    name, "background", _audit_detail(name, args), status="blocked-taint"
+                )
+                result = (
+                    f"Blocked: {name} cannot fetch external content after untrusted "
+                    "content has already entered this task, for security."
+                )
             else:
-                result = await _run_tool(name, json.loads(tc.function.arguments))
+                result = await _run_tool(name, args)
+                if name in _UNTRUSTED_SOURCES:
+                    tainted = True
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
     return "I ran out of steps before completing the task."
 
@@ -483,8 +506,12 @@ def _audit_detail(name: str, args: dict) -> str:
     """Human summary for the audit log. _describe_action's fallback echoes raw
     args (which could leak secret values like set_clipboard/write_file content),
     so only reuse it for the tools it actually describes — the approval-gated
-    set. Ungated tools log name-only."""
-    return _describe_action(name, args) if name in _APPROVAL_REQUIRED else ""
+    set, plus the taint-gated egress tools (Milestone AI: their describers echo
+    only the URL/query, which is exactly what an exfiltration audit needs).
+    Other ungated tools log name-only."""
+    if name in _APPROVAL_REQUIRED or name in _TAINT_GATED:
+        return _describe_action(name, args)
+    return ""
 
 
 async def _run_tool(name: str, args: dict) -> str:
@@ -672,6 +699,12 @@ def _append_tool_result(state: _ChatState, tc, name: str, result: str) -> None:
     image payload can't go there — a short text confirmation goes in the
     normal tool-result slot, and the actual image is injected as a synthetic
     follow-up user message so the next round's completion call can see it."""
+    # Milestone AI — every untrusted-source result funnels through here, so
+    # this is the single taint site. (Refusal texts also pass through for
+    # these names, but a taint-gated refusal only happens when already
+    # tainted, and none of the untrusted sources are remote-blocked.)
+    if name in _UNTRUSTED_SOURCES:
+        state.tainted = True
     if name == "generate_image":
         # Success is a raw base64 payload (no spaces); failures are short prose
         # (not-installed guidance or _run_tool's error string) and fall through
@@ -788,7 +821,12 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
             _append_tool_result(state, tc, name, result)
             continue
 
-        if name in _APPROVAL_REQUIRED:
+        # Milestone AI — once untrusted content has entered the turn, URL/query
+        # egress needs a human look (the description shows the full URL/query).
+        taint_gated = (
+            state.tainted and name in _TAINT_GATED and get_settings().taint_tool_restrictions
+        )
+        if name in _APPROVAL_REQUIRED or taint_gated:
             approval_id = str(uuid.uuid4())
             _add_pending(approval_id, _PendingApproval(state=state, tool_call=tc, remaining=tool_calls))
             return ChatResult(
@@ -891,7 +929,11 @@ async def _stream_rounds(state: _ChatState):
                 yield {"type": "tool", "name": name}
                 continue
 
-            if name in _APPROVAL_REQUIRED:
+            # Milestone AI — same taint gate as _process_tool_calls.
+            taint_gated = (
+                state.tainted and name in _TAINT_GATED and get_settings().taint_tool_restrictions
+            )
+            if name in _APPROVAL_REQUIRED or taint_gated:
                 approval_id = str(uuid.uuid4())
                 _add_pending(approval_id, _PendingApproval(
                     state=state,

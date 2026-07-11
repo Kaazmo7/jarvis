@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     # Secure default.
     remote_tool_restrictions: bool = True
 
+    # Milestone AI — once untrusted content (web page, search snippets, email
+    # body) enters a turn, further URL/query egress pauses for approval
+    # (refused in background tasks) to block prompt-injection exfiltration.
+    # Secure default.
+    taint_tool_restrictions: bool = True
+
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""

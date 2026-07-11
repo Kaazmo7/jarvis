@@ -819,6 +819,14 @@ Two one-line-class latency fixes for the CPU reality:
 `ollama ps` / round latency); Ollama's reported `prompt_eval_count` drops on
 consecutive turns instead of re-processing the whole prompt.
 
+**Done (2026-07-11)** — `_OLLAMA_KEEP_ALIVE = -1` added at all seven Ollama
+call sites alongside the existing `think=False`; verified the kwarg survives
+litellm's `get_optional_params` into the request body. `_build_system_prompt`
+now appends the timestamp last at minute resolution (Milestone U's
+`_TOOL_INSTRUCTIONS` strip unaffected — the block still directly follows the
+persona). Write-up: docs/agent.md. Live cache-hit measurement
+(`prompt_eval_count` across consecutive turns) folds into P's session.
+
 ### AF — Sleep-time memory consolidation (Letta pattern)
 `_maybe_summarize` runs inline on the chat hot path and facts are append-only
 — nothing ever cleans up. Letta's "sleep-time compute" moves memory work to

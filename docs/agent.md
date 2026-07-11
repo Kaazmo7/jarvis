@@ -78,6 +78,13 @@ Adding a tool used to touch five places in `agent.py` (schema in `_TOOLS`, prose
 
 **Tests:** `test_agent_approval.py` — `discard_pending` idempotency, an expired entry rejected on resolve, and a new approval evicting a backdated one. `test_device.py::test_device_disconnect_drops_pending_approval` — a display device that receives an approval then closes without answering leaves `_PENDING` empty (polls briefly since `handle`'s `finally` runs on the TestClient portal thread). Full suite: **187 passed.**
 
+## Ollama efficiency quick wins (VISION.md Milestone AE)
+
+Two latency fixes for the local-CPU reality, no behavior change:
+
+- **`keep_alive=-1` on every Ollama completion call.** Nothing set it before, so Ollama unloaded the model after its default 5 idle minutes and the next turn paid the full multi-GB reload on top of the round itself. A module constant `_OLLAMA_KEEP_ALIVE = -1` (never unload on idle; Ollama still evicts if a different model needs the memory) is added at all seven `if settings.llm_provider == "ollama":` sites alongside the existing `think=False` — the chat kwargs build, `_maybe_summarize`, `evaluate_condition`, `_autonomous_task_loop`, `_check_screen_condition`, `_check_system_condition`, and the transaction categorizer. Verified against the installed litellm that the kwarg survives `get_optional_params` and lands as `keep_alive` in the Ollama request body (same passthrough path as the proven `think` flag).
+- **Cache-stable system prompt.** `_build_system_prompt` used to insert a second-resolution timestamp *before* facts and summary, invalidating Ollama's KV/prefix cache past that point on every turn. The date/time block now goes **last** and is minute-resolution (`isoformat(timespec="minutes")`), so the stable bulk — persona, tool instructions, facts, summary — stays reusable between turns. Position doesn't affect the model's relative-date resolution (Phase 9's requirement), and Milestone U's in-place `_TOOL_INSTRUCTIONS` strip still matches since the instructions block still directly follows the persona.
+
 ## Screenshot-round tool-instruction residue (VISION.md Milestone U)
 
 Closes the "known related risk" the vision section flagged. The `screenshot` branch of `_append_tool_result` already switched to the vision model and popped `tools`/`tool_choice` for the round that sees the captured image, but `messages[0]` (the system prompt built in round 1, when tools were legitimately offered so the model could choose `screenshot`) still carried the full `_TOOL_INSTRUCTIONS` prose — which re-primes llava to emit tool-call-shaped JSON instead of describing the image, the exact failure `chat()`'s image path avoids by building its system prompt with `include_tools=False`.

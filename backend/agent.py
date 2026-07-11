@@ -204,6 +204,14 @@ def setup_llm(settings: Settings) -> None:
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
 
 
+# Milestone AE — keep the model resident between turns. Ollama's default is to
+# unload after 5 idle minutes, so the next turn pays the full multi-GB model
+# reload on top of the round itself; an always-on assistant wants it loaded.
+# -1 = never unload on idle (Ollama still evicts if a different model needs
+# the memory).
+_OLLAMA_KEEP_ALIVE = -1
+
+
 def _resolve_model(settings: Settings, has_image: bool = False) -> str:
     if settings.llm_provider == "ollama":
         model = settings.ollama_vision_model if has_image else settings.ollama_model
@@ -229,6 +237,7 @@ async def _check_screen_condition(condition: str, image_b64: str, settings: Sett
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     response = await litellm.acompletion(**kwargs)
     return response.choices[0].message.content or ""
 
@@ -282,6 +291,7 @@ async def _check_system_condition(condition: str, stats: str, settings: Settings
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     response = await litellm.acompletion(**kwargs)
     return response.choices[0].message.content or ""
 
@@ -346,6 +356,7 @@ async def _categorize_transactions(descriptions: list[str], settings: Settings) 
         if settings.llm_provider == "ollama":
             kwargs["api_base"] = settings.ollama_base_url
             kwargs["think"] = False
+            kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
         response = await litellm.acompletion(**kwargs)
         content = response.choices[0].message.content or ""
         # Tolerate code fences / preamble: take the outermost [...] span.
@@ -383,6 +394,7 @@ async def evaluate_condition(condition: str) -> bool:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     for _ in range(3):
         response = await litellm.acompletion(**kwargs)
         msg = response.choices[0].message
@@ -426,6 +438,7 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     for _ in range(_TASK_MAX_ROUNDS):
         response = await litellm.acompletion(**kwargs)
         msg = response.choices[0].message
@@ -730,6 +743,7 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     response = await litellm.acompletion(**kwargs)
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
@@ -742,11 +756,14 @@ async def _build_system_prompt(session_id: str, include_tools: bool = True) -> s
     parts = [_BASE_SYSTEM_PROMPT]
     if include_tools:
         parts.append(_TOOL_INSTRUCTIONS)
-    parts.append(f"Current date and time: {datetime.now().isoformat()}")
     if facts:
         parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
     if summary:
         parts.append("Summary of earlier conversation:\n" + summary)
+    # Milestone AE — the timestamp goes last and is minute-resolution so the
+    # stable prefix (persona, tool instructions, facts, summary) stays reusable
+    # in Ollama's prompt cache instead of being invalidated every turn.
+    parts.append(f"Current date and time: {datetime.now().isoformat(timespec='minutes')}")
     return "\n\n".join(parts)
 
 
@@ -954,6 +971,7 @@ async def stream_chat(
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
 
     state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
     async for event in _stream_rounds(state):

@@ -57,3 +57,4 @@
 | 45 | Recurring scheduled tasks — cron-style schedules that launch `run_task` prompts | Planned — VISION.md Milestone Z |
 | 46 | MCP client — map external MCP servers' tools into the registry | Planned (GPU-gated, after Milestone P) — VISION.md Milestone AA |
 | 47 | Semantic memory — local embeddings (Ollama + sqlite-vec) over notes/docs/scenes | Planned (after Milestone P) — VISION.md Milestone AB |
+| 48 | Onboarding overhaul — guided brain choice with live validation, per-integration Test buttons, Telegram pairing, voice check, security step, setup health panel | Planned — VISION.md Milestone AC |

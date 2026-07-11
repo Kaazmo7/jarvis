@@ -710,6 +710,37 @@ service.
 **Verify:** ask about a document's content using words that don't appear in it
 verbatim → correct file found; keyword search still works unchanged.
 
+### AC — Onboarding overhaul (added 2026-07-10, user request)
+Phase 41's wizard covers config editing; this makes first-run (and adding any
+integration later) guided, validated, and confidence-inspiring instead of
+"paste values and hope". Buildable on CPU, no new deps beyond what exists.
+- **Guided brain choice:** a "pick your model" step — Claude API (paste key →
+  live-validated with a 1-token test call → model dropdown incl.
+  `claude-sonnet-5`/`claude-haiku-4-5`; make the Claude model a proper
+  `ANTHROPIC_MODEL` settings field like `OLLAMA_MODEL`) vs local Ollama
+  (detect install, pull with progress — partly exists). Ends with a live
+  round-trip ("say hello to Jarvis") so the user SEES it working.
+- **Test buttons everywhere:** each integration section (Gmail, Home
+  Assistant, GitHub, Spotify, Discord, Telegram) gets a "Test" action hitting
+  a new `/setup/test/{integration}` endpoint that makes one cheap real call
+  and reports pass/fail with the actual error — no more silent misconfig.
+- **Guided Telegram pairing:** paste bot token → backend polls getUpdates →
+  "now message your bot" → first sender's chat id auto-fills
+  `TELEGRAM_CHAT_ID` (removes the copy-the-id-from-the-hint step).
+- **Voice check step:** input/output device pickers with a live mic level
+  meter, a TTS test playback button, and a wake-word test ("say hey jarvis" →
+  detection score shown) so voice tuning stops being .env guesswork.
+- **Security step:** first run forces rotating the default password before
+  anything else and offers 2FA enrollment inline (both flows exist — J).
+- **Setup health panel:** a persistent Settings section listing every
+  integration as configured/untested/failing (reusing the test endpoints), so
+  post-onboarding drift is visible at a glance.
+- Skippable at every step, resumable later; nothing blocks core chat except
+  the password rotation.
+**Verify:** fresh `.env` → wizard reaches a working chat (either provider)
+without editing files by hand; every Test button correctly flags a bad
+credential; Telegram pairing fills the chat id automatically.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

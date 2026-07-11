@@ -65,3 +65,6 @@
 | 53 | Skills library — markdown procedural memory, agent-authored skills, approval-gated writes | Planned (after Milestone AB) — VISION.md Milestone AH |
 | 54 | read_page exfiltration taint gate — approval on URL fetches once untrusted content enters a turn | Done — VISION.md Milestone AI |
 | 55 | Spoken proactive announcements — reminders/briefings/timers speak on idle speaker devices | Done — VISION.md Milestone AJ; off by default, enable via `ANNOUNCE_ENABLED` |
+| 56 | On-satellite wake word — openwakeword on the Pi, stream only after detection, kills the single-mic constraint | Planned — VISION.md Milestone AK |
+| 57 | Webhook ingress — POST /hooks/{name} with per-hook tokens, heartbeat-style contained agent turn | Planned — VISION.md Milestone AL |
+| 58 | Streaming STT + early endpointing — transcribe while capturing; measure-first, pairs with Milestone P | Planned — VISION.md Milestone AM |

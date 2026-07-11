@@ -1031,6 +1031,90 @@ speak/`playback_done` → `_set_idle` cycle, and the follow-up-window close is
 also a drain point. Zero client changes: unprompted `speak` chunks play like
 reply audio. 3 new tests in test_device.py. Write-up: docs/device-protocol.md.
 
+## Queued milestones AK–AM (added 2026-07-11, from a third external-comparison review)
+
+A third architecture pass, this time against the harnesses themselves rather
+than feature lists: OpenClaw's gateway docs (sessions, nodes, device pairing,
+webhooks, canvas), the Claude Agent SDK (hooks, subagents, skills, sessions,
+compaction), HumanLayer's 12-factor agents, Home Assistant's 2026 voice stack
+(on-device microWakeWord, the 2026.3 companion-app satellite), Letta's memory
+blocks, and the 2026 local-voice latency literature (streaming faster-whisper,
+VAD endpointing). The striking result: **the field has converged on Jarvis's
+shape** — local gateway + agentic loop + skills + persistent memory + heartbeat
+is now openly called "the blueprint for personal AI agents". Most of what these
+harnesses have, Jarvis has (often test-pinned where they rely on convention).
+Three genuine deltas remain. Proposed, not committed — the user green-lights
+each. Recommended order as written; AK and AL are buildable now, AM is
+measure-first and folds naturally into P's session.
+
+### AK — On-satellite wake word (the HA microWakeWord pattern)
+HA's 2026 direction is decisive: wake-word detection belongs on the satellite
+when the device can carry it, and openWakeWord runs fine on a Pi. Jarvis
+satellites currently stream ALL audio continuously to the server, which runs
+the one process-global wake model — the documented "one mic source at a time"
+constraint falls straight out of that.
+- `satellite/satellite.py` gains local openwakeword (same `hey_jarvis` model
+  the server uses; add to satellite/requirements.txt + a model-download note):
+  buffer locally, detect locally, and only stream from detection until
+  end-of-command + reply playback.
+- Protocol: `hello` gains `"wakeword": "local"` — the server skips its wake
+  phase for that connection and treats inbound frames as command capture
+  directly (the followup-mode capture path already does exactly this). Browser
+  and wakeword-less satellites keep the server-side path unchanged.
+- Wins: no continuous audio off-device (privacy + Wi-Fi), server CPU freed,
+  and **the single-mic constraint dies** — multiple satellites become
+  legitimate because the server no longer runs shared wake-word state per
+  stream. Barge-in during playback keeps working (satellite detects wake
+  locally and sends `stop_playback` context — mirror K's semantics).
+**Verify:** Pi satellite triggers only on "hey jarvis", no frames leave the
+device while idle (tcpdump or a frame counter), two satellites coexist.
+
+### AL — Webhook ingress (external events trigger agent turns)
+OpenClaw's gateway takes webhooks; 12-factor agents (factor 6) says external
+triggers should launch/resume agents through a simple API. Jarvis can only be
+triggered by time (reminders/briefings/schedules/heartbeat), voice, chat, or
+its own monitors — nothing external can poke it (an HA automation, a GitHub
+webhook, an IFTTT/Tasker call from the phone).
+- `POST /hooks/{name}` with per-hook bearer tokens (a `webhooks` table:
+  name, token hash, prompt template, enabled — Settings-managed like
+  schedules; NOT the JWT, so a leaked hook token can only fire its one hook).
+- Firing renders the hook's prompt template with the (size-capped) request
+  body and runs it through **the heartbeat-style mini tool loop** (ungated
+  tools, taint refuse-mode, zero history rows) with the payload treated as
+  untrusted content; result delivered as a due-now reminder + `events.notify()`
+  — the exact AG delivery path, no new plumbing.
+- Remote posture: hooks arrive via the tunnel by definition — the mini loop's
+  floor (no gated tools ever) plus per-hook tokens is the containment.
+**Verify:** an HA automation POSTs on door-open → Jarvis announces it (AJ);
+wrong token 401s + audits; a prompt-injection payload can't reach gated tools.
+
+### AM — Streaming STT + early endpointing (measure-first, pairs with P)
+The 2026 local-voice literature converged on transcribe-while-capturing:
+rolling faster-whisper over the growing buffer so the transcript is ready
+~when the user stops talking, instead of Jarvis's capture-fully-then-
+transcribe. On GPU this makes STT latency effectively vanish; on today's CPU
+the overlapped windows may fight the LLM for cores.
+- Implement in the server-side machine only (device.py — covers browser and
+  satellites for free, the X-milestone lesson); local_voice.py mirrors later.
+- Measure first: if rolling transcription on CPU costs more wall-clock than it
+  saves, park it until P and fold the decision into P's re-baseline (where
+  Voxtral-Realtime-class streaming models are also on the addendum).
+**Verify:** perceived wake→first-spoken-token latency drops measurably; no
+transcript quality regression on the standard test phrases.
+
+**Validated by this review (no action):** single continuous session across
+origins (OpenClaw scopes sessions per chat — Jarvis's one-history design is
+deliberate: one Jarvis, everywhere); facts-in-prompt ≈ Letta memory blocks;
+AF sleep-time memory ≈ Letta's housekeeping heartbeat; explicit-history-per-
+turn ≈ 12-factor's stateless reducer; device tokens + pairing ≈ OpenClaw
+nodes. **Deliberately not adopted, again:** multi-agent fan-out/graders
+(Agent SDK Dynamic Workflows), canvas/A2UI agent-editable UI surfaces, plugin
+marketplaces, per-channel session routing — no single-user payoff. **Noted
+for when forced:** the Agent SDK's PreToolUse-hook shape (one ordered gate
+pipeline instead of approval/remote/taint checks at each choke point) is the
+right refactor **the next time a milestone adds a fourth gate** — not before,
+per the no-preemptive-rewrites rule.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

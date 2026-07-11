@@ -1115,6 +1115,185 @@ pipeline instead of approval/remote/taint checks at each choke point) is the
 right refactor **the next time a milestone adds a fourth gate** — not before,
 per the no-preemptive-rewrites rule.
 
+## Queued milestones AN–AR (added 2026-07-11, from a fourth external-comparison review)
+
+A fourth review, this time against the 2026 **agent-infrastructure** literature
+rather than peer assistants or harnesses: the sandboxing consensus (Firecracker/
+gVisor/WASM as the baseline for model-generated code), durable execution
+(Temporal's agentic pivot, LangGraph checkpointing, MS Durable Task), the
+observability/evals stack (Langfuse-class tracing, eval datasets gating model
+swaps), and CaMeL-class deterministic injection defenses. **Validated, no
+action:** the taint gate (AI) + gated egress + refuse-mode mini-loops is a
+legitimate lightweight point on the CaMeL/FIDES spectrum (a dual-LLM quarantine
+buys nothing at single-user cost); context engineering already implements the
+write/select/compress/isolate playbook (facts+summary / G's gating / _KEEP_RAW
+/ run_task's clean sub-context, plus AE's cache-stable prompt); audit log +
+approval workflows already match the enterprise governance guides. Five genuine
+deltas queued below. Proposed, not committed — the user green-lights each.
+Recommended order: **AN then AO now (both CPU-friendly; AO must land before P
+so the GPU re-baseline is measured, not eyeballed); AP next (needs a runner
+decision); AQ and AR are low-priority while dev machine == prod machine.**
+Deliberately NOT adopted: Temporal/LangGraph-style replay engines, hosted
+observability platforms (Langfuse needs ClickHouse/Docker services), full
+microVM isolation — all banned-dependency-class for one user.
+
+### AN — Durable background tasks (restart-visible run_task)
+`launch_task` (agent.py) is fire-and-forget asyncio. `_run_autonomous_task`
+catches in-task exceptions and timeouts into `task_results` rows, but a
+**backend restart mid-task loses the run silently**: no row is ever written,
+nothing at startup notices, and Milestone Z's schedule loop advances
+`next_run_at` BEFORE launching (its crash-safety choice), so a scheduled run
+that dies with the process simply never happened. The industry answer is
+checkpoint/replay; the right-sized single-user answer is **crash visibility,
+not replay**.
+- New `running_tasks` table (`id, goal, origin (chat|schedule), started_at`):
+  INSERT in `launch_task` before `create_task`, DELETE in
+  `_run_autonomous_task` after the `task_results` row is written (crash
+  between those two writes double-reports rather than losing — fail-loud).
+- Startup sweep in the lifespan (before loops start): every leftover row →
+  `create_task_result(goal, "interrupted by a backend restart before it could
+  finish")` + DELETE + `events.notify()` — the interruption arrives through
+  the normal task_result channel (HUD, devices, Telegram).
+- **No auto-relaunch** (deliberate): a task that was running when the process
+  died shouldn't silently run again — tools aren't idempotent (emails,
+  file writes). The user relaunches from the interruption message if wanted.
+- **No mid-task checkpointing** (deliberate): the loop is bounded rounds over
+  non-idempotent tools; replaying partial trajectories is the Temporal-class
+  machinery the What-NOT-to-do rules exclude. Document the line.
+- Tests: launch inserts the row, completion clears it, a seeded orphan row is
+  swept into a task_result on startup, schedule-launched orphans carry
+  origin=schedule.
+**Verify:** kill the backend mid-`run_task` → restart → an "interrupted"
+task_result event arrives; a normally-completed task leaves no residue row.
+
+### AO — LLM metrics + tool-selection eval harness (must precede P)
+Two halves of the same gap: the system records WHO called tools (audit log)
+but nothing about the model itself — no latency, no token counts, no
+measurement of the tool-selection flakiness HANDOFF.md documents. P's
+re-baseline is currently a manual eyeball session; every future model swap
+(qwen3 vs gemma4, Ollama vs API) deserves a number instead.
+- **One completion wrapper:** a new `backend/llm.py` with
+  `acomplete(kwargs, context)` — the ~10 direct `litellm.acompletion` call
+  sites (7 in agent.py, heartbeat, sleep_memory, setup_api) route through it.
+  The wrapper: wall-clock the call, extract `response.usage`
+  (prompt/completion tokens; Ollama's prompt_eval counts where litellm maps
+  them), INSERT a `llm_metrics` row (`created_at, context, model, latency_ms,
+  prompt_tokens, completion_tokens, retried`), return the response unchanged.
+  Contexts: `chat|stream|task|heartbeat|sleep|monitor|setup`.
+- **Retry folded in (the minor resilience gap):** the wrapper retries ONCE on
+  transient failure (connection refused / 5xx-class litellm exceptions) with
+  a short backoff before surfacing the error — a hiccuping Ollama stops
+  costing whole turns. Never retry a stream mid-flight (the stream call site
+  wraps for timing only; usage recorded if the final chunk carries it, else
+  latency-only — measure what's cheap, don't over-engineer).
+- **Surfacing:** `GET /metrics/llm` (recent rows + 24h aggregates: avg/p95
+  latency per context, tokens/day) and a read-only Settings panel beside the
+  Security log. The `llm_metrics` table rides Milestone I's backups free.
+- **Eval harness (the P prerequisite):** `backend/evals/tool_selection.jsonl`
+  — ~20 prompt → expected-tool cases seeded from the historically flaky
+  classes (read_page-vs-web_search with a URL given, weather, HA control,
+  timers, memory saves, no-tool small talk) — plus `backend/evals/run_evals.py`,
+  a CLI (NOT pytest — it needs the live model and is slow by design): for each
+  case, run one real round (real registry, real `_select_tools` gating,
+  `tool_choice` auto), score chosen-tool-vs-expected, print a table, write a
+  timestamped results JSON so P's before/after is a file diff. Dataset
+  committed; results dir gitignored.
+- Tests (model-free): wrapper records a metrics row from a faked response,
+  retry fires once on a faked connection error then succeeds, eval scorer
+  grades a canned transcript correctly.
+**Verify:** after a few chats `/metrics/llm` shows real latency/token rows;
+`python evals/run_evals.py` scores the live model and writes a results file;
+kill Ollama mid-turn → one retry, then a clean error message, `retried=1` row.
+
+### AP — Contained code execution (sandbox tier for run_code)
+`run_code`/`run_shell` are raw `subprocess.run` on the host (tools/computer.py)
+with only a 30s timeout. Approval-gating is access control, not containment —
+the user approves code they don't fully read, and it runs with full user
+privileges. The 2026 baseline for model-generated code is kernel-level
+isolation; the right-sized Windows-single-user version is a **Docker runner
+tier**, not a microVM fleet. (Windows Sandbox is Pro-only — this machine is
+Windows 11 Home — so Docker Desktop/WSL2, already used by other projects in
+this workspace, is the available isolation primitive.)
+- New setting `CODE_SANDBOX` = `off | docker` (default `off` — behavior
+  byte-identical until opted in), Settings-editable with an AC-style Test
+  button (`docker run --rm hello-world`-class probe).
+- With `docker`: `run_code("python", …)` executes as
+  `docker run --rm --network none --memory 512m --cpus 1 -v <scratch>:/work
+  python:3.12-slim python -c <code>` — no network, no host filesystem beyond
+  a per-invocation scratch dir, hard resource caps, same 30s timeout. Docker
+  missing/broken → clear degrade message naming the fix, never silent
+  host fallback.
+- `run_code("powershell", …)` and `run_shell` **stay host + approval** — a
+  Linux container can't run them, and their whole purpose is acting on THIS
+  machine. The sandbox tier is for "compute something for me" code, which is
+  also the class most likely to be model-garbage. Document the split in the
+  tool usage text so the model knows sandboxed python has no host access.
+- **Approval stays on** for sandboxed runs initially (defense-in-depth, not a
+  gate swap); relaxing approval for network-none sandboxed python is a later
+  user decision once trust is earned.
+- **Env hygiene regardless of mode** (zero-dep, do first): audit what the
+  child process inherits and pass a minimal explicit env — today's child gets
+  the backend's full environment.
+- Considered and dropped: Windows job-object caps on the host path
+  (speculative complexity for weak isolation), WSL2-direct execution (shares
+  /mnt/c by default — worse than Docker's explicit mounts), WASM runtimes
+  (can't run arbitrary pip-using python).
+- Tests (no docker needed): command construction (network none, mount paths,
+  caps), degrade message when the docker probe fails, powershell/run_shell
+  untouched by the flag, minimal-env assertion on the host path.
+**Verify:** sandbox on → python code can't reach the network or read
+`~/Documents`; docker stopped → clean degrade message; sandbox off → full
+suite green with zero behavior change.
+
+### AQ — Update path for the installed app (post-AD follow-through)
+AD's setup.exe installs but can never update itself — every peer with an
+installer ships an update path, and an always-on tray app that silently ages
+is how installs rot. Low priority while dev machine == prod machine; queue it
+so the design is agreed before a second machine exists.
+1. **Version surfacing first (cheap, do now-ish):** stamp a version + build
+   date into the backend at build time (`desktop/build-installer.ps1` writes
+   it; `/health` and Settings → About display it). Today `desktop/package.json`
+   says 1.0.0 forever and nothing displays anything.
+2. **Update check, not auto-update:** the tray app (or a backend daily tick)
+   fetches a static version manifest (`latest.json` — hostable on
+   m4tthew.org's Pages for free), compares, and notifies "Jarvis X.Y is
+   available" with a download link — the NSIS oneClick installer already
+   upgrades in place, and V-item-1's `JARVIS_HOME` decoupling means `.env` +
+   DB survive reinstall untouched.
+3. **Full electron-updater later, if ever:** needs a real publish feed
+   (GitHub Releases on a private repo needs auth; generic HTTP provider needs
+   hosting the full exe) — defer until Jarvis is shared beyond this machine,
+   same posture as AD's signed-artifact question.
+- Tests: version endpoint returns the stamped value; manifest comparison
+  logic (newer/equal/malformed).
+**Verify:** build with a bumped version → old install notifies within a day →
+running the downloaded installer upgrades in place with settings/memory intact.
+
+### AR — Secrets at rest (DPAPI via keyring, optional hardening)
+`.env` holds every secret in plaintext (JWT secret, API keys, bot tokens).
+Industry practice is the OS credential store — on Windows, DPAPI through the
+`keyring` package (Windows Credential Manager). Honest cost/benefit: a local
+attacker running as the user can read Credential Manager too, so the real win
+is against **accidental** exfiltration (folder syncs, file sharing, backups
+of the install dir) — worthwhile, not urgent.
+- Secret-classed fields only (tokens/keys/JWT secret — the `_FIELDS` registry
+  in setup_api.py already knows which are secret-shaped): reads try keyring
+  first, `.env` fallback **forever** (a desynced credential store must never
+  lock the user out); `envfile.write_env_values()` grows a keyring-aware path
+  that stores the real value in DPAPI and a `keyring:` sentinel in `.env`.
+- One-time migration on startup when the flag is on: move populated secret
+  fields into keyring, rewrite `.env` with sentinels, log it.
+- Packaging: `keyring`'s Windows backend must survive PyInstaller
+  (`--collect-all keyring` class — same lesson as Kokoro/sounddevice); the
+  satellite keeps its own token file (different machine, different store).
+- Config: `SECRETS_IN_KEYRING` (off by default). Off = today's behavior
+  exactly; the fallback read order makes toggling safe both directions.
+- Tests: sentinel round-trip (write → read resolves via faked keyring),
+  fallback to `.env` when keyring raises, migration idempotence.
+**Verify:** enable → `.env` shows sentinels, chat still works after restart;
+disable → values restored on next write; a copied-off `.env` contains no
+usable secrets.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

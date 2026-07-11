@@ -68,3 +68,8 @@
 | 56 | On-satellite wake word — openwakeword on the Pi, stream only after detection, kills the single-mic constraint | Planned — VISION.md Milestone AK |
 | 57 | Webhook ingress — POST /hooks/{name} with per-hook tokens, heartbeat-style contained agent turn | Planned — VISION.md Milestone AL |
 | 58 | Streaming STT + early endpointing — transcribe while capturing; measure-first, pairs with Milestone P | Planned — VISION.md Milestone AM |
+| 59 | Durable background tasks — `running_tasks` table + startup sweep, restart-visible run_task | Planned — VISION.md Milestone AN |
+| 60 | LLM metrics + tool-selection eval harness — `llm.py` wrapper (latency/tokens/retry) + `evals/` live-model CLI | Planned (before Milestone P) — VISION.md Milestone AO |
+| 61 | Contained code execution — `CODE_SANDBOX=docker` tier for run_code python (network-none container) | Planned — VISION.md Milestone AP |
+| 62 | Update path for the installed app — version stamping, manifest check + notify, in-place NSIS upgrade | Planned (low priority) — VISION.md Milestone AQ |
+| 63 | Secrets at rest — DPAPI keyring for secret-classed `.env` fields, sentinel + fallback reads | Planned (optional) — VISION.md Milestone AR |

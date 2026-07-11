@@ -512,6 +512,14 @@ async def _run_autonomous_task(goal: str) -> None:
     events.notify()
 
 
+def launch_task(goal: str) -> None:
+    """Fire-and-forget an autonomous background task — the run_task tool and
+    Milestone Z's schedule loop both launch through here."""
+    task = asyncio.create_task(_run_autonomous_task(goal))
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
 def _describe_action(name: str, args: dict) -> str:
     tool = TOOL_DEFS.get(name)
     if tool is not None and tool.describe is not None:
@@ -696,9 +704,7 @@ async def _run_tool(name: str, args: dict) -> str:
                 for t in txns
             )
         if name == "run_task":
-            task = asyncio.create_task(_run_autonomous_task(args["goal"]))
-            _BACKGROUND_TASKS.add(task)
-            task.add_done_callback(_BACKGROUND_TASKS.discard)
+            launch_task(args["goal"])
             return "Autonomous task started — I'll report the results when it finishes."
         from tools import TOOLS
         if name in TOOLS:

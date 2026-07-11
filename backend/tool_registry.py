@@ -142,6 +142,10 @@ def _desc_run_task(args: dict) -> str:
     return f"Start autonomous background task: {args.get('goal')}"
 
 
+def _desc_schedule_task(args: dict) -> str:
+    return f"Create recurring scheduled task ({args.get('schedule')}): {args.get('prompt')}"
+
+
 def _desc_send_email(args: dict) -> str:
     from tools.email import describe_draft  # lazy, like _run_tool's TOOLS import
 
@@ -1321,6 +1325,48 @@ TOOL_DEFS: dict[str, ToolDef] = {
             },
         },
     ),
+    "schedule_task": ToolDef(
+        group="schedules",
+        requires_approval=True,
+        # Milestone Z — a schedule mints future autonomous runs, so it inherits
+        # run_task's Milestone R posture: refuse creation from a remote origin.
+        remote_blocked=True,
+        describe=_desc_schedule_task,
+        usage=(
+            "For recurring autonomous work ('every Friday, summarize my week's spending'), use "
+            "schedule_task(prompt, schedule) with schedule as 'daily@HH:MM' or "
+            "'weekly@day@HH:MM' (day = mon..sun, 24-hour time) — the prompt runs as a "
+            "background task on that cadence and reports results (requires approval). "
+            "Schedules are managed/deleted from Settings. For one-shot timed things use "
+            "create_reminder; for run-now multi-step work use run_task."
+        ),
+        schema={
+            "type": "function",
+            "function": {
+                "name": "schedule_task",
+                "description": (
+                    "Create a recurring schedule that runs a prompt as an autonomous background "
+                    "task on a cadence and reports results each time. Use only for recurring "
+                    "requests ('every morning...', 'each Friday...'); never for one-shot work. "
+                    "Requires user approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": {
+                            "type": "string",
+                            "description": "The full task prompt to run on each occurrence",
+                        },
+                        "schedule": {
+                            "type": "string",
+                            "description": "'daily@HH:MM' or 'weekly@day@HH:MM' (day = mon..sun), e.g. 'weekly@fri@17:00'",
+                        },
+                    },
+                    "required": ["prompt", "schedule"],
+                },
+            },
+        },
+    ),
     "spotify_play": ToolDef(
         group="spotify",
         usage=(
@@ -1637,6 +1683,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
 # match as a substring of the lowercased text.
 GROUP_KEYWORDS: dict[str, set[str]] = {
     "timers": {"countdown", "timer", "timers"},
+    "schedules": {"daily", "recurring", "schedule", "scheduled", "schedules", "weekly"},
     "weather": {
         "cold", "forecast", "hot", "humid", "rain", "raining", "snow", "sunny", "temperature",
         "umbrella", "weather", "wind", "windy",

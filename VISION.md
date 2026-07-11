@@ -704,6 +704,19 @@ a cadence closes the gap Khoj's automations fill.
 **Verify:** create a schedule 2 minutes out → task runs, result event arrives;
 disabled schedule doesn't fire; remote creation refused.
 
+**Done (2026-07-11)** — built as specced: `backend/schedules.py` +
+`scheduled_tasks` table; recurrence is `daily@HH:MM` / `weekly@day@HH:MM`
+(not cron), `next_run_at` precomputed in the reminders.fire_at ISO
+convention. The always-on lifespan loop (no config flag — no rows means one
+SELECT per 60s tick) advances `next_run_at` BEFORE launching, so a crash
+can't double-fire. Launches go through `agent.launch_task()` (extracted from
+the run_task inline branch), inheriting the autonomous loop's full posture —
+ungated tools only, timeout, taint refuse-mode, results as `task_result`
+events. `schedule_task` tool is approval-gated + remote-blocked (R posture,
+pinned in the `_MUST_BLOCK_REMOTE` floor); management is Settings-only via
+`schedules_api.py` (list/pause/resume/delete). `tests/test_schedules.py`
+(10 tests). Write-up: docs/memory.md.
+
 ### AA — MCP client (post-P; integrations without writing wrappers)
 Every peer assistant now speaks Model Context Protocol; each Jarvis integration
 is a hand-written `tools/*.py`. An MCP client maps external servers' tools into

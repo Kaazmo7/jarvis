@@ -54,7 +54,7 @@
 | 42 | Telegram bridge — two-way messaging channel (long polling, remote-origin security posture) | Done — VISION.md Milestone W; needs `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` in Settings for live use |
 | 43 | Voice follow-up window — multi-turn voice without repeating the wake word | Done — VISION.md Milestone X; off by default, enable via `FOLLOWUP_WINDOW_SECONDS` |
 | 44 | Voice timers — set_timer/cancel_timer/list_timers, chime via `speak`, countdown pill | Done — VISION.md Milestone Y |
-| 45 | Recurring scheduled tasks — cron-style schedules that launch `run_task` prompts | Planned — VISION.md Milestone Z |
+| 45 | Recurring scheduled tasks — cron-style schedules that launch `run_task` prompts | Done — VISION.md Milestone Z |
 | 46 | MCP client — map external MCP servers' tools into the registry | Planned (GPU-gated, after Milestone P) — VISION.md Milestone AA |
 | 47 | Semantic memory — local embeddings (Ollama + sqlite-vec) over notes/docs/scenes | Planned (after Milestone P) — VISION.md Milestone AB |
 | 48 | Onboarding overhaul — guided brain choice with live validation, per-integration Test buttons, Telegram pairing, voice check, security step, setup health panel | Planned — VISION.md Milestone AC |

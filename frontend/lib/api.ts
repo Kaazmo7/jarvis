@@ -311,6 +311,39 @@ export async function revokeDevice(id: string, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to revoke device");
 }
 
+// Milestone Z — recurring scheduled tasks (created via chat; managed here).
+export type ScheduledTask = {
+  id: number;
+  prompt: string;
+  schedule: string;
+  next_run_at: string;
+  enabled: boolean;
+  created_at: string;
+};
+
+export async function listSchedules(token: string): Promise<ScheduledTask[]> {
+  return (await getAuthed("/schedules", token)).json();
+}
+
+export async function updateSchedule(id: number, enabled: boolean, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/schedules/${id}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to update schedule");
+}
+
+export async function deleteSchedule(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/schedules/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete schedule");
+}
+
 // Milestone J — security log (tool-call audit).
 export type AuditEntry = {
   id: number;

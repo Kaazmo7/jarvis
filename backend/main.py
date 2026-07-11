@@ -23,6 +23,7 @@ import events
 import heartbeat
 import local_voice
 import memory
+import schedules
 import sleep_memory
 import telegram
 import voice
@@ -32,6 +33,7 @@ from auth import decode_token, get_current_user, router as auth_router
 from config import Settings, get_settings
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
+from schedules_api import router as schedules_router
 from setup_api import router as setup_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
@@ -246,10 +248,15 @@ async def lifespan(app: FastAPI):
     app.state.heartbeat = (
         asyncio.create_task(heartbeat.run()) if settings.heartbeat_enabled else None
     )
+    # Milestone Z — recurring scheduled tasks; always on (no rows = no work)
+    app.state.schedules_loop = asyncio.create_task(schedules.run())
 
     yield
 
-    monitors = [app.state.screen_monitor, app.state.system_monitor, app.state.events_loop]
+    monitors = [
+        app.state.screen_monitor, app.state.system_monitor, app.state.events_loop,
+        app.state.schedules_loop,
+    ]
     if app.state.briefing_scheduler is not None:
         monitors.append(app.state.briefing_scheduler)
     if app.state.local_voice is not None:
@@ -291,6 +298,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(devices_router)
+app.include_router(schedules_router)
 
 
 class ChatRequest(BaseModel):

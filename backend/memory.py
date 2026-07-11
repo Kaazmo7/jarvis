@@ -145,6 +145,15 @@ async def init_db() -> None:
                 key    TEXT PRIMARY KEY,   -- Milestone AF cursors (e.g. extraction_cursor)
                 value  TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS scheduled_tasks (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                prompt       TEXT NOT NULL,
+                schedule     TEXT NOT NULL,   -- daily@HH:MM | weekly@day@HH:MM
+                next_run_at  TEXT NOT NULL,   -- local ISO, the reminders.fire_at convention
+                enabled      BOOLEAN NOT NULL DEFAULT 1,
+                created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -566,6 +575,75 @@ async def get_due_task_results() -> list[dict]:
             await db.execute(f"UPDATE task_results SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+async def create_schedule(prompt: str, schedule: str, next_run_at: str) -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO scheduled_tasks (prompt, schedule, next_run_at) VALUES (?, ?, ?)",
+            (prompt, schedule, next_run_at),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_schedules() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, prompt, schedule, next_run_at, enabled, created_at "
+            "FROM scheduled_tasks ORDER BY id"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        {
+            "id": r["id"], "prompt": r["prompt"], "schedule": r["schedule"],
+            "next_run_at": r["next_run_at"], "enabled": bool(r["enabled"]),
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+async def get_due_schedules() -> list[dict]:
+    # Does NOT mark or advance anything — the caller (schedules.run_once)
+    # advances next_run_at before launching, so a crash can't double-fire.
+    now = datetime.now().isoformat()
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, prompt, schedule FROM scheduled_tasks "
+            "WHERE enabled = 1 AND next_run_at <= ?",
+            (now,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r["id"], "prompt": r["prompt"], "schedule": r["schedule"]} for r in rows]
+
+
+async def advance_schedule(schedule_id: int, next_run_at: str) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            "UPDATE scheduled_tasks SET next_run_at = ? WHERE id = ?",
+            (next_run_at, schedule_id),
+        )
+        await db.commit()
+
+
+async def set_schedule_enabled(schedule_id: int, enabled: bool) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "UPDATE scheduled_tasks SET enabled = ? WHERE id = ?",
+            (1 if enabled else 0, schedule_id),
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def delete_schedule(schedule_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM scheduled_tasks WHERE id = ?", (schedule_id,))
+        await db.commit()
+        return cursor.rowcount > 0
 
 
 async def add_transactions(rows: list[dict]) -> int:

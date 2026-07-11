@@ -55,3 +55,15 @@ OpenClaw's signature proactivity pattern: a periodic agent turn that reads a sma
 - **Deliberately does not touch `agent.touch_activity()`:** a heartbeat interval ≤ the sleep-memory idle threshold would otherwise keep Milestone AF permanently "active". Two background loops occasionally sharing one Ollama just queue — harmless.
 
 **Tests:** `tests/test_heartbeat.py` — no-note idles, OK dropped (no reminders, no history), alert creates the due reminder (no history), tool-use round-trip, gated-hallucination refused (no `_PENDING`), taint-gate refusal audited, round exhaustion doesn't alert.
+
+## Recurring scheduled tasks (VISION.md Milestone Z)
+
+Cron for `run_task` — "every Friday, summarize my week's spending." Briefings are fixed-shape and reminders are one-shot; a schedule is a prompt plus a simple recurrence that runs as an autonomous background task on a cadence. `backend/schedules.py` + the `scheduled_tasks` table (`id, prompt, schedule, next_run_at, enabled, created_at`).
+
+**Recurrence format is deliberately not cron:** `daily@HH:MM` or `weekly@day@HH:MM` (day = mon..sun, 24-hour). `next_run()` computes the next occurrence as a local ISO string — the `reminders.fire_at` convention, lexicographically comparable in SQL. Malformed specs raise a user-facing ValueError that the `schedule_task` tool returns as the reply (no row created).
+
+**The loop** (`schedules.run()`, always-on lifespan task in main.py — no config flag, since no rows means one cheap SELECT per 60s tick) fetches due enabled schedules and, for each, **advances `next_run_at` BEFORE launching** — a crash or a task outliving the tick can never double-fire an occurrence. Launching goes through `agent.launch_task()` (extracted from the `run_task` inline branch — both callers share it), so every occurrence gets `_autonomous_task_loop`'s full posture for free: ungated tools only, gated hallucinations refused, taint gate in refuse mode, `task_timeout_seconds`, and every outcome landing as a `task_result` row → event → HUD/display devices/Telegram (and spoken via Milestone AJ where enabled).
+
+**Creation is chat-only, gated hard:** the `schedule_task(prompt, schedule)` tool is **approval-gated AND remote-blocked** — a schedule mints future autonomous runs, so it inherits `run_task`'s Milestone R posture (pinned in `test_tool_gating.py`'s `_MUST_BLOCK_REMOTE` floor). Tool group `schedules` (keywords: schedule/scheduled/recurring/daily/weekly). **Management is Settings-only:** `schedules_api.py` (GET list / PUT enabled / DELETE, auth on every route) behind a "Scheduled tasks" panel with Pause/Resume/Delete — deliberately no chat tool for list/delete, per the VISION.md spec.
+
+**Tests:** `tests/test_schedules.py` — recurrence math (later-today, rolls-tomorrow, weekly wrap, malformed specs), tool creates normalized row / rejects bad spec without a row, due schedule launches once and advances (second tick no-op), disabled schedule doesn't fire, API round-trip + auth. Gating comes free from the ToolDef-derived parametrized invariants.

@@ -21,6 +21,7 @@ _MUST_BLOCK_REMOTE = {
     "screenshot", "watch_screen", "get_clipboard",             # surveillance (L)
     "read_file", "list_dir", "search_files", "read_document",  # file exfiltration (L)
     "run_task",                                                # delegates to an unrestricted loop (R)
+    "schedule_task",                                           # mints future autonomous runs (Z)
 }
 
 

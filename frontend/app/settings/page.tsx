@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   connectSpotify,
   createDevice,
+  deleteSchedule,
   disable2FA,
   enable2FA,
   generate2FA,
@@ -14,14 +15,17 @@ import {
   getSetupConfig,
   getSetupStatus,
   listDevices,
+  listSchedules,
   login,
   putSetupConfig,
   revokeDevice,
+  updateSchedule,
   secureCredentials,
   startInstall,
   type AuditEntry,
   type InstallJob,
   type SatelliteDevice,
+  type ScheduledTask,
   type SetupField,
   type SetupStatus,
   type TwoFAGenerate,
@@ -214,6 +218,7 @@ export default function SettingsPage() {
   const [creatingDevice, setCreatingDevice] = useState(false);
   const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
   const [twofaBusy, setTwofaBusy] = useState(false);
@@ -237,6 +242,7 @@ export default function SettingsPage() {
     getSetupConfig(token).then(setConfig).catch(() => setError("Failed to load settings"));
     getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
     listDevices(token).then(setDevices).catch(() => {});
+    listSchedules(token).then(setSchedules).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
   }, [token]);
 
@@ -381,6 +387,28 @@ export default function SettingsPage() {
       setDevices(await listDevices(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to revoke satellite");
+    }
+  }
+
+  async function handleToggleSchedule(id: number, enabled: boolean) {
+    if (!token) return;
+    setError("");
+    try {
+      await updateSchedule(id, enabled, token);
+      setSchedules(await listSchedules(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update schedule");
+    }
+  }
+
+  async function handleDeleteSchedule(id: number) {
+    if (!token) return;
+    setError("");
+    try {
+      await deleteSchedule(id, token);
+      setSchedules(await listSchedules(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete schedule");
     }
   }
 
@@ -806,6 +834,46 @@ export default function SettingsPage() {
                   <button onClick={() => handleRevokeDevice(d.id)} className={BUTTON_CLASS}>
                     Revoke
                   </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Recurring scheduled tasks (Milestone Z) */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Scheduled tasks</h2>
+          <p className="text-[10px] text-cyan-700">
+            Recurring background tasks. Create them in chat (&quot;every Friday, summarize my
+            week&apos;s spending&quot;) — pause or delete them here.
+          </p>
+          <div className="space-y-2">
+            {schedules.length === 0 ? (
+              <p className="text-[10px] text-cyan-800">No schedules yet.</p>
+            ) : (
+              schedules.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                >
+                  <span className="text-xs text-cyan-100 min-w-0">
+                    {s.prompt}
+                    <span className="text-[10px] text-cyan-800 block">
+                      {s.schedule} · next {s.next_run_at}
+                      {!s.enabled && " · paused"}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => handleToggleSchedule(s.id, !s.enabled)}
+                      className={BUTTON_CLASS}
+                    >
+                      {s.enabled ? "Pause" : "Resume"}
+                    </button>
+                    <button onClick={() => handleDeleteSchedule(s.id)} className={BUTTON_CLASS}>
+                      Delete
+                    </button>
+                  </span>
                 </div>
               ))
             )}

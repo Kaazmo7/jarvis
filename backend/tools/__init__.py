@@ -1,5 +1,6 @@
 from typing import Callable
 
+from schedules import schedule_task
 from tools.browser import read_page
 from tools.browser_automation import (
     browser_click, browser_close, browser_fill,
@@ -32,6 +33,7 @@ TOOLS: dict[str, Callable] = {
     "set_timer": set_timer,
     "cancel_timer": cancel_timer,
     "list_timers": list_timers,
+    "schedule_task": schedule_task,
     "search_files": search_files,
     "read_document": read_document,
     "browser_navigate": browser_navigate,

@@ -146,6 +146,10 @@ def _desc_schedule_task(args: dict) -> str:
     return f"Create recurring scheduled task ({args.get('schedule')}): {args.get('prompt')}"
 
 
+def _desc_write_skill(args: dict) -> str:
+    return f"Save skill '{args.get('name')}' — a procedure Jarvis will follow for that task"
+
+
 def _desc_send_email(args: dict) -> str:
     from tools.email import describe_draft  # lazy, like _run_tool's TOOLS import
 
@@ -511,6 +515,78 @@ TOOL_DEFS: dict[str, ToolDef] = {
                         "key": {"type": "string", "description": "The fact key to delete"},
                     },
                     "required": ["key"],
+                },
+            },
+        },
+    ),
+    "read_skill": ToolDef(
+        group="core",
+        usage=(
+            "When the user's request matches one of the skills listed under 'Skills "
+            "available' in this prompt, call read_skill(name) to load that skill's steps "
+            "and follow the loaded procedure rather than improvising. Only call it for a "
+            "skill actually listed there."
+        ),
+        schema={
+            "type": "function",
+            "function": {
+                "name": "read_skill",
+                "description": (
+                    "Load the full steps of a saved skill (a procedure for how the user likes a "
+                    "task done) by its name. Call this before performing a task that matches one "
+                    "of the skills listed in the system prompt."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "The skill name from the Skills list"},
+                    },
+                    "required": ["name"],
+                },
+            },
+        },
+    ),
+    "list_skills": ToolDef(
+        group="skills",
+        usage=(
+            "Use list_skills to show the user what saved skills exist, and "
+            "write_skill(name, content) to save or update a skill — a written procedure for "
+            "how the user likes a recurring task done (requires approval). Save one only when "
+            "the user asks you to remember how to do something."
+        ),
+        schema={
+            "type": "function",
+            "function": {
+                "name": "list_skills",
+                "description": "List saved skills (procedures) with their one-line descriptions.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    ),
+    "write_skill": ToolDef(
+        group="skills",
+        requires_approval=True,
+        # A skill's first line is injected into every system prompt (skills_prompt_section),
+        # so remote authoring would be a persistent prompt-injection vector — block it like
+        # write_file. Local authoring is approval-gated so the user sees what's being saved.
+        remote_blocked=True,
+        describe=_desc_write_skill,
+        schema={
+            "type": "function",
+            "function": {
+                "name": "write_skill",
+                "description": (
+                    "Save or overwrite a skill: a markdown procedure for how the user likes a "
+                    "recurring task done. The first line should be a short 'when to use this' "
+                    "description. Requires user approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Short skill name, e.g. 'weekly summary'"},
+                        "content": {"type": "string", "description": "The skill's markdown: a one-line description then the steps"},
+                    },
+                    "required": ["name", "content"],
                 },
             },
         },
@@ -1716,6 +1792,9 @@ GROUP_KEYWORDS: dict[str, set[str]] = {
     },
     "notes": {
         "note", "notes",
+    },
+    "skills": {
+        "skill", "skills",
     },
     "contacts": {
         "address book", "contact", "contacts", "phone number", "someone's email",

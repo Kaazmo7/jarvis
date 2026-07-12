@@ -62,7 +62,7 @@
 | 50 | Ollama efficiency quick wins — `keep_alive` + cache-stable system-prompt ordering | Done — VISION.md Milestone AE |
 | 51 | Sleep-time memory consolidation — idle-loop fact dedupe, summary rewrite, unsaved-fact extraction | Done — VISION.md Milestone AF; off by default, enable via `SLEEP_MEMORY_ENABLED` |
 | 52 | Heartbeat loop — periodic open-ended "anything need attention?" agent turn, silent-OK sentinel | Done — VISION.md Milestone AG; off by default, enable via `HEARTBEAT_ENABLED` + a note titled "heartbeat checklist" |
-| 53 | Skills library — markdown procedural memory, agent-authored skills, approval-gated writes | Planned (after Milestone AB) — VISION.md Milestone AH |
+| 53 | Skills library — markdown procedural memory, agent-authored skills, approval-gated writes | Done — VISION.md Milestone AH; `backend/skills.py`, `skills/` dir, `read_skill`/`list_skills`/`write_skill` (write approval-gated + remote-blocked) |
 | 54 | read_page exfiltration taint gate — approval on URL fetches once untrusted content enters a turn | Done — VISION.md Milestone AI |
 | 55 | Spoken proactive announcements — reminders/briefings/timers speak on idle speaker devices | Done — VISION.md Milestone AJ; off by default, enable via `ANNOUNCE_ENABLED` |
 | 56 | On-satellite wake word — openwakeword on the Pi, stream only after detection, kills the single-mic constraint | Done — VISION.md Milestone AK; `hello.wakeword="local"`, inbound `{type:wake}` barge-in, `LOCAL_WAKEWORD` on satellite |

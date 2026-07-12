@@ -10,6 +10,7 @@ from datetime import datetime
 import events
 import llm
 import memory
+import skills
 from config import Settings, get_settings
 from tool_registry import GROUP_KEYWORDS, INSTRUCTIONS_PREAMBLE, TOOL_DEFS
 
@@ -821,6 +822,14 @@ async def _build_system_prompt(session_id: str, include_tools: bool = True) -> s
     parts = [_BASE_SYSTEM_PROMPT]
     if include_tools:
         parts.append(_TOOL_INSTRUCTIONS)
+        # Milestone AH — advertise saved skills by name+description so the model
+        # knows what exists and can read_skill the matching one. Behind
+        # include_tools (it's about the read_skill tool) and stable across turns
+        # so it stays in Ollama's prompt cache (Milestone AE), only changing when
+        # a skill is added/edited.
+        section = skills.skills_prompt_section()
+        if section:
+            parts.append(section)
     if facts:
         parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
     if summary:

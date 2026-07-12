@@ -964,6 +964,23 @@ titles-in-prompt before that.
 weekly summary" follows it; the agent completes a novel task → offers to
 save a skill → the file appears and reads cleanly.
 
+**Done (2026-07-12)** — built as specced, pulled forward off AB (titles-in-
+prompt needs no embeddings): `backend/skills.py` — one .md file per skill in a
+user-visible, gitignored `skills/` dir at the install root, first non-empty
+line as the "when to use this" description. Three tools: `read_skill` (core,
+always offered — the model loads a matching skill's steps) and `list_skills` +
+`write_skill` in a keyword-gated `skills` group. `write_skill` is
+approval-gated AND remote-blocked — its first line is injected into every
+system prompt via `skills_prompt_section()`, so remote authoring would be a
+persistent prompt-injection vector (reasoned like write_file). `_slug()`
+blocks path traversal and keeps read_skill(name) matching what list_skills
+reported. The prompt section sits behind `include_tools` and is stable across
+turns so it stays in Ollama's prompt cache (Milestone AE), only changing when
+a skill is added or edited. Self-authoring stays a request-time offer, not
+silent. `tests\test_skills.py` (11 tests: round-trip, unslugged read, update,
+prompt section, heading strip, missing/empty/invalid, slug traversal, registry
+gating, keyword group). Full suite **317 passed**.
+
 ### AI — Close the read_page exfiltration vector (lethal-trifecta leg 3)
 2026 consensus (Willison's "lethal trifecta", now the industry framing):
 private data + untrusted content + an egress channel = exfiltration. Jarvis

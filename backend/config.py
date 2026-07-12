@@ -3,6 +3,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The fixed fallback install root, used only under a frozen build with no
@@ -32,6 +33,22 @@ _ENV_FILE = install_root() / ".env"
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore")
+
+    @model_validator(mode="after")
+    def _resolve_keyring_sentinels(self):
+        # Milestone AR — a secret stored in the OS credential store leaves a
+        # `keyring:<ENV_KEY>` sentinel in .env; resolve it back to the real value
+        # at load time so the rest of the app never sees the sentinel. Applied
+        # unconditionally (not flag-gated): a sentinel must resolve even after
+        # SECRETS_IN_KEYRING is turned off, until a plaintext write replaces it.
+        # Non-sentinel values (the common case) are a cheap startswith check —
+        # keyring is never imported for them.
+        import secrets_store
+
+        for name, value in self.__dict__.items():
+            if secrets_store.is_sentinel(value):
+                object.__setattr__(self, name, secrets_store.resolve(value))
+        return self
 
     # Auth
     jarvis_username: str = "admin"
@@ -77,6 +94,12 @@ class Settings(BaseSettings):
     # results, timer chimes) on speaker-capable devices. Decided per connection
     # at the /device handshake, so changes apply to NEW connections.
     announce_enabled: bool = False
+
+    # Milestone AR — store secret-classed .env values in the OS credential store
+    # (DPAPI via keyring), leaving a `keyring:<KEY>` sentinel in .env. Off by
+    # default = plaintext .env exactly as today. A one-time startup migration
+    # moves existing plaintext secrets over when this is first enabled.
+    secrets_in_keyring: bool = False
 
     # Milestone AS — offer the autonomous task loop an update_plan tool (the
     # TodoWrite pattern: an explicit re-read checklist for multi-step work).

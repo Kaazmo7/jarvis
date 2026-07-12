@@ -17,6 +17,11 @@ ENV_PATH = _ENV_FILE
 
 def write_env_values(updates: dict[str, str]) -> None:
     """Set each KEY=value in the .env file, creating it if missing."""
+    # Milestone AR — when SECRETS_IN_KEYRING is on, secret-classed values are
+    # stored in the OS credential store and only a sentinel is written here.
+    import secrets_store
+
+    updates = secrets_store.prepare_writes(updates)
     for key, value in updates.items():
         if "\n" in value or "\r" in value:
             raise ValueError(f"invalid newline in value for {key}")

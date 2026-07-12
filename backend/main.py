@@ -25,6 +25,7 @@ import heartbeat
 import local_voice
 import memory
 import schedules
+import secrets_store
 import sleep_memory
 import telegram
 import version
@@ -200,6 +201,12 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     setup_llm(settings)
     _warn_if_using_default_secrets(settings)
+    # Milestone AR — if enabled, move any plaintext secrets still in .env into
+    # the OS credential store (idempotent; already-migrated secrets are skipped).
+    if settings.secrets_in_keyring:
+        migrated = secrets_store.migrate()
+        if migrated:
+            print(f"Secured {len(migrated)} secret(s) into the credential store: {', '.join(migrated)}")
     await memory.init_db()
 
     # Phase 15 — self-hosted CalDAV calendar server

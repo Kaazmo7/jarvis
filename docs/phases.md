@@ -72,5 +72,5 @@
 | 60 | LLM metrics + tool-selection eval harness — `llm.py` wrapper (latency/tokens/retry) + `evals/` live-model CLI | Done — VISION.md Milestone AO; `GET /metrics/llm` + Settings panel, `python evals/run_evals.py` |
 | 61 | Contained code execution — `CODE_SANDBOX=docker` tier for run_code python (network-none container) | Done — VISION.md Milestone AP; off by default, minimal child env always, powershell/run_shell stay host |
 | 62 | Update path for the installed app — version stamping, manifest check + notify, in-place NSIS upgrade | Step 1 done (version surfacing: `backend/version.py`, `/health` + Settings header); update check deferred — VISION.md Milestone AQ |
-| 63 | Secrets at rest — DPAPI keyring for secret-classed `.env` fields, sentinel + fallback reads | Planned (optional) — VISION.md Milestone AR |
+| 63 | Secrets at rest — DPAPI keyring for secret-classed `.env` fields, sentinel + fallback reads | Done — VISION.md Milestone AR; `backend/secrets_store.py`, `SECRETS_IN_KEYRING` off by default, keyring-aware `write_env_values` + Settings resolver + startup migration |
 | 64 | Agent self-planning — `update_plan` checklist tool for the run_task loop (the TodoWrite pattern) | Done — VISION.md Milestone AS; measure-first, `task_planning_enabled` off by default, `python evals/run_task_planning_evals.py` for the off/on delta |

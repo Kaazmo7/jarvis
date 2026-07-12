@@ -196,6 +196,11 @@ const SECTIONS: SectionDef[] = [
         kind: "select",
         options: ["off", "docker"],
       },
+      {
+        name: "secrets_in_keyring",
+        label: "Store secrets in the OS credential store (keeps API keys/tokens out of plaintext .env; restart to migrate existing ones)",
+        kind: "checkbox",
+      },
       { name: "file_search_root", label: "File search root", kind: "text" },
       { name: "image_gen_model", label: "Image generation model (Hugging Face id)", kind: "text" },
       { name: "task_timeout_seconds", label: "Autonomous task timeout (seconds)", kind: "text" },

@@ -1322,6 +1322,25 @@ of the install dir) — worthwhile, not urgent.
 disable → values restored on next write; a copied-off `.env` contains no
 usable secrets.
 
+**Done (2026-07-12)** — built as specced. `backend/secrets_store.py` is the
+keyring seam: `prepare_writes()` (write) moves secret-classed values into the
+credential store and substitutes a `keyring:<ENV_KEY>` sentinel; `resolve()`
+(read) turns a sentinel back into the real value. Both wired at the two natural
+choke points — `envfile.write_env_values()` runs every write through
+prepare_writes (so put_config AND the OAuth/telegram writers get it for free),
+and a `config.Settings` `model_validator(mode="after")` resolves any sentinel
+field at load, **unconditionally** so a sentinel still resolves after the flag
+is off (no lockout). Secret registry is `_FieldMeta.secret` (setup_api registers
+those env keys) plus a seeded `JARVIS_PASSWORD`/`JWT_SECRET`/`TOTP_SECRET` base.
+`SECRETS_IN_KEYRING` (off = plaintext exactly as today); enabling runs a one-time
+idempotent startup `migrate()`. **Never lock out:** a keyring failure on write
+keeps plaintext (never a dangling sentinel), on read resolves to "". Real
+`WinVaultKeyring` (Windows Credential Manager) round-trip verified on this
+machine; `keyring>=25` added to requirements + `--collect-all keyring` to the
+installer. `tests\test_secrets_store.py` (8 model-free tests over a fake keyring:
+sentinel round-trip, off byte-identity, plaintext-on-failure, empty/already-
+sentinel skip, the Settings resolver, migration idempotence).
+
 ## Queued milestone AS (added 2026-07-12, from a Claude Code feature-comparison review)
 
 A comparison against Claude Code / the Claude Agent SDK (the harness Jarvis is

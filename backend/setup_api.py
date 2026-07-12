@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 import agent
 import envfile
+import secrets_store
 import voice
 from auth import get_current_user
 from config import Settings, get_settings
@@ -49,6 +50,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     "taint_tool_restrictions": _FieldMeta(),
     # Milestone AP — run_code python sandbox tier (off | docker); read per call
     "code_sandbox": _FieldMeta(),
+    # Milestone AR — the one-time secret migration runs at startup, so a restart
+    # is what moves existing plaintext secrets into the credential store
+    "secrets_in_keyring": _FieldMeta(restart_required=True),
     # LLM
     "llm_provider": _FieldMeta(),
     "anthropic_api_key": _FieldMeta(secret=True),
@@ -122,6 +126,11 @@ _FIELDS: dict[str, _FieldMeta] = {
     # CORS middleware is configured at import time
     "cors_origins": _FieldMeta(restart_required=True),
 }
+
+# Milestone AR — tell secrets_store which env keys are secret-classed (it seeds
+# the always-secret JARVIS_PASSWORD/JWT_SECRET/TOTP_SECRET itself). Done here so
+# the secret registry has one source of truth (_FieldMeta.secret).
+secrets_store.register_secret_keys(name.upper() for name, meta in _FIELDS.items() if meta.secret)
 
 _LLM_FIELDS = {
     "llm_provider",

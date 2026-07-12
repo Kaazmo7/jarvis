@@ -74,6 +74,10 @@ spotipy>=2.24.0
 pyotp>=2.9.0
 qrcode>=7.4.0
 
+# Milestone AR — secrets at rest in the OS credential store (Windows Credential
+# Manager via the built-in WinVaultKeyring backend). Off by default.
+keyring>=25.0.0
+
 # Phase 39 — Image generation (PyPI torch is the CPU build; on a CUDA machine
 # reinstall with: pip install torch --index-url https://download.pytorch.org/whl/cu124)
 torch

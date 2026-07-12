@@ -80,3 +80,17 @@ The last open leg of the "lethal trifecta" (private data + untrusted content + a
 **Considered and dropped:** Windows job-object caps on the host path (speculative complexity, weak isolation), WSL2-direct (shares `/mnt/c` by default — worse than Docker's explicit mounts), WASM runtimes (can't run arbitrary pip-using python).
 
 **Tests** (`test_code_sandbox.py`, no Docker needed): docker command construction (network-none/caps/scratch mount/`python -c`), degrade on a missing binary and on exit-125, powershell and `run_shell` untouched by the flag, host python when `off`, and the minimal-env allowlist dropping a seeded secret. **Live check:** with the flag on, sandboxed python can't reach the network or read `~/Documents`; Docker stopped → clean degrade.
+
+## Secrets at rest (VISION.md Milestone AR)
+
+`.env` holds every secret in plaintext. With `SECRETS_IN_KEYRING` on, secret-classed values move into the **Windows Credential Manager** (`keyring`'s built-in `WinVaultKeyring`) and `.env` keeps only a `keyring:<ENV_KEY>` sentinel. Honest scope: a local attacker running as the user can read Credential Manager too, so the real win is against **accidental** exfiltration — a synced/backed-up/shared copy of the install dir no longer carries usable secrets. **Off by default = plaintext exactly as today.**
+
+**`backend/secrets_store.py` is the seam, wired at the two natural choke points** so no caller needs to know about keyring:
+- **Write** — `envfile.write_env_values()` (the single funnel for every `.env` write) runs updates through `prepare_writes()`: flag on, each secret-classed value is stored in keyring and replaced by its sentinel. put_config, the OAuth callbacks, and Telegram pairing all inherit it.
+- **Read** — a `config.Settings` `model_validator(mode="after")` calls `resolve()` on any sentinel field at load time, so the rest of the app never sees a sentinel. Applied **unconditionally** (not flag-gated): a sentinel must still resolve after the flag is turned off, until a plaintext write replaces it. Non-sentinel values are a cheap `startswith` check, so keyring is never imported on the common path.
+
+**Secret registry:** `_FieldMeta.secret` in setup_api (registered into secrets_store at import) plus a seeded base of the two-most-sensitive keys that live outside `_FIELDS` — `JARVIS_PASSWORD`, `JWT_SECRET`, `TOTP_SECRET`.
+
+**Never lock the user out:** a keyring failure on write keeps the plaintext value (never a dangling sentinel that would lose it); on read resolves to `""` (the field reads as unset rather than crashing startup). Enabling the flag runs a one-time, idempotent `migrate()` in the lifespan that moves existing plaintext secrets over (`restart_required`). Packaging: `keyring>=25` in requirements + `--collect-all keyring` in the installer (the WinVault backend must survive PyInstaller — same lesson as Kokoro/sounddevice).
+
+**Tests** (`test_secrets_store.py`, keyring-free via a dict-backed fake): sentinel round-trip, flag-off byte-identity, plaintext-on-keyring-failure, empty/already-sentinel skip, the Settings resolver, migration idempotence. **Live check:** enable → `.env` shows sentinels and chat still works after restart; a copied-off `.env` has no usable secrets.

@@ -75,22 +75,31 @@ async def test_schedule_task_rejects_bad_spec_without_row(isolated_db):
 
 
 async def test_due_schedule_launches_and_advances(isolated_db, monkeypatch):
-    launched: list[str] = []
-    monkeypatch.setattr(schedules.agent, "launch_task", launched.append)
+    launched: list[tuple[str, str]] = []
+
+    async def fake_launch(goal, origin="chat"):
+        launched.append((goal, origin))
+
+    monkeypatch.setattr(schedules.agent, "launch_task", fake_launch)
     past = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="seconds")
     await memory.create_schedule("do the thing", "daily@08:00", past)
 
     await schedules.run_once()
-    assert launched == ["do the thing"]
+    # Milestone AN — schedule-launched tasks carry origin=schedule.
+    assert launched == [("do the thing", "schedule")]
     # next_run_at advanced into the future — the same tick can't double-fire.
     assert (await memory.list_schedules())[0]["next_run_at"] > datetime.now().isoformat()
     await schedules.run_once()
-    assert launched == ["do the thing"]
+    assert launched == [("do the thing", "schedule")]
 
 
 async def test_disabled_schedule_does_not_fire(isolated_db, monkeypatch):
-    launched: list[str] = []
-    monkeypatch.setattr(schedules.agent, "launch_task", launched.append)
+    launched: list[tuple[str, str]] = []
+
+    async def fake_launch(goal, origin="chat"):
+        launched.append((goal, origin))
+
+    monkeypatch.setattr(schedules.agent, "launch_task", fake_launch)
     past = (datetime.now() - timedelta(minutes=1)).isoformat(timespec="seconds")
     schedule_id = await memory.create_schedule("do the thing", "daily@08:00", past)
     await memory.set_schedule_enabled(schedule_id, False)

@@ -174,6 +174,23 @@ async def _events_loop() -> None:
             await asyncio.sleep(5)
 
 
+async def _sweep_interrupted_tasks() -> None:
+    """Milestone AN — at startup, any leftover running_tasks row is an
+    autonomous task whose process died mid-run (launch_task INSERTs, the wrapper
+    DELETEs on completion). Convert each into an "interrupted" task_result so the
+    interruption arrives through the normal channel (HUD, devices, Telegram)
+    instead of vanishing. Deliberately NO auto-relaunch — the task's tools aren't
+    idempotent, so the user re-runs it from the interruption message if wanted."""
+    orphans = await memory.get_running_tasks()
+    for row in orphans:
+        await memory.create_task_result(
+            row["goal"], "interrupted by a backend restart before it could finish"
+        )
+        await memory.delete_running_task(row["id"])
+    if orphans:
+        events.notify()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -224,6 +241,9 @@ async def lifespan(app: FastAPI):
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
     events.reset()
+    # Milestone AN — surface any run_task the process died mid-run as an
+    # "interrupted" task_result before the delivery loop starts.
+    await _sweep_interrupted_tasks()
     app.state.events_loop = asyncio.create_task(_events_loop())
     app.state.briefing_scheduler = (
         asyncio.create_task(_briefing_loop()) if settings.briefing_enabled else None

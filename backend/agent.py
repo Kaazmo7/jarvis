@@ -496,10 +496,12 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
     return "I ran out of steps before completing the task."
 
 
-async def _run_autonomous_task(goal: str) -> None:
+async def _run_autonomous_task(goal: str, running_id: int | None = None) -> None:
     """Background wrapper around the task loop — every outcome (report, timeout,
     crash) lands as a task_results row, so the /events channel always delivers
-    something."""
+    something. `running_id` is the Milestone AN running_tasks row to clear once
+    the result is durably written; only a leftover row (process died mid-run)
+    survives to the startup sweep."""
     settings = get_settings()
     try:
         report = await asyncio.wait_for(
@@ -510,13 +512,20 @@ async def _run_autonomous_task(goal: str) -> None:
     except Exception as e:
         report = f"The task failed: {e}"
     await memory.create_task_result(goal, report)
+    # DELETE only after the result row exists — a crash in this window
+    # double-reports (sweep + result) rather than losing the run (fail-loud).
+    if running_id is not None:
+        await memory.delete_running_task(running_id)
     events.notify()
 
 
-def launch_task(goal: str) -> None:
+async def launch_task(goal: str, origin: str = "chat") -> None:
     """Fire-and-forget an autonomous background task — the run_task tool and
-    Milestone Z's schedule loop both launch through here."""
-    task = asyncio.create_task(_run_autonomous_task(goal))
+    Milestone Z's schedule loop both launch through here. Milestone AN: records
+    the run in running_tasks BEFORE scheduling it, so a backend restart mid-run
+    surfaces as an "interrupted" task_result instead of vanishing silently."""
+    running_id = await memory.create_running_task(goal, origin)
+    task = asyncio.create_task(_run_autonomous_task(goal, running_id))
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
 
@@ -705,7 +714,7 @@ async def _run_tool(name: str, args: dict) -> str:
                 for t in txns
             )
         if name == "run_task":
-            launch_task(args["goal"])
+            await launch_task(args["goal"], origin="chat")
             return "Autonomous task started — I'll report the results when it finishes."
         from tools import TOOLS
         if name in TOOLS:

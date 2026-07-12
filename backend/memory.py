@@ -154,6 +154,18 @@ async def init_db() -> None:
                 enabled      BOOLEAN NOT NULL DEFAULT 1,
                 created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            -- Milestone AN — durable in-flight run_task rows. A row exists only
+            -- while an autonomous task is running (INSERT at launch, DELETE once
+            -- its task_results row is written); any row surviving a restart is a
+            -- task the process died mid-run, swept into an "interrupted"
+            -- task_result at startup.
+            CREATE TABLE IF NOT EXISTS running_tasks (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                goal        TEXT NOT NULL,
+                origin      TEXT NOT NULL DEFAULT 'chat',   -- chat | schedule
+                started_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -575,6 +587,37 @@ async def get_due_task_results() -> list[dict]:
             await db.execute(f"UPDATE task_results SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+async def create_running_task(goal: str, origin: str) -> int:
+    """Milestone AN — record an autonomous task as in-flight. INSERTed in
+    launch_task before the asyncio task is created, DELETEd once its result row
+    lands, so a leftover row means the process died mid-run."""
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO running_tasks (goal, origin) VALUES (?, ?)", (goal, origin)
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def delete_running_task(task_id: int) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("DELETE FROM running_tasks WHERE id = ?", (task_id,))
+        await db.commit()
+
+
+async def get_running_tasks() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, goal, origin, started_at FROM running_tasks ORDER BY id"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        {"id": r["id"], "goal": r["goal"], "origin": r["origin"], "started_at": r["started_at"]}
+        for r in rows
+    ]
 
 
 async def create_schedule(prompt: str, schedule: str, next_run_at: str) -> int:

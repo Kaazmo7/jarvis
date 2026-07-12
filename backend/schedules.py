@@ -86,7 +86,7 @@ async def run_once() -> None:
         # Advance next_run_at BEFORE launching — a crash or a task outliving
         # the tick can never double-fire the same occurrence.
         await memory.advance_schedule(row["id"], next_run(row["schedule"]))
-        agent.launch_task(row["prompt"])
+        await agent.launch_task(row["prompt"], origin="schedule")
         log.info("schedule %d launched: %s", row["id"], row["schedule"])
 
 

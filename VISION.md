@@ -1294,6 +1294,64 @@ of the install dir) — worthwhile, not urgent.
 disable → values restored on next write; a copied-off `.env` contains no
 usable secrets.
 
+## Queued milestone AS (added 2026-07-12, from a Claude Code feature-comparison review)
+
+A comparison against Claude Code / the Claude Agent SDK (the harness Jarvis is
+built alongside) confirmed the by-now-familiar result: nearly everything Claude
+Code has, Jarvis already has, has queued, or has deliberately declined
+(subagents, plugin marketplaces, per-channel sessions, checkpoint/rewind — same
+single-user reasoning as every prior review). Two Claude-Code capabilities are
+genuinely absent. One is **Skills** (procedural-memory markdown) — already
+queued as AH but mis-gated behind AB's embeddings, which it does not need; being
+pulled forward and built now (titles-in-prompt + read-on-demand works long
+before a library is big enough to want semantic retrieval). The other is
+**agent self-planning**, queued here.
+
+### AS — Agent self-planning for multi-step tasks (the TodoWrite pattern)
+`_autonomous_task_loop` (agent.py) is a bounded round-loop — offer tools, run
+calls, repeat up to `_TASK_MAX_ROUNDS` — with **no explicit plan**. The model
+holds the whole goal in its head every round and re-derives what's left from the
+message history. Claude Code / the Agent SDK's single biggest reliability
+multiplier on compound work is the opposite: the agent writes an explicit
+checklist, marks items in-progress/done, and re-reads it each step. This aims
+straight at Jarvis's #1 documented weakness — multi-step tool-choice flakiness
+on a weak local model (HANDOFF.md's recurring "looped through rounds without
+finishing" class): a written plan is external scaffolding a small model can lean
+on instead of tracking state implicitly.
+- **Scope: run_task only, not interactive chat.** Single-turn chat doesn't need
+  it (the What-NOT-to-do simplicity rule); the sub-agent loop is where multi-step
+  work actually lives and where a plan pays off.
+- **Design (prefer the minimal option):** an `update_plan(steps)` tool the
+  sub-agent calls — a task-scoped list of `{step, status}` held on the loop's
+  state (never a DB row; a plan that doesn't survive restart is fine — same
+  trade-off as `_PENDING`/timers). The loop injects the current plan into each
+  round's context and surfaces it in the `task_result` (and the HUD, as a
+  checklist beside the existing task badge). A heavier "draft a full plan in
+  round 0, then execute" gate was considered and is the fallback, not the
+  default — it burns a guaranteed extra round before any work starts.
+- **Measure-first — this is why AS is queued, not built.** Each round is ~3.5
+  min on CPU (221s measured); a plan tool adds round(s) and tokens. On GPU that's
+  free; on today's CPU it may cost more wall-clock than the reliability buys.
+  **Build and measure against AO's eval harness** — extend `evals/` with a
+  handful of multi-step cases and score task-completion with vs. without the
+  plan tool. Fold the decision into P's re-baseline session, exactly like AM.
+- **Interplay with AH (skills):** a completed task's plan is the raw material for
+  a self-authored skill — AH's "offer to save the recipe after a successful
+  run_task" becomes "save this plan as a skill." Build AS aware of that seam;
+  don't couple them.
+- **Deliberately NOT:** no plan for single chat turns, no persistent/replayable
+  plan store (that's the Temporal/LangGraph machinery AN already ruled out), no
+  forcing a plan on trivial 1–2 step tasks (the model skips update_plan when the
+  goal is atomic — usage text makes that explicit, mirroring run_task's "never
+  for single actions" line).
+- Tests (model-free): `update_plan` records steps on task state and they render
+  into the task-loop context + result; the tool is absent from interactive
+  chat's offered set; a plan never leaks into conversation history.
+**Verify:** with the plan tool on, a compound run_task ("research X, summarize,
+save a note") produces a task_result showing the checklist worked through; the
+eval harness reports a task-completion delta (the number that decides whether it
+ships on CPU or waits for P).
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

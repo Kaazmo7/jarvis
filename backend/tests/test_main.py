@@ -12,7 +12,7 @@ def test_health_no_auth_required():
     with TestClient(main.app) as client:
         resp = client.get("/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    assert resp.json()["status"] == "ok"  # Milestone AQ adds version/build_date fields
 
 
 def test_chat_rejects_missing_token():
@@ -85,7 +85,7 @@ def test_api_routes_win_over_static(tmp_path, monkeypatch):
     (tmp_path / "health.html").write_text("<h1>shadowed</h1>")
     with TestClient(main.app) as client:
         resp = client.get("/health")
-    assert resp.json() == {"status": "ok"}
+    assert resp.json()["status"] == "ok"  # the API route wins over the static file
 
 
 def test_chat_with_valid_token_calls_agent(monkeypatch):

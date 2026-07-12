@@ -47,6 +47,39 @@ tunnel becomes optional for day-to-day remote use.
 - **Setup:** create a bot with @BotFather → paste the token in Settings →
   message the bot once → it replies with your chat id → paste that in Settings.
 
+## Webhook ingress (VISION.md Milestone AL)
+
+`POST /hooks/{name}` — the first way an *external* system (a Home Assistant
+automation, a GitHub webhook, an IFTTT/Tasker call) can trigger Jarvis, closing
+the "only time/voice/chat/monitors can poke it" gap. This is the deliberate
+exception to the Telegram section's "no webhook" stance: the containment below
+is what makes a public POST endpoint acceptable while the localhost-only bind
+and single-ingress rules otherwise stand.
+
+- **Per-hook tokens, not the JWT.** A hook is a row in the `webhooks` table
+  (name, SHA-256 token hash, prompt template, enabled). The bearer token is
+  returned exactly once at creation (`POST /webhooks`, JWT-authed, Settings UI);
+  a leaked hook token can fire only its one hook, never the app. `/hooks/{name}`
+  is the only non-JWT route besides `/health` and `/auth/login` — a missing or
+  disabled hook 404s, a bad token 401s and is audited (`tool=webhook`,
+  `status=rejected`).
+- **Contained turn.** Firing renders the template with the size-capped
+  (`MAX_BODY_CHARS=2000`) request body — `{payload}` marker or appended — and
+  runs it through the **heartbeat-style mini loop** (`webhooks.py`): ungated
+  tools only, zero conversation-history rows. Crucially the taint gate starts
+  **CLOSED** (`tainted=True`), because the payload is attacker-controlled: the
+  egress tools (read_page/web_search) are refused from the *first* round, so a
+  prompt-injection payload can't turn a hook into an exfiltration primitive.
+- **Fire-and-forget + AG delivery.** The POST returns `202 Accepted`
+  immediately; the turn runs in the background (an HA automation must not block
+  on a multi-round LLM loop). Any non-empty result is delivered as a due-now
+  reminder + `events.notify()` — the exact Milestone AG/AJ path, so it reaches
+  the HUD, display devices, Telegram, and idle speakers with no new plumbing.
+- **Setup:** Settings → Webhooks → name + prompt template → copy the token
+  once → have the external system `POST /hooks/<name>` with
+  `Authorization: Bearer <token>`. `tests/test_webhooks.py` covers token
+  verification, the first-call egress refusal, delivery, and CRUD.
+
 ## PWA wrapper (Phase 8 — done via Milestone C)
 
 Deferred until remote access existed (a phone can't install something pointing at `localhost`); landed with Milestone C. `frontend/public/manifest.json` (standalone display, `#02060f` background/theme matching the HUD), generated orb icons in `frontend/public/icons/` (192/512/512-maskable/apple-touch-icon — PIL-generated, replacing the stock-favicon gap for the PWA surface; the `.ico` itself is still stock), and `layout.tsx`'s `metadata.manifest`/`appleWebApp`/`icons.apple` plus a `viewport` export for `themeColor`. **Minimal service worker** (`frontend/public/sw.js`, registered by the `app/sw-register.tsx` client component in the root layout): the Milestone C plan guessed no SW was needed, but in practice browsers wouldn't offer install without one, so it exists purely to satisfy the install criteria (a pass-through `fetch` handler, **no caching** — offline Jarvis is meaningless since the backend is then unreachable). One iOS gotcha worth remembering: "Add to Home Screen" only appears in **Safari** (never Chrome/Firefox on iOS), and a service worker doesn't change that.

@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import {
   connectSpotify,
   createDevice,
+  createWebhook,
   deleteSchedule,
+  deleteWebhook,
   disable2FA,
   enable2FA,
   generate2FA,
@@ -17,11 +19,13 @@ import {
   getSetupStatus,
   listDevices,
   listSchedules,
+  listWebhooks,
   login,
   putSetupConfig,
   revokeDevice,
   testIntegration,
   updateSchedule,
+  updateWebhook,
   secureCredentials,
   startInstall,
   type AuditEntry,
@@ -29,6 +33,7 @@ import {
   type InstallJob,
   type SatelliteDevice,
   type ScheduledTask,
+  type Webhook,
   type SetupField,
   type SetupStatus,
   type TestResult,
@@ -242,6 +247,11 @@ export default function SettingsPage() {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [llmMetrics, setLlmMetrics] = useState<LlmMetrics | null>(null);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
+  const [webhooks, setWebhooks] = useState<Webhook[]>([]);
+  const [newWebhookName, setNewWebhookName] = useState("");
+  const [newWebhookTemplate, setNewWebhookTemplate] = useState("");
+  const [creatingWebhook, setCreatingWebhook] = useState(false);
+  const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
@@ -267,6 +277,7 @@ export default function SettingsPage() {
     getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
     listDevices(token).then(setDevices).catch(() => {});
     listSchedules(token).then(setSchedules).catch(() => {});
+    listWebhooks(token).then(setWebhooks).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
   }, [token]);
@@ -448,6 +459,45 @@ export default function SettingsPage() {
       setSchedules(await listSchedules(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete schedule");
+    }
+  }
+
+  async function handleCreateWebhook() {
+    if (!token || !newWebhookName.trim() || !newWebhookTemplate.trim()) return;
+    setCreatingWebhook(true);
+    setError("");
+    try {
+      const created = await createWebhook(newWebhookName.trim(), newWebhookTemplate.trim(), token);
+      setMintedWebhook({ name: created.name, token: created.token, url: created.url });
+      setNewWebhookName("");
+      setNewWebhookTemplate("");
+      setWebhooks(await listWebhooks(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create webhook");
+    } finally {
+      setCreatingWebhook(false);
+    }
+  }
+
+  async function handleToggleWebhook(id: number, enabled: boolean) {
+    if (!token) return;
+    setError("");
+    try {
+      await updateWebhook(id, enabled, token);
+      setWebhooks(await listWebhooks(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update webhook");
+    }
+  }
+
+  async function handleDeleteWebhook(id: number) {
+    if (!token) return;
+    setError("");
+    try {
+      await deleteWebhook(id, token);
+      setWebhooks(await listWebhooks(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete webhook");
     }
   }
 
@@ -952,6 +1002,85 @@ export default function SettingsPage() {
                       {s.enabled ? "Pause" : "Resume"}
                     </button>
                     <button onClick={() => handleDeleteSchedule(s.id)} className={BUTTON_CLASS}>
+                      Delete
+                    </button>
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Webhook ingress (Milestone AL) */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Webhooks</h2>
+          <p className="text-[10px] text-cyan-700">
+            Let an external system (a Home Assistant automation, a GitHub webhook, an IFTTT/Tasker
+            call) trigger Jarvis. Each hook is a prompt run in a contained loop — no gated tools, the
+            payload treated as untrusted. POST to <span className="text-cyan-500">/hooks/&lt;name&gt;</span>{" "}
+            with the token as a Bearer header. Use <span className="text-cyan-500">{"{payload}"}</span> in
+            the template to place the request body. The token is shown once.
+          </p>
+          <div className="space-y-2">
+            <input
+              type="text"
+              placeholder="Hook name (lowercase, e.g. door-open)"
+              value={newWebhookName}
+              onChange={(e) => setNewWebhookName(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <textarea
+              placeholder="Prompt template, e.g. The front door just opened. Announce it. Details: {payload}"
+              value={newWebhookTemplate}
+              onChange={(e) => setNewWebhookTemplate(e.target.value)}
+              rows={2}
+              className={`${INPUT_CLASS} resize-y`}
+            />
+            <button
+              onClick={handleCreateWebhook}
+              disabled={creatingWebhook || !newWebhookName.trim() || !newWebhookTemplate.trim()}
+              className={BUTTON_CLASS}
+            >
+              {creatingWebhook ? "Adding..." : "Add hook"}
+            </button>
+          </div>
+          {mintedWebhook && (
+            <div className="border border-cyan-400/50 rounded-sm p-3 space-y-1.5">
+              <p className="text-[10px] text-cyan-400 uppercase tracking-wider">
+                Token for {mintedWebhook.name} — copy it now, it won&apos;t be shown again
+              </p>
+              <code className="block break-all text-[11px] text-cyan-200 bg-cyan-950/40 rounded-sm px-2 py-1.5">
+                {mintedWebhook.token}
+              </code>
+              <p className="text-[10px] text-cyan-700">
+                POST to <span className="text-cyan-500">{mintedWebhook.url}</span>
+              </p>
+            </div>
+          )}
+          <div className="space-y-2">
+            {webhooks.length === 0 ? (
+              <p className="text-[10px] text-cyan-800">No webhooks yet.</p>
+            ) : (
+              webhooks.map((w) => (
+                <div
+                  key={w.id}
+                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                >
+                  <span className="text-xs text-cyan-100 min-w-0">
+                    /hooks/{w.name}
+                    <span className="text-[10px] text-cyan-800 block truncate">
+                      {w.prompt_template}
+                      {!w.enabled && " · paused"}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => handleToggleWebhook(w.id, !w.enabled)}
+                      className={BUTTON_CLASS}
+                    >
+                      {w.enabled ? "Pause" : "Resume"}
+                    </button>
+                    <button onClick={() => handleDeleteWebhook(w.id)} className={BUTTON_CLASS}>
                       Delete
                     </button>
                   </span>

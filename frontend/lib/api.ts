@@ -344,6 +344,56 @@ export async function revokeDevice(id: string, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to revoke device");
 }
 
+// Milestone AL — webhook ingress hooks (managed here; token shown once at creation).
+export type Webhook = {
+  id: number;
+  name: string;
+  prompt_template: string;
+  enabled: boolean;
+  created_at: string;
+};
+
+export async function listWebhooks(token: string): Promise<Webhook[]> {
+  return (await getAuthed("/webhooks", token)).json();
+}
+
+export async function createWebhook(
+  name: string,
+  promptTemplate: string,
+  token: string
+): Promise<{ id: number; name: string; token: string; url: string }> {
+  const res = await fetch(`${apiBase()}/webhooks`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name, prompt_template: promptTemplate }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to create webhook");
+  }
+  return res.json();
+}
+
+export async function updateWebhook(id: number, enabled: boolean, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/webhooks/${id}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to update webhook");
+}
+
+export async function deleteWebhook(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/webhooks/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete webhook");
+}
+
 // Milestone Z — recurring scheduled tasks (created via chat; managed here).
 export type ScheduledTask = {
   id: number;

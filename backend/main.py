@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 import requests as _requests
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, status
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request, UploadFile, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
@@ -28,6 +28,7 @@ import schedules
 import sleep_memory
 import telegram
 import voice
+import webhooks
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import decode_token, get_current_user, router as auth_router
@@ -36,6 +37,7 @@ from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
 from schedules_api import router as schedules_router
 from setup_api import router as setup_router
+from webhooks_api import router as webhooks_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).
@@ -320,6 +322,7 @@ app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(devices_router)
 app.include_router(schedules_router)
+app.include_router(webhooks_router)
 
 
 class ChatRequest(BaseModel):
@@ -531,6 +534,33 @@ async def metrics_llm(
             "total": prompt_tokens + completion_tokens,
         },
     }
+
+
+@app.post("/hooks/{name}", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("60/minute")
+async def fire_hook(
+    name: str,
+    request: Request,
+    authorization: Annotated[str | None, Header()] = None,
+):
+    """Milestone AL — external webhook ingress. The ONLY non-JWT route besides
+    /health and /auth/login: authenticated by the hook's own bearer token, not
+    the app JWT. A missing/disabled hook 404s; a bad token 401s and is audited.
+    On success the hook runs in the background (heartbeat-style contained loop)
+    and this returns immediately — the caller never blocks on the LLM turn."""
+    hook = await memory.get_webhook_by_name(name)
+    if hook is None or not hook["enabled"]:
+        raise HTTPException(status_code=404, detail="no such webhook")
+    token = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token or not webhooks.token_matches(token, hook["token_hash"]):
+        await memory.log_tool_call("webhook", "webhook", name, status="rejected")
+        raise HTTPException(status_code=401, detail="invalid webhook token")
+    body = (await request.body()).decode("utf-8", errors="replace")
+    await memory.log_tool_call("webhook", "webhook", name, status="ran")
+    webhooks.fire(name, hook["prompt_template"], body)
+    return {"status": "accepted"}
 
 
 @app.post("/voice/transcribe")

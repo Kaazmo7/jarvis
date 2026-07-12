@@ -170,6 +170,20 @@ async def init_db() -> None:
                 retried           INTEGER NOT NULL DEFAULT 0
             );
 
+            -- Milestone AL — webhook ingress. Each row is a named hook an
+            -- external system can POST to; token_hash is the SHA-256 of a
+            -- per-hook bearer secret (NOT the JWT — a leaked hook token fires
+            -- only its one hook), prompt_template is rendered with the request
+            -- body and run through the heartbeat-style contained mini loop.
+            CREATE TABLE IF NOT EXISTS webhooks (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                name            TEXT NOT NULL UNIQUE,
+                token_hash      TEXT NOT NULL,
+                prompt_template TEXT NOT NULL,
+                enabled         BOOLEAN NOT NULL DEFAULT 1,
+                created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
             -- Milestone AN — durable in-flight run_task rows. A row exists only
             -- while an autonomous task is running (INSERT at launch, DELETE once
             -- its task_results row is written); any row surviving a restart is a
@@ -602,6 +616,68 @@ async def get_due_task_results() -> list[dict]:
             await db.execute(f"UPDATE task_results SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+async def create_webhook(name: str, token_hash: str, prompt_template: str) -> int:
+    """Milestone AL — persist a webhook. Raises aiosqlite.IntegrityError if the
+    name is already taken (UNIQUE); the API turns that into a 409."""
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO webhooks (name, token_hash, prompt_template) VALUES (?, ?, ?)",
+            (name, token_hash, prompt_template),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_webhooks() -> list[dict]:
+    """Metadata only — token_hash is never returned (the secret is shown once at
+    creation and unrecoverable after)."""
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, name, prompt_template, enabled, created_at FROM webhooks ORDER BY id"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        {
+            "id": r["id"], "name": r["name"], "prompt_template": r["prompt_template"],
+            "enabled": bool(r["enabled"]), "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+async def get_webhook_by_name(name: str) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, name, token_hash, prompt_template, enabled FROM webhooks WHERE name = ?",
+            (name,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row["id"], "name": row["name"], "token_hash": row["token_hash"],
+        "prompt_template": row["prompt_template"], "enabled": bool(row["enabled"]),
+    }
+
+
+async def set_webhook_enabled(webhook_id: int, enabled: bool) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "UPDATE webhooks SET enabled = ? WHERE id = ?", (1 if enabled else 0, webhook_id)
+        )
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def delete_webhook(webhook_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
+        await db.commit()
+        return cursor.rowcount > 0
 
 
 async def record_llm_metric(

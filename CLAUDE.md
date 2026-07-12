@@ -30,7 +30,7 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 
 - Backend binds **localhost-only, permanently** — the cloudflared tunnel (`jarvis.m4tthew.org`) is the sole ingress. Never add `--host 0.0.0.0`.
 - Secrets live in `.env` (gitignored), never committed or logged. All `.env` writes go through `envfile.write_env_values()`; user-editable settings need a `_FIELDS` entry in `setup_api.py`.
-- JWT auth on every route except `/health` and `/auth/login`.
+- JWT auth on every route except `/health`, `/auth/login`, and `/hooks/{name}` (the last authenticates with its own per-hook bearer token — Milestone AL webhook ingress).
 - Host-mutating tools are approval-gated (`_APPROVAL_REQUIRED` in `agent.py`); remote origins (tunnel AND the Telegram bridge) additionally hard-block shell/file/surveillance tools (`_REMOTE_BLOCKED`).
 - New agent tools: one `ToolDef` entry in `backend/tool_registry.py` (schema, usage text, group, gating flags) + the implementation in `tools/__init__.py`'s TOOLS dict or an inline `_run_tool` branch — `agent.py`'s `_TOOLS`/`_APPROVAL_REQUIRED`/etc. are derived views.
 - Commit each finished feature to main; message says what + why; **no co-authored-by lines**. Parent-dir CLAUDE.md behavioral guidelines (think before coding, simplicity first, surgical changes) apply throughout.

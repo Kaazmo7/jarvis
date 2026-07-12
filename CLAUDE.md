@@ -24,7 +24,7 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 
 ## Architecture
 
-`backend/`: `main.py` (app, routes, lifespan loops) · `config.py` (all env vars — single source of truth) · `auth.py` (JWT) · `agent.py` (LLM calls + tool loop) · `memory.py` (SQLite) · `voice.py` (STT/TTS/wake word) · `device.py` (`/device` WebSocket protocol) · `events.py` (pub/sub) · `telegram.py` (Telegram bridge — remote origin, long polling) · `tools/` (TOOLS registry — register tools in `__init__.py`). Also: `frontend/app/` (UI), `satellite/` (standalone Pi voice client), `desktop/` (Electron).
+`backend/`: `main.py` (app, routes, lifespan loops) · `config.py` (all env vars — single source of truth) · `auth.py` (JWT) · `agent.py` (LLM calls + tool loop) · `llm.py` (completion wrapper — every `litellm.acompletion` routes here for metrics + one-shot retry) · `memory.py` (SQLite) · `voice.py` (STT/TTS/wake word) · `device.py` (`/device` WebSocket protocol) · `events.py` (pub/sub) · `telegram.py` (Telegram bridge — remote origin, long polling) · `tools/` (TOOLS registry — register tools in `__init__.py`). Also: `frontend/app/` (UI), `satellite/` (standalone Pi voice client), `desktop/` (Electron).
 
 ## Hard rules
 

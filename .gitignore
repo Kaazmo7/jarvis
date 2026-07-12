@@ -23,6 +23,7 @@ backend/voice_models/
 backend/memory.md
 backend/calendar_data/
 backend/backups/
+backend/evals/results/
 *.spec
 
 # Node / Next.js

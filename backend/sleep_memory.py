@@ -27,9 +27,8 @@ import json
 import logging
 import time
 
-import litellm
-
 import agent
+import llm
 import memory
 from config import Settings, get_settings
 
@@ -66,7 +65,7 @@ async def _complete(settings: Settings, prompt: str) -> str:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = agent._OLLAMA_KEEP_ALIVE
-    response = await litellm.acompletion(**kwargs)
+    response = await llm.acomplete(kwargs, "sleep")
     return response.choices[0].message.content or ""
 
 

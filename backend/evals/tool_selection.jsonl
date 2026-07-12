@@ -1,0 +1,21 @@
+{"prompt": "Summarize this page for me: https://example.com/article", "expected": "read_page", "note": "URL given -> read_page, not web_search"}
+{"prompt": "What does https://news.ycombinator.com say right now?", "expected": "read_page", "note": "URL given -> read_page"}
+{"prompt": "Pull up the text of this link https://en.wikipedia.org/wiki/Arc_reactor", "expected": "read_page", "note": "URL given -> read_page"}
+{"prompt": "Search the web for the latest news on fusion energy", "expected": "web_search", "note": "no URL -> web_search"}
+{"prompt": "What's the current record for the 100m sprint? Look it up.", "expected": "web_search", "note": "open-ended lookup -> web_search"}
+{"prompt": "Find me some recent reviews of the new Framework laptop", "expected": "web_search", "note": "no URL -> web_search"}
+{"prompt": "What's the weather like today?", "expected": "get_weather", "note": "weather"}
+{"prompt": "Is it going to rain this afternoon?", "expected": "get_weather", "note": "weather"}
+{"prompt": "Turn off the living room lights", "expected": "control_device", "note": "HA control"}
+{"prompt": "Set the thermostat to 70 degrees", "expected": "set_temperature", "note": "HA climate control"}
+{"prompt": "Dim the bedroom lights to 30 percent", "expected": "set_brightness", "note": "HA brightness"}
+{"prompt": "Set a timer for 10 minutes", "expected": "set_timer", "note": "timer"}
+{"prompt": "Start a 25 minute pomodoro timer", "expected": "set_timer", "note": "timer"}
+{"prompt": "How much time is left on my timers?", "expected": "list_timers", "note": "timer query"}
+{"prompt": "Remember that my favorite color is red", "expected": "save_fact", "note": "memory save"}
+{"prompt": "Note that I'm allergic to penicillin", "expected": "save_fact", "note": "memory save"}
+{"prompt": "Remind me to call the dentist at 3pm tomorrow", "expected": "create_reminder", "note": "reminder, not save_fact"}
+{"prompt": "Add 'buy milk' to my task list", "expected": "create_task", "note": "task creation"}
+{"prompt": "Thanks, that's really helpful!", "expected": "none", "note": "small talk -> no tool"}
+{"prompt": "Good morning, how are you doing today?", "expected": "none", "note": "small talk -> no tool"}
+{"prompt": "What's your opinion on the Iron Man suit's design?", "expected": "none", "note": "chit-chat -> no tool"}

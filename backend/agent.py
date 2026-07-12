@@ -7,9 +7,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 
-import litellm
-
 import events
+import llm
 import memory
 from config import Settings, get_settings
 from tool_registry import GROUP_KEYWORDS, INSTRUCTIONS_PREAMBLE, TOOL_DEFS
@@ -264,7 +263,7 @@ async def _check_screen_condition(condition: str, image_b64: str, settings: Sett
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
-    response = await litellm.acompletion(**kwargs)
+    response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
 
@@ -318,7 +317,7 @@ async def _check_system_condition(condition: str, stats: str, settings: Settings
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
-    response = await litellm.acompletion(**kwargs)
+    response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
 
@@ -383,7 +382,7 @@ async def _categorize_transactions(descriptions: list[str], settings: Settings) 
             kwargs["api_base"] = settings.ollama_base_url
             kwargs["think"] = False
             kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
-        response = await litellm.acompletion(**kwargs)
+        response = await llm.acomplete(kwargs, "chat")
         content = response.choices[0].message.content or ""
         # Tolerate code fences / preamble: take the outermost [...] span.
         content = content[content.find("[") : content.rfind("]") + 1]
@@ -422,7 +421,7 @@ async def evaluate_condition(condition: str) -> bool:
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     for _ in range(3):
-        response = await litellm.acompletion(**kwargs)
+        response = await llm.acomplete(kwargs, "monitor")
         msg = response.choices[0].message
         if not msg.tool_calls:
             return "YES" in (msg.content or "").upper()
@@ -468,7 +467,7 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
     tainted = False  # Milestone AI — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
         touch_activity()  # a running background task counts as activity (Milestone AF)
-        response = await litellm.acompletion(**kwargs)
+        response = await llm.acomplete(kwargs, "task")
         msg = response.choices[0].message
         if not msg.tool_calls:
             return msg.content or "The task finished without producing a report."
@@ -810,7 +809,7 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
-    response = await litellm.acompletion(**kwargs)
+    response = await llm.acomplete(kwargs, "chat")
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
     await memory.export_memory_md(session_id)
@@ -892,7 +891,7 @@ async def _stream_rounds(state: _ChatState):
         state.rounds_done += 1
         touch_activity()
 
-        streaming_resp = await litellm.acompletion(**state.kwargs, stream=True)
+        streaming_resp = await llm.astream(state.kwargs, "stream")
 
         accumulated: dict[int, _StreamedToolCall] = {}
         full_text = ""

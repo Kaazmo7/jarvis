@@ -598,7 +598,7 @@ async def twofa_disable(req: TwoFADisable, user: Annotated[str, Depends(get_curr
 async def _test_llm() -> str:
     """1-token live round-trip on the configured provider/model — the brain-choice
     validation. Same litellm plumbing as agent.py, so a pass here means chat works."""
-    import litellm
+    import llm
 
     settings = get_settings()
     kwargs: dict = {
@@ -609,7 +609,7 @@ async def _test_llm() -> str:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
-    await litellm.acompletion(**kwargs)
+    await llm.acomplete(kwargs, "setup")
     return f"Live round-trip OK on {kwargs['model']}"
 
 

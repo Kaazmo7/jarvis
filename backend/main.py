@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import math
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -479,6 +480,57 @@ async def audit(
 ):
     """Milestone J — recent tool-call audit entries (Security log in Settings)."""
     return {"entries": await memory.get_audit_log(limit=limit)}
+
+
+def _percentile(values: list[int], pct: float) -> int:
+    """Nearest-rank percentile — no numpy dependency for a handful of rows."""
+    if not values:
+        return 0
+    ordered = sorted(values)
+    rank = max(1, math.ceil(pct / 100 * len(ordered)))
+    return ordered[rank - 1]
+
+
+@app.get("/metrics/llm")
+async def metrics_llm(
+    username: Annotated[str, Depends(get_current_user)],
+    limit: int = 50,
+):
+    """Milestone AO — recent completion rows plus 24h aggregates (avg/p95 latency
+    per context, tokens/day). Read-only LLM panel in Settings."""
+    recent = await memory.get_recent_llm_metrics(limit=limit)
+    cutoff = (datetime.now() - timedelta(hours=24)).isoformat()
+    window = await memory.get_llm_metrics_since(cutoff)
+
+    by_context: dict[str, dict] = {}
+    prompt_tokens = completion_tokens = 0
+    for r in window:
+        c = by_context.setdefault(r["context"], {"latencies": [], "calls": 0, "retries": 0})
+        c["latencies"].append(r["latency_ms"])
+        c["calls"] += 1
+        c["retries"] += r["retried"]
+        prompt_tokens += r["prompt_tokens"] or 0
+        completion_tokens += r["completion_tokens"] or 0
+
+    contexts = {
+        name: {
+            "calls": c["calls"],
+            "retries": c["retries"],
+            "avg_latency_ms": round(sum(c["latencies"]) / len(c["latencies"])),
+            "p95_latency_ms": _percentile(c["latencies"], 95),
+        }
+        for name, c in by_context.items()
+    }
+    return {
+        "recent": recent,
+        "window_hours": 24,
+        "contexts": contexts,
+        "tokens": {
+            "prompt": prompt_tokens,
+            "completion": completion_tokens,
+            "total": prompt_tokens + completion_tokens,
+        },
+    }
 
 
 @app.post("/voice/transcribe")

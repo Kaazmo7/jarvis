@@ -393,6 +393,36 @@ export async function getAuditLog(token: string, limit = 50): Promise<AuditEntry
   return entries;
 }
 
+// Milestone AO — LLM metrics (read-only panel beside the Security log).
+export type LlmMetricRow = {
+  id: number;
+  created_at: string;
+  context: string;
+  model: string;
+  latency_ms: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  retried: number;
+};
+
+export type LlmContextStat = {
+  calls: number;
+  retries: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+};
+
+export type LlmMetrics = {
+  recent: LlmMetricRow[];
+  window_hours: number;
+  contexts: Record<string, LlmContextStat>;
+  tokens: { prompt: number; completion: number; total: number };
+};
+
+export async function getLlmMetrics(token: string, limit = 50): Promise<LlmMetrics> {
+  return (await getAuthed(`/metrics/llm?limit=${limit}`, token)).json();
+}
+
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };
 

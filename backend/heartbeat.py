@@ -30,10 +30,9 @@ import json
 import logging
 from datetime import datetime
 
-import litellm
-
 import agent
 import events
+import llm
 import memory
 from config import Settings, get_settings
 
@@ -73,7 +72,7 @@ async def _heartbeat_turn(checklist: str, settings: Settings) -> str:
         kwargs["keep_alive"] = agent._OLLAMA_KEEP_ALIVE
     tainted = False
     for _ in range(_MAX_ROUNDS):
-        response = await litellm.acompletion(**kwargs)
+        response = await llm.acomplete(kwargs, "heartbeat")
         msg = response.choices[0].message
         if not msg.tool_calls:
             return msg.content or _SENTINEL

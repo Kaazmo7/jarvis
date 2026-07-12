@@ -155,6 +155,21 @@ async def init_db() -> None:
                 created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
+            -- Milestone AO — per-completion telemetry. One row per
+            -- litellm.acompletion call routed through llm.py: latency, token
+            -- usage, and whether the call needed a transient retry. Rides
+            -- Milestone I's backups free.
+            CREATE TABLE IF NOT EXISTS llm_metrics (
+                id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                context           TEXT NOT NULL,
+                model             TEXT NOT NULL DEFAULT '',
+                latency_ms        INTEGER NOT NULL,
+                prompt_tokens     INTEGER,
+                completion_tokens INTEGER,
+                retried           INTEGER NOT NULL DEFAULT 0
+            );
+
             -- Milestone AN — durable in-flight run_task rows. A row exists only
             -- while an autonomous task is running (INSERT at launch, DELETE once
             -- its task_results row is written); any row surviving a restart is a
@@ -587,6 +602,51 @@ async def get_due_task_results() -> list[dict]:
             await db.execute(f"UPDATE task_results SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+async def record_llm_metric(
+    context: str,
+    model: str,
+    latency_ms: int,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    retried: int = 0,
+) -> None:
+    """Milestone AO — one row per completion call (see llm.py)."""
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            "INSERT INTO llm_metrics "
+            "(context, model, latency_ms, prompt_tokens, completion_tokens, retried) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (context, model, latency_ms, prompt_tokens, completion_tokens, retried),
+        )
+        await db.commit()
+
+
+async def get_recent_llm_metrics(limit: int = 50) -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, created_at, context, model, latency_ms, prompt_tokens, "
+            "completion_tokens, retried FROM llm_metrics ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(r) for r in rows]
+
+
+async def get_llm_metrics_since(cutoff_iso: str) -> list[dict]:
+    """Raw rows created at/after `cutoff_iso` — the caller computes aggregates
+    (avg/p95 latency per context, tokens/day) so the SQL stays portable."""
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT context, model, latency_ms, prompt_tokens, completion_tokens, retried "
+            "FROM llm_metrics WHERE created_at >= ? ORDER BY id",
+            (cutoff_iso,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(r) for r in rows]
 
 
 async def create_running_task(goal: str, origin: str) -> int:

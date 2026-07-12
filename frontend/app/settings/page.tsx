@@ -11,6 +11,7 @@ import {
   enable2FA,
   generate2FA,
   getAuditLog,
+  getLlmMetrics,
   getInstallStatus,
   getSetupConfig,
   getSetupStatus,
@@ -24,6 +25,7 @@ import {
   secureCredentials,
   startInstall,
   type AuditEntry,
+  type LlmMetrics,
   type InstallJob,
   type SatelliteDevice,
   type ScheduledTask,
@@ -238,6 +240,7 @@ export default function SettingsPage() {
   const [creatingDevice, setCreatingDevice] = useState(false);
   const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [llmMetrics, setLlmMetrics] = useState<LlmMetrics | null>(null);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
@@ -265,6 +268,7 @@ export default function SettingsPage() {
     listDevices(token).then(setDevices).catch(() => {});
     listSchedules(token).then(setSchedules).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
+    getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
   }, [token]);
 
   // Poll install jobs every 2s only while one is running.
@@ -997,6 +1001,66 @@ export default function SettingsPage() {
               ))
             )}
           </div>
+        </section>
+
+        {/* LLM metrics (Milestone AO) */}
+        <section className="holo-panel holo-brackets p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// LLM metrics</h2>
+            <button
+              onClick={() => token && getLlmMetrics(token).then(setLlmMetrics).catch(() => {})}
+              className="text-[10px] text-cyan-700 hover:text-cyan-300 uppercase tracking-wider transition-colors cursor-pointer"
+            >
+              refresh
+            </button>
+          </div>
+          <p className="text-[10px] text-cyan-700">
+            Latency and token usage per completion — last {llmMetrics?.window_hours ?? 24}h aggregates,
+            then recent calls.
+          </p>
+          {!llmMetrics || llmMetrics.recent.length === 0 ? (
+            <p className="text-[10px] text-cyan-800">No completions recorded yet.</p>
+          ) : (
+            <div className="space-y-3">
+              <div className="text-[10px] text-cyan-700">
+                Tokens (24h): {llmMetrics.tokens.prompt.toLocaleString()} prompt +{" "}
+                {llmMetrics.tokens.completion.toLocaleString()} completion ={" "}
+                <span className="text-cyan-300">{llmMetrics.tokens.total.toLocaleString()}</span>
+              </div>
+              <div className="space-y-1">
+                {Object.entries(llmMetrics.contexts).map(([ctx, s]) => (
+                  <div
+                    key={ctx}
+                    className="flex items-center gap-2 border border-cyan-900/40 rounded-sm px-3 py-2 text-[11px]"
+                  >
+                    <span className="text-cyan-100 uppercase tracking-wider">{ctx}</span>
+                    <span className="text-cyan-800">· {s.calls} calls</span>
+                    <span className="text-cyan-700">avg {s.avg_latency_ms}ms</span>
+                    <span className="text-cyan-700">p95 {s.p95_latency_ms}ms</span>
+                    {s.retries > 0 && <span className="text-amber-300">{s.retries} retried</span>}
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1">
+                {llmMetrics.recent.slice(0, 12).map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center gap-2 border border-cyan-900/40 rounded-sm px-3 py-2 text-[11px]"
+                  >
+                    <span className="text-cyan-100 uppercase tracking-wider">{r.context}</span>
+                    <span className="text-cyan-700">{r.latency_ms}ms</span>
+                    {r.prompt_tokens != null && (
+                      <span className="text-cyan-800">
+                        {r.prompt_tokens}+{r.completion_tokens ?? 0} tok
+                      </span>
+                    )}
+                    {r.retried > 0 && <span className="text-amber-300">retried</span>}
+                    <span className="ml-auto shrink-0 text-cyan-900">{r.created_at}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </main>

@@ -13,6 +13,7 @@ import {
   enable2FA,
   generate2FA,
   getAuditLog,
+  getHealth,
   getLlmMetrics,
   getInstallStatus,
   getSetupConfig,
@@ -29,6 +30,7 @@ import {
   secureCredentials,
   startInstall,
   type AuditEntry,
+  type HealthInfo,
   type LlmMetrics,
   type InstallJob,
   type SatelliteDevice,
@@ -269,6 +271,7 @@ export default function SettingsPage() {
   const [twofaCode, setTwofaCode] = useState("");
   const [twofaBusy, setTwofaBusy] = useState(false);
   const [twofaNote, setTwofaNote] = useState("");
+  const [health, setHealth] = useState<HealthInfo | null>(null);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -292,6 +295,7 @@ export default function SettingsPage() {
     listWebhooks(token).then(setWebhooks).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
+    getHealth().then(setHealth).catch(() => {});
   }, [token]);
 
   // Poll install jobs every 2s only while one is running.
@@ -587,6 +591,13 @@ export default function SettingsPage() {
         <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3">
           <span className="font-orbitron holo-chroma text-base tracking-widest text-cyan-400">
             JARVIS <span className="text-cyan-700">// SETTINGS</span>
+            {health && (
+              <span className="ml-3 text-[10px] tracking-normal text-gray-600 normal-case">
+                {health.version === "dev"
+                  ? "dev build"
+                  : `v${health.version}${health.build_date ? ` · ${health.build_date}` : ""}`}
+              </span>
+            )}
           </span>
           <Link
             href="/"

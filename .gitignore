@@ -24,6 +24,7 @@ backend/memory.md
 backend/calendar_data/
 backend/backups/
 backend/evals/results/
+backend/build_info.json
 /skills/
 *.spec
 

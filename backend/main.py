@@ -27,6 +27,7 @@ import memory
 import schedules
 import sleep_memory
 import telegram
+import version
 import voice
 import webhooks
 from agent import setup_llm
@@ -364,7 +365,7 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    return {"status": "ok", **version.get_version()}
 
 
 @app.get("/me")

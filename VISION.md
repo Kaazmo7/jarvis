@@ -1286,6 +1286,17 @@ so the design is agreed before a second machine exists.
 **Verify:** build with a bumped version → old install notifies within a day →
 running the downloaded installer upgrades in place with settings/memory intact.
 
+**Step 1 done (2026-07-12)** — version surfacing only (the cheap "do now-ish"
+piece); the update *check* (steps 2–3) stays deferred while dev == prod.
+`backend/version.py` reads a `build_info.json` that `desktop/build-installer.ps1`
+writes from `desktop/package.json`'s version + the build date and PyInstaller
+bundles via `--add-data` (extracted to `sys._MEIPASS` at runtime); a dev run has
+no such file and reports `{"version": "dev", "build_date": null}`. Surfaced on
+`/health` (additive, still unauthenticated) and in the Settings header (`v1.0.0 ·
+2026-07-12`, or "dev build"). `build_info.json` is gitignored (generated).
+`tests\test_version.py` (4 tests: dev default, bundled read, malformed fallback,
+/health carries it).
+
 ### AR — Secrets at rest (DPAPI via keyring, optional hardening)
 `.env` holds every secret in plaintext (JWT secret, API keys, bot tokens).
 Industry practice is the OS credential store — on Windows, DPAPI through the

@@ -40,6 +40,15 @@ if (-not $IncludeImageGen) {
         $piArgs += @("--exclude-module", $m)
     }
 }
+# Milestone AQ (step 1) - stamp version + build date into the exe. Source of
+# truth is desktop/package.json (electron-builder reads the same file); version.py
+# reads the bundled build_info.json at runtime for /health + Settings About. The
+# --add-data source path is relative to backend/ (the Push-Location CWD below).
+$pkg = Get-Content (Join-Path $PSScriptRoot "package.json") -Raw | ConvertFrom-Json
+$buildInfo = @{ version = $pkg.version; build_date = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Compress
+Set-Content -Path (Join-Path $root "backend\build_info.json") -Value $buildInfo -Encoding utf8
+$piArgs += @("--add-data", "build_info.json;.")
+Write-Host "stamped version $($pkg.version) (build $(Get-Date -Format 'yyyy-MM-dd'))"
 Push-Location (Join-Path $root "backend")
 try {
     & $py -m PyInstaller @piArgs run_packaged.py

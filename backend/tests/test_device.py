@@ -396,6 +396,144 @@ def test_device_bargein_interrupts_playback(monkeypatch):
     assert "Once upon a time" in interrupted[0]["content"]
 
 
+# --- Milestone AK — on-satellite (local) wake word -----------------------------
+
+
+def _no_server_wakeword(monkeypatch):
+    """A local-wakeword device must never touch the process-global wake model —
+    neither predict nor reset. Wire both to raise so any stray call fails loud."""
+    def _predict(samples):
+        raise AssertionError("server predict_wakeword ran for a local-wakeword device")
+
+    def _reset():
+        raise AssertionError("server reset_wakeword ran for a local-wakeword device")
+
+    monkeypatch.setattr(voice, "predict_wakeword", _predict)
+    monkeypatch.setattr(voice, "reset_wakeword", _reset)
+
+
+def test_local_wakeword_captures_command_without_server_wakeword(fake_acompletion, monkeypatch):
+    """A local-wakeword device streams only after its own detection, so the
+    first frame IS the command — the server must NOT run its wake model."""
+    _no_server_wakeword(monkeypatch)
+
+    async def fake_transcribe_pcm(pcm):
+        return "what time is it"
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "transcribe_pcm", fake_transcribe_pcm)
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+    fake_acompletion.responses.append(make_text_response("It's late, sir."))
+
+    frame = b"\x00" * 2560
+    with TestClient(main.app) as client:
+        with client.websocket_connect(f"/device?token={_token()}") as ws:
+            ws.send_json(
+                {"type": "hello", "capabilities": ["mic", "speaker", "display"], "wakeword": "local"}
+            )
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            # First streamed frame starts capture directly — no wake word needed.
+            ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+            for _ in range(get_settings().silence_frames_to_stop):
+                ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "state", "value": "processing"}
+            assert ws.receive_json() == {"type": "display", "role": "user", "text": "what time is it"}
+            reply = ws.receive_json()
+            assert reply["type"] == "display" and reply["text"] == "It's late, sir."
+            assert ws.receive_json()["type"] == "speak"
+            assert ws.receive_json() == {"type": "speak_done"}
+            ws.send_json({"type": "playback_done"})
+            # No follow-up window for local devices — straight back to listening.
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+
+
+def test_local_wakeword_wake_message_barges_in(monkeypatch):
+    """During a playing reply, a {"type": "wake"} message from a local-wakeword
+    device interrupts (the device detected the wake phrase locally)."""
+    _no_server_wakeword(monkeypatch)
+
+    async def fake_transcribe_pcm(pcm):
+        return "tell me a story"
+
+    async def fake_synthesize(text):
+        return b"FAKEWAV"
+
+    monkeypatch.setattr(voice, "transcribe_pcm", fake_transcribe_pcm)
+    monkeypatch.setattr(voice, "synthesize", fake_synthesize)
+
+    async def fake_stream_chat(text, session_id, **kwargs):
+        yield {"type": "token", "text": "Once upon a time there was a very old server. "}
+        await asyncio.Event().wait()  # park until the barge-in cancels the task
+
+    monkeypatch.setattr(agent, "stream_chat", fake_stream_chat)
+
+    frame = b"\x00" * 2560
+    with TestClient(main.app) as client:
+        with client.websocket_connect(f"/device?token={_token()}") as ws:
+            ws.send_json(
+                {"type": "hello", "capabilities": ["mic", "speaker", "display"], "wakeword": "local"}
+            )
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_bytes(frame)  # start command
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+            for _ in range(get_settings().silence_frames_to_stop):
+                ws.send_bytes(frame)
+            assert ws.receive_json() == {"type": "state", "value": "processing"}
+            assert ws.receive_json()["role"] == "user"
+            assert ws.receive_json()["type"] == "speak"  # first sentence
+            # Barge-in via the control message, not a scored audio frame.
+            ws.send_json({"type": "wake"})
+            assert ws.receive_json() == {"type": "stop_playback"}
+            assert ws.receive_json() == {"type": "state", "value": "awake"}
+    history = asyncio.run(memory.get_history(main.DEFAULT_SESSION_ID))
+    assert any(
+        m["role"] == "assistant" and m["content"].endswith("[interrupted]")
+        for m in history
+    )
+
+
+def test_wake_message_rejected_for_server_wakeword_device():
+    with TestClient(main.app) as client:
+        with _device(client, ["mic", "speaker"]) as ws:
+            assert ws.receive_json() == {"type": "state", "value": "listening"}
+            ws.send_json({"type": "wake"})  # not a local-wakeword device
+            assert ws.receive_json()["type"] == "error"
+
+
+def test_two_local_wakeword_devices_coexist(fake_acompletion, monkeypatch):
+    """The single-mic constraint dies: two local-wakeword devices can each run a
+    command because neither touches the process-global wake model."""
+    _no_server_wakeword(monkeypatch)
+
+    async def fake_transcribe_pcm(pcm):
+        return "ping"
+
+    monkeypatch.setattr(voice, "transcribe_pcm", fake_transcribe_pcm)
+    fake_acompletion.responses.append(make_text_response("Pong one, sir."))
+    fake_acompletion.responses.append(make_text_response("Pong two, sir."))
+
+    frame = b"\x00" * 2560
+    with TestClient(main.app) as client:
+        with client.websocket_connect(f"/device?token={_token()}") as a, \
+             client.websocket_connect(f"/device?token={_token()}") as b:
+            for ws in (a, b):
+                ws.send_json({"type": "hello", "capabilities": ["mic", "display"], "wakeword": "local"})
+                assert ws.receive_json() == {"type": "state", "value": "listening"}
+            # Each device runs a full command; neither errors the other out.
+            for ws in (a, b):
+                ws.send_bytes(frame)
+                assert ws.receive_json() == {"type": "state", "value": "awake"}
+                for _ in range(get_settings().silence_frames_to_stop):
+                    ws.send_bytes(frame)
+                assert ws.receive_json() == {"type": "state", "value": "processing"}
+                assert ws.receive_json()["role"] == "user"   # display: user echo
+                assert ws.receive_json()["role"] == "jarvis"  # display: reply (no speaker)
+                assert ws.receive_json() == {"type": "state", "value": "listening"}
+
+
 def test_device_playback_done_without_pending_errors():
     with TestClient(main.app) as client:
         with _device(client, ["speaker", "display"]) as ws:

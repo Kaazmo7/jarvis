@@ -12,18 +12,28 @@ contract the browser (pcm-worklet.js) and the local ear already use.
 Streaming + barge-in (Milestone K): the server streams the reply as several
 "speak" chunks (one per sentence) closed by "speak_done" — a player task plays
 them in order and reports one "playback_done" after the last. Capture STAYS ON
-during playback: the server feeds those frames to its wake-word model so saying
-"hey jarvis" mid-reply barges in — it answers "stop_playback" (kill current
-audio, drop the queue, no playback_done) and goes straight to command capture.
-Echo safety: mic capture is gated off only for a short decay tail after
-playback, and the server resets its wake-word model before listening resumes.
-Only one mic source may stream at a time (the server's wake-word model is
-process-global), so don't also run the PC's local ear or a browser
-always-listen session against the same backend.
+during playback: the wake-word model (server's, or this client's own with
+LOCAL_WAKEWORD — see below) scores those frames so saying "hey jarvis" mid-reply
+barges in — the server answers "stop_playback" (kill current audio, drop the
+queue, no playback_done) and goes straight to command capture. Echo safety: mic
+capture is gated off only for a short decay tail after playback.
+
+Local wake word (Milestone AK): set LOCAL_WAKEWORD=1 to run openWakeWord on this
+device (the same hey_jarvis model the server uses). Then NO audio leaves the
+device while idle — it streams to the server only from a local detection until
+the command ends, and detects barge-in locally too (sending a {"type": "wake"}
+message instead of streaming during playback). The hello declares
+"wakeword": "local" so the server skips its own wake phase for this connection;
+because the server no longer runs shared wake-word state for it, multiple
+local-wakeword satellites can run at once. Without the flag the old behavior
+holds: stream all mic audio, the server detects the wake word, and only ONE mic
+source may stream at a time (the server's model is process-global).
 
 Setup:
     cp config.sample config      # then fill in JARVIS_URL + JARVIS_DEVICE_TOKEN
     pip install -r requirements.txt
+    # For LOCAL_WAKEWORD, download the openWakeWord models once:
+    #   python -c "import openwakeword.utils as u; u.download_models()"
     python satellite.py
 """
 
@@ -36,6 +46,7 @@ import queue
 import threading
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import websockets
@@ -46,6 +57,15 @@ RECONNECT_SECONDS = 5
 # Mic stays gated off this long after playback so the speaker/room decay can't
 # retrigger the wake word. Raise it if replies retrigger. Mirrors local_voice.py.
 PLAYBACK_TAIL_SECONDS = 0.6
+# Milestone AK — local openWakeWord detection score above which we treat a frame
+# as "hey jarvis". Same default the server uses (config.wakeword_threshold).
+LOCAL_WAKEWORD_THRESHOLD = 0.5
+
+# Local capture sub-states (only used when LOCAL_WAKEWORD is on):
+#   idle      — detecting the wake word locally, NOTHING streamed
+#   streaming — a detection fired; ship command frames to the server
+#   playing   — reply is playing; detect the wake word locally for barge-in
+_IDLE, _STREAMING, _PLAYING = "idle", "streaming", "playing"
 
 
 def _load_config() -> None:
@@ -89,14 +109,40 @@ def _drain_wavs(q: "asyncio.Queue") -> None:
         q.get_nowait()
 
 
-async def _sender(ws, pcm_q: "queue.Queue") -> None:
-    """Ship mic frames to the server as they arrive (binary frames)."""
+def _wake_score(model, samples: np.ndarray) -> float:
+    """Highest score across the loaded openWakeWord models for one frame."""
+    scores = model.predict(samples)
+    return max(scores.values()) if scores else 0.0
+
+
+async def _ear(ws, pcm_q: "queue.Queue", state, wake_model) -> None:
+    """Decide what to do with each mic frame.
+
+    Without a local wake model (server-side detection): ship every frame — the
+    old behavior. With one (Milestone AK): stay silent while idle, run
+    openWakeWord locally, and stream to the server only from a detection until
+    the command ends (state.mode driven by the server's "state" messages);
+    during a playing reply, a local detection sends a {"type": "wake"} barge-in
+    instead of streaming."""
     while True:
         frame = await asyncio.to_thread(pcm_q.get)
-        await ws.send(frame)
+        if wake_model is None:
+            await ws.send(frame)
+            continue
+        if state.mode == _STREAMING:
+            await ws.send(frame)
+            continue
+        samples = np.frombuffer(frame, dtype=np.int16)
+        if await asyncio.to_thread(_wake_score, wake_model, samples) <= LOCAL_WAKEWORD_THRESHOLD:
+            continue
+        wake_model.reset()
+        if state.mode == _PLAYING:
+            # Barge-in — tell the server to stop; it replies stop_playback + awake.
+            await ws.send(json.dumps({"type": "wake"}))
+        state.mode = _STREAMING  # stream the command (this frame onward) to the server
 
 
-async def _handle(msg: dict, sd, wav_q: "asyncio.Queue") -> None:
+async def _handle(msg: dict, sd, wav_q: "asyncio.Queue", state) -> None:
     kind = msg.get("type")
     if kind == "speak":
         # Chunks can arrive while earlier ones are still playing (the server
@@ -110,7 +156,14 @@ async def _handle(msg: dict, sd, wav_q: "asyncio.Queue") -> None:
         _drain_wavs(wav_q)
         sd.stop()
     elif kind == "state":
-        print(f"[{msg.get('value')}]")
+        value = msg.get("value")
+        print(f"[{value}]")
+        if state is not None:  # local wake word — the server's state drives ours
+            if value == "processing":
+                state.mode = _PLAYING   # command captured; stop streaming, watch for barge-in
+            elif value == "listening":
+                state.mode = _IDLE      # idle — resume local wake detection, stream nothing
+            # "awake" — keep streaming; the server acknowledged the command start
     elif kind == "display":
         print(f"{msg.get('role')}: {msg.get('text', '')}")
     elif kind == "error":
@@ -144,22 +197,29 @@ def _play(sd, samples, rate, output_device) -> None:
 
 
 async def _session(sd, ws_url: str, pcm_q: "queue.Queue", capturing: threading.Event,
-                   output_device) -> None:
+                   output_device, wake_model) -> None:
+    # Milestone AK — with a local wake model, declare it in the hello and track a
+    # capture sub-state; without one, state stays None and _ear streams all audio.
+    hello = {"type": "hello", "capabilities": ["mic", "speaker"]}
+    state = None
+    if wake_model is not None:
+        hello["wakeword"] = "local"
+        state = SimpleNamespace(mode=_IDLE)
     async with websockets.connect(ws_url, max_size=None) as ws:
-        await ws.send(json.dumps({"type": "hello", "capabilities": ["mic", "speaker"]}))
+        await ws.send(json.dumps(hello))
         print("Connected — say 'hey jarvis'.")
         _drain(pcm_q)
         capturing.set()
         wav_q: asyncio.Queue = asyncio.Queue()
-        sender = asyncio.create_task(_sender(ws, pcm_q))
+        ear = asyncio.create_task(_ear(ws, pcm_q, state, wake_model))
         player = asyncio.create_task(_player(ws, sd, wav_q, pcm_q, capturing, output_device))
         try:
             async for message in ws:
                 if isinstance(message, bytes):
                     continue  # the server never sends binary
-                await _handle(json.loads(message), sd, wav_q)
+                await _handle(json.loads(message), sd, wav_q, state)
         finally:
-            sender.cancel()
+            ear.cancel()
             player.cancel()
 
 
@@ -182,6 +242,17 @@ async def run() -> None:
     input_device = _parse_device(os.environ.get("AUDIO_INPUT_DEVICE"))
     output_device = _parse_device(os.environ.get("AUDIO_OUTPUT_DEVICE"))
 
+    wake_model = None
+    if os.environ.get("LOCAL_WAKEWORD", "").strip().lower() in ("1", "true", "yes"):
+        try:
+            from openwakeword.model import Model
+            wake_model = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+            print("Local wake word enabled — no audio leaves this device until 'hey jarvis'.")
+        except Exception as e:
+            print(f"ERROR: LOCAL_WAKEWORD set but openWakeWord failed to load: {e}")
+            print("Download the models once: python -c \"import openwakeword.utils as u; u.download_models()\"")
+            return
+
     pcm_q: queue.Queue[bytes] = queue.Queue()
     capturing = threading.Event()
 
@@ -203,7 +274,7 @@ async def run() -> None:
         while True:  # reconnect loop
             capturing.clear()
             try:
-                await _session(sd, ws_url, pcm_q, capturing, output_device)
+                await _session(sd, ws_url, pcm_q, capturing, output_device, wake_model)
             except Exception as e:
                 print(f"Connection lost: {e}")
             print(f"Reconnecting in {RECONNECT_SECONDS}s...")

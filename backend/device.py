@@ -8,10 +8,19 @@ Wire protocol — all JSON messages are single text frames; the ONLY binary
 frames are inbound mic audio (16kHz mono int16 PCM, 1280-sample/80ms chunks,
 same as the old /voice/listen):
 
-  inbound:  {"type": "hello", "capabilities": ["mic","speaker","display","camera"]}
-                — required first message
+  inbound:  {"type": "hello", "capabilities": ["mic","speaker","display","camera"],
+             "wakeword": "local"?}
+                — required first message. Milestone AK: an optional
+                "wakeword": "local" declares the device runs its own wake-word
+                model and streams only from a local detection; the server then
+                skips its wake phase for that connection (inbound frames are
+                command capture directly) and never runs the shared wake model
+                for it, so multiple such devices can coexist.
             binary PCM frame (requires the mic capability)
             {"type": "text", "text": ...} — typed input for dumb devices
+            {"type": "wake"} — Milestone AK: a local-wakeword device detected the
+                wake phrase during a playing reply (barge-in). Ignored unless a
+                reply is playing; the initial command arrives as frames, not this.
             {"type": "approval_response", "id": ..., "approved": bool}
             {"type": "playback_done"} — a speaker device reports it finished
                 playing ALL received "speak" audio (sent once, after it has
@@ -80,10 +89,19 @@ class DeviceConnection:
     socket — the lock makes each message atomic across the three senders
     (reader loop, chat task, events.publish)."""
 
-    def __init__(self, websocket, capabilities: set[str], remote: bool = False):
+    def __init__(self, websocket, capabilities: set[str], remote: bool = False,
+                 local_wakeword: bool = False):
         self.ws = websocket
         self.capabilities = capabilities
         self.remote = remote  # handshake came through the public tunnel (Milestone J)
+        # Milestone AK — the device runs its own wake-word model (openWakeWord on
+        # a Pi) and streams only from a local detection. The server never runs
+        # voice.predict_wakeword for it: inbound frames are command capture
+        # directly, and barge-in arrives as a {"type": "wake"} control message.
+        # Because such a connection never touches the process-global wake model,
+        # multiple local-wakeword satellites can coexist (the single-mic
+        # constraint only ever applied to server-side detection).
+        self.local_wakeword = local_wakeword
         self._send_lock = asyncio.Lock()
         # chat orchestration
         self.busy = False
@@ -193,7 +211,10 @@ async def _handshake(websocket) -> DeviceConnection | None:
         )
         await websocket.close(code=1002)
         return None
-    return DeviceConnection(websocket, capabilities)
+    # Milestone AK — a device that does its own wake-word detection. Only
+    # meaningful with a mic; ignored otherwise (nothing to detect).
+    local_wakeword = hello.get("wakeword") == "local" and "mic" in capabilities
+    return DeviceConnection(websocket, capabilities, local_wakeword=local_wakeword)
 
 
 async def _handle_audio(conn: DeviceConnection, chunk: bytes, session_id: str) -> bool:
@@ -211,9 +232,12 @@ async def _handle_audio(conn: DeviceConnection, chunk: bytes, session_id: str) -
         # A chat is in flight (minutes on local CPU) — keep draining the
         # socket but never queue stale audio behind it. Exception (Milestone K
         # barge-in): while a reply is audibly playing, frames feed the
-        # wake-word model so "hey jarvis" can interrupt.
+        # wake-word model so "hey jarvis" can interrupt. A local-wakeword device
+        # (Milestone AK) doesn't stream during playback and barges in with a
+        # {"type": "wake"} message instead, so its frames are never scored here.
         if (
-            conn.speaking
+            not conn.local_wakeword
+            and conn.speaking
             and settings.bargein_enabled
             and voice.predict_wakeword(samples) > settings.bargein_threshold
         ):
@@ -238,6 +262,16 @@ async def _handle_audio(conn: DeviceConnection, chunk: bytes, session_id: str) -
         return True
 
     if conn.mode == "listening":
+        if conn.local_wakeword:
+            # Milestone AK — the device only streams after its own wake
+            # detection, so this first frame is already the start of the
+            # command (this frame included). No server-side wake model runs.
+            conn.mode = "awake"
+            conn.command_buffer = bytearray(chunk)
+            conn.silence_frames = 0
+            conn.command_frames = 1
+            await conn.send_json({"type": "state", "value": "awake"})
+            return True
         if voice.predict_wakeword(samples) > settings.wakeword_threshold:
             conn.mode = "awake"
             conn.command_buffer = bytearray()
@@ -297,14 +331,32 @@ async def _handle_json(conn: DeviceConnection, raw: str, session_id: str) -> Non
             return
         conn.awaiting_playback = False
         conn.speaking = False
-        voice.reset_wakeword()  # wipe any streaming state before listening resumes
+        if not conn.local_wakeword:
+            voice.reset_wakeword()  # wipe streaming state before server listening resumes
         # Milestone X — the reply was fully played (half-duplex held): open the
         # follow-up window instead of dropping straight to wake-word listening.
+        # Skipped for local-wakeword devices (Milestone AK): they aren't
+        # streaming after playback, so there's nothing for the window to catch —
+        # go straight back to idle (local wake detection resumes on the device).
         settings = get_settings()
-        if settings.followup_window_seconds > 0 and conn.has("mic"):
+        if settings.followup_window_seconds > 0 and conn.has("mic") and not conn.local_wakeword:
             await _enter_followup(conn, settings)
         else:
             await _set_idle(conn)
+        return
+
+    if kind == "wake":
+        # Milestone AK — a local-wakeword device detected the wake phrase. While
+        # a reply is audibly playing this is a barge-in (mirrors K's semantics);
+        # otherwise it's a stray signal (the initial command arrives as frames,
+        # not a wake message) and is ignored.
+        if not conn.local_wakeword:
+            await conn.send_json(
+                {"type": "error", "message": "wake requires a local-wakeword device"}
+            )
+            return
+        if conn.busy and conn.speaking and get_settings().bargein_enabled:
+            await _barge_in(conn, session_id)
         return
 
     await conn.send_json({"type": "error", "message": f"unknown message type: {kind}"})
@@ -313,7 +365,8 @@ async def _handle_json(conn: DeviceConnection, raw: str, session_id: str) -> Non
 async def _process_command(conn: DeviceConnection, pcm: bytes, session_id: str) -> None:
     try:
         text = (await voice.transcribe_pcm(pcm)).strip()
-        voice.reset_wakeword()
+        if not conn.local_wakeword:
+            voice.reset_wakeword()  # a local-wakeword device never touches the shared model
         if not text:
             # False wake trigger on background noise — same guard as the old
             # /voice/listen: silently go back to listening.
@@ -453,7 +506,8 @@ async def _barge_in(conn: DeviceConnection, session_id: str) -> None:
     conn.awaiting_playback = False
     conn.speaking = False
     conn.pending_approval_id = None
-    voice.reset_wakeword()
+    if not conn.local_wakeword:
+        voice.reset_wakeword()
     conn.mode = "awake"
     conn.command_buffer = bytearray()
     conn.silence_frames = 0

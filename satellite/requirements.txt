@@ -1,3 +1,7 @@
 sounddevice
 numpy
 websockets
+# Milestone AK — on-device wake word (only needed when LOCAL_WAKEWORD=1).
+# After installing, download the pretrained models once:
+#   python -c "import openwakeword.utils as u; u.download_models()"
+openwakeword

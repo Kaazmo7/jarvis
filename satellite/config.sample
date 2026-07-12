@@ -14,3 +14,11 @@ JARVIS_DEVICE_TOKEN=
 # List devices with:  python -c "import sounddevice; print(sounddevice.query_devices())"
 AUDIO_INPUT_DEVICE=
 AUDIO_OUTPUT_DEVICE=
+
+# Milestone AK — run wake-word detection ON this device (openWakeWord). Set to 1
+# so no audio leaves the device until you say "hey jarvis"; it also lets several
+# satellites run at once (the server no longer holds shared wake state per mic).
+# Requires the openwakeword package (see requirements.txt) and a one-time model
+# download. Leave blank to stream all audio and let the server detect the wake
+# word (only one mic source may stream at a time in that mode).
+LOCAL_WAKEWORD=

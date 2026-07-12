@@ -70,6 +70,6 @@
 | 58 | Streaming STT + early endpointing — transcribe while capturing; measure-first, pairs with Milestone P | Planned — VISION.md Milestone AM |
 | 59 | Durable background tasks — `running_tasks` table + startup sweep, restart-visible run_task | Done — VISION.md Milestone AN; no auto-relaunch / no checkpointing (crash visibility only) |
 | 60 | LLM metrics + tool-selection eval harness — `llm.py` wrapper (latency/tokens/retry) + `evals/` live-model CLI | Done — VISION.md Milestone AO; `GET /metrics/llm` + Settings panel, `python evals/run_evals.py` |
-| 61 | Contained code execution — `CODE_SANDBOX=docker` tier for run_code python (network-none container) | Planned — VISION.md Milestone AP |
+| 61 | Contained code execution — `CODE_SANDBOX=docker` tier for run_code python (network-none container) | Done — VISION.md Milestone AP; off by default, minimal child env always, powershell/run_shell stay host |
 | 62 | Update path for the installed app — version stamping, manifest check + notify, in-place NSIS upgrade | Planned (low priority) — VISION.md Milestone AQ |
 | 63 | Secrets at rest — DPAPI keyring for secret-classed `.env` fields, sentinel + fallback reads | Planned (optional) — VISION.md Milestone AR |

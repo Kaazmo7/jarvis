@@ -13,6 +13,7 @@ import io
 import os
 import json
 import secrets
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -46,6 +47,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Security — read per-request via get_settings(), so NOT restart_required
     "remote_tool_restrictions": _FieldMeta(),
     "taint_tool_restrictions": _FieldMeta(),
+    # Milestone AP — run_code python sandbox tier (off | docker); read per call
+    "code_sandbox": _FieldMeta(),
     # LLM
     "llm_provider": _FieldMeta(),
     "anthropic_api_key": _FieldMeta(secret=True),
@@ -280,6 +283,7 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
             "paired": bool(settings.telegram_chat_id),
         },
         "homeassistant": {"configured": bool(settings.homeassistant_url and settings.homeassistant_token)},
+        "code_sandbox": {"enabled": settings.code_sandbox == "docker"},
         "spotify": {
             "credentials": bool(settings.spotify_client_id and settings.spotify_client_secret),
             "connected": bool(settings.spotify_refresh_token),
@@ -706,6 +710,30 @@ async def _test_homeassistant() -> str:
         return "Home Assistant API reachable"
 
 
+async def _test_code_sandbox() -> str:
+    """Milestone AP — probe the Docker isolation primitive (an AC-style Test):
+    `docker run --rm hello-world`. Only meaningful when CODE_SANDBOX=docker."""
+    settings = get_settings()
+    if settings.code_sandbox != "docker":
+        raise RuntimeError("Code sandbox is 'off' — set it to 'docker' to use containment")
+
+    def _probe() -> str:
+        try:
+            result = subprocess.run(
+                ["docker", "run", "--rm", "hello-world"],
+                capture_output=True, text=True, timeout=25,
+            )
+        except FileNotFoundError:
+            raise RuntimeError("docker command not found — install Docker Desktop and start it")
+        if result.returncode != 0:
+            raise RuntimeError(
+                (result.stderr or result.stdout or "docker run failed").strip()[:300]
+            )
+        return "Docker OK — sandboxed python will run network-none in python:3.12-slim"
+
+    return await asyncio.to_thread(_probe)
+
+
 _TESTERS = {
     "llm": _test_llm,
     "email": _test_email,
@@ -714,6 +742,7 @@ _TESTERS = {
     "discord": _test_discord,
     "telegram": _test_telegram,
     "homeassistant": _test_homeassistant,
+    "code_sandbox": _test_code_sandbox,
 }
 
 

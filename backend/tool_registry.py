@@ -604,13 +604,16 @@ TOOL_DEFS: dict[str, ToolDef] = {
             "screenshot to capture what's currently on the desktop when the user asks what's on "
             "screen or to look at something visually. The user will be asked to approve "
             "write_file, run_code, run_shell, open_app, and screenshot before they execute — "
-            "this happens automatically, just call the tool normally."
+            "this happens automatically, just call the tool normally. Note: run_code with "
+            "language 'python' may be sandboxed (network-none container, no host filesystem "
+            "access) depending on configuration, so use it for self-contained computation; use "
+            "run_shell or run_code 'powershell' for anything that must act on this machine."
         ),
         schema={
             "type": "function",
             "function": {
                 "name": "run_code",
-                "description": "Execute a Python or PowerShell code snippet and return its output. Requires user approval.",
+                "description": "Execute a Python or PowerShell code snippet and return its output. Requires user approval. Python may run sandboxed (no network, no host files) depending on configuration; PowerShell always runs on the host.",
                 "parameters": {
                     "type": "object",
                     "properties": {

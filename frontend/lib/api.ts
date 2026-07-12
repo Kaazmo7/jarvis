@@ -189,6 +189,7 @@ export type SetupStatus = {
   discord: { configured: boolean };
   telegram: { configured: boolean; paired: boolean };
   homeassistant: { configured: boolean };
+  code_sandbox: { enabled: boolean };
   spotify: { credentials: boolean; connected: boolean };
   calendar: { configured: boolean };
   weather: { configured: boolean };

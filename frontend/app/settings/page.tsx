@@ -59,6 +59,7 @@ const HEALTH_ROWS: { name: string; label: string; configured: (s: SetupStatus) =
   { name: "discord", label: "Discord", configured: (s) => s.discord.configured },
   { name: "telegram", label: "Telegram", configured: (s) => s.telegram.configured },
   { name: "homeassistant", label: "Home Assistant", configured: (s) => s.homeassistant.configured },
+  { name: "code_sandbox", label: "Code sandbox (Docker)", configured: (s) => s.code_sandbox.enabled },
 ];
 
 const SECTIONS: SectionDef[] = [
@@ -187,6 +188,12 @@ const SECTIONS: SectionDef[] = [
   {
     title: "Advanced",
     fields: [
+      {
+        name: "code_sandbox",
+        label: "run_code Python sandbox (docker = network-none container, no host access; PowerShell/shell always run on the host)",
+        kind: "select",
+        options: ["off", "docker"],
+      },
       { name: "file_search_root", label: "File search root", kind: "text" },
       { name: "image_gen_model", label: "Image generation model (Hugging Face id)", kind: "text" },
       { name: "task_timeout_seconds", label: "Autonomous task timeout (seconds)", kind: "text" },

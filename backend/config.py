@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     # Secure default.
     taint_tool_restrictions: bool = True
 
+    # Milestone AP — sandbox tier for run_code("python", …). "off" = host
+    # subprocess (behavior byte-identical to before this milestone); "docker" =
+    # a network-none, resource-capped python:3.12-slim container per invocation.
+    # powershell/run_shell always stay on the host — they act on THIS machine.
+    # Approval-gating is unchanged either way (containment, not a gate swap).
+    code_sandbox: str = "off"
+
     # Milestone AF — sleep-time memory consolidation: after this many idle
     # minutes, run fact-dedupe / summary-rewrite / fact-extraction passes.
     # Off by default (the OFF-loop precedent).

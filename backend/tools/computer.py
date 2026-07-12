@@ -1,14 +1,48 @@
 import asyncio
 import base64
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import mss
 import mss.tools
 
+from config import get_settings
+
 TIMEOUT_SECONDS = 30
 _MAX_READ_CHARS = 8000
+
+# Milestone AP — the Docker sandbox tier for run_code("python", …).
+_DOCKER_IMAGE = "python:3.12-slim"
+_DOCKER_MEMORY = "512m"
+_DOCKER_CPUS = "1"
+_DOCKER_MISSING_MSG = (
+    "Code sandbox is set to 'docker' but the 'docker' command wasn't found. Install Docker "
+    "Desktop and make sure it's running, or set CODE_SANDBOX=off in Settings. Sandboxed code "
+    "is never run on the host as a fallback."
+)
+_DOCKER_BROKEN_MSG = (
+    "Code sandbox is set to 'docker' but Docker couldn't run the container (is Docker Desktop "
+    "running?). Start Docker, or set CODE_SANDBOX=off in Settings. The code was NOT run on the host."
+)
+
+# Milestone AP — env hygiene: a child process should inherit only what it needs
+# to run, not the backend's whole environment (which may carry secrets exported
+# into the shell). Keep the Windows essentials; drop everything else.
+_ENV_KEEP = {
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE",
+    "TEMP", "TMP", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+}
+
+
+def _minimal_env() -> dict:
+    """The trimmed environment passed to every child process (host runs and the
+    docker CLI itself). Case-insensitive key match — Windows env keys vary."""
+    return {k: v for k, v in os.environ.items() if k.upper() in _ENV_KEEP}
 
 
 def _format_result(result: subprocess.CompletedProcess) -> str:
@@ -16,15 +50,60 @@ def _format_result(result: subprocess.CompletedProcess) -> str:
     return output.strip() or f"(no output, exit code {result.returncode})"
 
 
+def _docker_python_args(code: str, scratch: str) -> list[str]:
+    """The docker command for one sandboxed python run: no network, no host
+    filesystem beyond a per-invocation scratch dir mounted at /work, and hard
+    memory/CPU caps. Kept as its own function so tests pin the construction."""
+    return [
+        "docker", "run", "--rm",
+        "--network", "none",
+        "--memory", _DOCKER_MEMORY,
+        "--cpus", _DOCKER_CPUS,
+        "-v", f"{scratch}:/work",
+        "-w", "/work",
+        _DOCKER_IMAGE,
+        "python", "-c", code,
+    ]
+
+
+def _run_python_docker(code: str) -> str:
+    scratch = tempfile.mkdtemp(prefix="jarvis-sandbox-")
+    try:
+        result = subprocess.run(
+            _docker_python_args(code, scratch),
+            capture_output=True, text=True, timeout=TIMEOUT_SECONDS, env=_minimal_env(),
+        )
+    except FileNotFoundError:
+        return _DOCKER_MISSING_MSG  # docker binary absent — degrade, never host fallback
+    except subprocess.TimeoutExpired:
+        return f"Timed out after {TIMEOUT_SECONDS}s"
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if result.returncode == 125:
+        # docker's own exit code for "couldn't run the container" (daemon down,
+        # bad image) — distinct from the program's exit code. Degrade, don't
+        # surface a daemon error as if it were the code's output.
+        detail = f"\n{result.stderr.strip()}" if result.stderr and result.stderr.strip() else ""
+        return _DOCKER_BROKEN_MSG + detail
+    return _format_result(result)
+
+
 def _run_code(language: str, code: str) -> str:
     if language == "python":
+        # Milestone AP — sandbox only the "compute something" python path; a
+        # network-none Linux container can't run powershell and can't act on the
+        # host, which is the whole point of the other two.
+        if get_settings().code_sandbox == "docker":
+            return _run_python_docker(code)
         args = [sys.executable, "-c", code]
     elif language == "powershell":
         args = ["powershell", "-Command", code]
     else:
         return f"Unsupported language: {language}. Use 'python' or 'powershell'."
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        result = subprocess.run(
+            args, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, env=_minimal_env()
+        )
     except subprocess.TimeoutExpired:
         return f"Timed out after {TIMEOUT_SECONDS}s"
     return _format_result(result)
@@ -33,7 +112,8 @@ def _run_code(language: str, code: str) -> str:
 def _run_shell(command: str) -> str:
     try:
         result = subprocess.run(
-            ["cmd", "/c", command], capture_output=True, text=True, timeout=TIMEOUT_SECONDS
+            ["cmd", "/c", command], capture_output=True, text=True,
+            timeout=TIMEOUT_SECONDS, env=_minimal_env(),
         )
     except subprocess.TimeoutExpired:
         return f"Timed out after {TIMEOUT_SECONDS}s"

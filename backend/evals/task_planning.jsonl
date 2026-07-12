@@ -1,0 +1,6 @@
+{"prompt": "Check the weather, then create a note summarizing today's forecast.", "expected_tools": ["get_weather", "create_note"]}
+{"prompt": "Search the web for the latest news about local electric vehicle rebates, read the most relevant result, and save a fact about what you found.", "expected_tools": ["web_search", "read_page", "save_fact"]}
+{"prompt": "Get my spending summary and create a reminder to review the budget tomorrow morning.", "expected_tools": ["get_spending_summary", "create_reminder"]}
+{"prompt": "List my open GitHub pull requests and create a note that lists each one.", "expected_tools": ["github_list_prs", "create_note"]}
+{"prompt": "Get the current system stats and save them as a note titled 'machine health'.", "expected_tools": ["get_system_stats", "create_note"]}
+{"prompt": "Find files about 'invoice', read the most relevant document, and create a task to follow up on it.", "expected_tools": ["search_files", "read_document", "create_task"]}

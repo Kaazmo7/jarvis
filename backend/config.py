@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     # at the /device handshake, so changes apply to NEW connections.
     announce_enabled: bool = False
 
+    # Milestone AS — offer the autonomous task loop an update_plan tool (the
+    # TodoWrite pattern: an explicit re-read checklist for multi-step work).
+    # Measure-first — a plan adds rounds/tokens that are free on GPU but may
+    # cost more wall-clock than they buy on CPU; off by default = byte-identical
+    # task behavior. Read per task launch, so no restart is needed.
+    task_planning_enabled: bool = False
+
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""

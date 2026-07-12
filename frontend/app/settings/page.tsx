@@ -197,6 +197,11 @@ const SECTIONS: SectionDef[] = [
       { name: "file_search_root", label: "File search root", kind: "text" },
       { name: "image_gen_model", label: "Image generation model (Hugging Face id)", kind: "text" },
       { name: "task_timeout_seconds", label: "Autonomous task timeout (seconds)", kind: "text" },
+      {
+        name: "task_planning_enabled",
+        label: "Give background tasks a plan/checklist tool (helps multi-step reliability; adds rounds)",
+        kind: "checkbox",
+      },
       { name: "wakeword_threshold", label: "Wake word threshold", kind: "text" },
       { name: "silence_rms_threshold", label: "Silence RMS threshold", kind: "text" },
       { name: "silence_frames_to_stop", label: "Silence frames to stop", kind: "text" },

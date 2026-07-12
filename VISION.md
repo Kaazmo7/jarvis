@@ -1369,6 +1369,23 @@ save a note") produces a task_result showing the checklist worked through; the
 eval harness reports a task-completion delta (the number that decides whether it
 ships on CPU or waits for P).
 
+**Done (2026-07-12)** — built the minimal option. `agent._UPDATE_PLAN_TOOL`
+(NOT a `TOOL_DEFS` entry — kept off interactive chat by construction; appended
+to the task loop's offered tools only when `task_planning_enabled`, run by an
+inline branch like the taint gate, so a plan never touches conversation
+history). `_autonomous_task_loop` holds a task-scoped `plan` list; `_render_plan`
+becomes both the tool result (plan in-context) and, via `_with_plan`, a suffix
+on the task_result. **Measure-first, off by default** (`task_planning_enabled`,
+Settings → Advanced, read per launch) so it's byte-identical to today until P's
+re-baseline decides it. Eval: `evals/task_planning.jsonl` (6 compound goals +
+required-tool sets) + `run_task_planning_evals.py` — runs the real loop off-vs-on
+with `_run_tool` stubbed (sequencing, zero side effects), scores completion as
+`expected_tools ⊆ called`, prints the delta. Deviation from the sketch: no live
+HUD checklist widget — the plan rides the task_result text (HUD/Telegram/devices
+render it free); the live widget is deferred polish on an off-by-default feature.
+The AH seam ("save this plan as a skill") is left uncoupled as specced.
+`tests\test_task_planning.py` (7 model-free tests). Full suite **324 passed**.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

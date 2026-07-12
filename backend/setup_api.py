@@ -87,8 +87,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     "homeassistant_token": _FieldMeta(secret=True),
     # Image generation
     "image_gen_model": _FieldMeta(),
-    # Autonomous tasks
+    # Autonomous tasks — task_planning_enabled is read per task launch, no restart
     "task_timeout_seconds": _FieldMeta(),
+    "task_planning_enabled": _FieldMeta(),
     # Backups — the loop is created (or not) in lifespan, dir read at startup
     "backup_enabled": _FieldMeta(restart_required=True),
     "backup_dir": _FieldMeta(restart_required=True),

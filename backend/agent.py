@@ -441,13 +441,77 @@ async def evaluate_condition(condition: str) -> bool:
 _TASK_MAX_ROUNDS = 20  # autonomous tasks chain many steps; far above chat's _MAX_ROUNDS
 _BACKGROUND_TASKS: set[asyncio.Task] = set()  # strong refs — bare create_task results get GC'd
 
+# Milestone AS — the update_plan tool is deliberately NOT a TOOL_DEFS entry: its
+# state (the checklist) lives on the task loop, and it must never be offered to
+# interactive chat (single turns don't plan). It is defined here and appended to
+# the task loop's offered tools only when task_planning_enabled, and executed by
+# an inline branch in the loop rather than through _run_tool.
+_UPDATE_PLAN_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "update_plan",
+        "description": (
+            "Record or update your step-by-step plan for this task. Call it once near the "
+            "start to lay out the steps, then again to mark steps done as you finish them "
+            "(resend the whole list each time). Skip it for a trivial one- or two-step goal."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "description": "The full ordered list of steps with each one's current status.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "step": {"type": "string", "description": "What this step does"},
+                            "status": {
+                                "type": "string",
+                                "enum": ["pending", "in_progress", "done"],
+                            },
+                        },
+                        "required": ["step", "status"],
+                    },
+                },
+            },
+            "required": ["steps"],
+        },
+    },
+}
+_PLAN_MARKS = {"pending": "[ ]", "in_progress": "[~]", "done": "[x]"}
 
-async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
+
+def _render_plan(plan: list[dict]) -> str:
+    """The checklist as text — one `[x] step` line per item. Used both as the
+    update_plan tool result (so the current plan sits in the loop's context) and
+    appended to the task_result so the user sees the steps that were worked."""
+    return "\n".join(
+        f"{_PLAN_MARKS.get(item.get('status'), '[ ]')} {item.get('step', '')}" for item in plan
+    )
+
+
+def _with_plan(report: str, plan: list[dict]) -> str:
+    """Append the worked checklist to a task report. No-op when no plan was
+    recorded, so a planning-off run is byte-identical."""
+    if not plan:
+        return report
+    return f"{report}\n\nPlan:\n{_render_plan(plan)}"
+
+
+async def _autonomous_task_loop(
+    goal: str, settings: Settings, trace: list[str] | None = None
+) -> str:
     """Phase 40 — sub-agent loop for run_task. Task-scoped message list (never
     saved to conversation history); ungated tools only, and any gated call the
     model hallucinates anyway is refused, never executed (same guard as
     evaluate_condition). generate_image is also excluded — its base64 return
-    would flood this loop's context and task results are text-only."""
+    would flood this loop's context and task results are text-only.
+
+    Milestone AS: when task_planning_enabled, the loop also offers update_plan
+    (the TodoWrite pattern) — the model records a checklist and marks steps done,
+    which the eval harness measures for a completion delta. `trace`, when given,
+    collects every tool name called (the eval's completion signal — production
+    passes nothing)."""
     excluded = _APPROVAL_REQUIRED | {"generate_image"}
     offered = [t for t in _TOOLS if t["function"]["name"] not in excluded]
     system = await _build_system_prompt("main")
@@ -456,6 +520,14 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
         "calling tools as needed. When all steps are complete, output a concise summary of what "
         "you did and the results. Do not ask follow-up questions."
     )
+    planning = settings.task_planning_enabled
+    if planning:
+        offered = offered + [_UPDATE_PLAN_TOOL]
+        system += (
+            "\n\nFor a goal with several steps, call update_plan first to lay out the steps, "
+            "then call it again to mark each step done as you finish it (resend the whole list "
+            "each time). Skip it for a trivial one- or two-step goal."
+        )
     messages: list = [
         {"role": "system", "content": system},
         {"role": "user", "content": goal},
@@ -466,17 +538,23 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
     tainted = False  # Milestone AI — task-scoped, like the message list
+    plan: list[dict] = []  # Milestone AS — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
         touch_activity()  # a running background task counts as activity (Milestone AF)
         response = await llm.acomplete(kwargs, "task")
         msg = response.choices[0].message
         if not msg.tool_calls:
-            return msg.content or "The task finished without producing a report."
+            return _with_plan(msg.content or "The task finished without producing a report.", plan)
         messages.append(msg)
         for tc in msg.tool_calls:
             name = tc.function.name
             args = json.loads(tc.function.arguments)
-            if name in excluded:
+            if trace is not None:
+                trace.append(name)
+            if planning and name == "update_plan":
+                plan = args.get("steps") or []
+                result = "Plan recorded:\n" + _render_plan(plan) if plan else "Plan cleared."
+            elif name in excluded:
                 result = f"{name} is not available in autonomous background tasks."
             elif tainted and name in _TAINT_GATED and get_settings().taint_tool_restrictions:
                 # Milestone AI — a background task can't pause for approval, so
@@ -493,7 +571,7 @@ async def _autonomous_task_loop(goal: str, settings: Settings) -> str:
                 if name in _UNTRUSTED_SOURCES:
                     tainted = True
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
-    return "I ran out of steps before completing the task."
+    return _with_plan("I ran out of steps before completing the task.", plan)
 
 
 async def _run_autonomous_task(goal: str, running_id: int | None = None) -> None:

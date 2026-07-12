@@ -73,3 +73,4 @@
 | 61 | Contained code execution — `CODE_SANDBOX=docker` tier for run_code python (network-none container) | Done — VISION.md Milestone AP; off by default, minimal child env always, powershell/run_shell stay host |
 | 62 | Update path for the installed app — version stamping, manifest check + notify, in-place NSIS upgrade | Planned (low priority) — VISION.md Milestone AQ |
 | 63 | Secrets at rest — DPAPI keyring for secret-classed `.env` fields, sentinel + fallback reads | Planned (optional) — VISION.md Milestone AR |
+| 64 | Agent self-planning — `update_plan` checklist tool for the run_task loop (the TodoWrite pattern) | Done — VISION.md Milestone AS; measure-first, `task_planning_enabled` off by default, `python evals/run_task_planning_evals.py` for the off/on delta |

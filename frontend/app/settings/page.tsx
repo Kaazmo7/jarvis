@@ -171,6 +171,17 @@ const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    title: "Semantic memory",
+    fields: [
+      {
+        name: "semantic_memory_enabled",
+        label: "Recall notes, facts and read documents by meaning (needs the embedding model pulled; restart to backfill existing ones)",
+        kind: "checkbox",
+      },
+      { name: "embedding_model", label: "Embedding model (Ollama, e.g. nomic-embed-text)", kind: "text" },
+    ],
+  },
+  {
     title: "Backups",
     fields: [
       { name: "backup_enabled", label: "Scheduled DB backups (on startup + daily)", kind: "checkbox" },

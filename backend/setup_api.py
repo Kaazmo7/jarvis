@@ -62,6 +62,10 @@ _FIELDS: dict[str, _FieldMeta] = {
     "ollama_base_url": _FieldMeta(),
     "ollama_model": _FieldMeta(),
     "ollama_vision_model": _FieldMeta(),
+    # Milestone AB — semantic memory: enabling backfills at startup (restart);
+    # embedding_model is pulled through the Ollama installer like the others
+    "semantic_memory_enabled": _FieldMeta(restart_required=True),
+    "embedding_model": _FieldMeta(),
     # Email
     "gmail_email": _FieldMeta(),
     "gmail_app_password": _FieldMeta(secret=True),
@@ -462,6 +466,7 @@ async def _run_voice_check(job: str) -> None:
 _RUNNERS = {
     "ollama_model": _install_ollama_model,
     "ollama_vision_model": _install_ollama_model,
+    "embedding_model": _install_ollama_model,  # Milestone AB — pull nomic-embed-text
     "playwright_chromium": _install_playwright,
     "piper_voice": _install_piper,
     "kokoro_model": _install_kokoro,

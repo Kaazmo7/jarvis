@@ -746,6 +746,24 @@ service.
 **Verify:** ask about a document's content using words that don't appear in it
 verbatim → correct file found; keyword search still works unchanged.
 
+**Done (2026-07-12)** — built on CPU (nomic-embed-text runs acceptably;
+pulled-and-smoked live on this machine). **One deliberate deviation from the
+sketch: no sqlite-vec.** At single-user scale (notes/facts/docs = hundreds of
+vectors) a numpy brute-force cosine is ~1ms, so a native ANN extension — and its
+PyInstaller-bundle babysitting — buys nothing; `backend/embeddings.py`
+(litellm/Ollama `aembedding` + cosine `rank`) + `backend/semantic.py` store
+vectors as float32 BLOBs in a `semantic_memory` table keyed `(kind, ref)` in the
+one SQLite file (Milestone I backups still cover it). Notes and facts index on
+write (guarded hooks in memory.py), documents index on `read_document`, and a
+`recall_memory` core tool searches all three by meaning. `SEMANTIC_MEMORY_ENABLED`
+(off by default — needs the model pulled; enabling backfills existing notes/facts
+at startup, idempotently). Everything degrades to a no-op when the flag is off or
+the model is missing, so keyword search is unchanged. `embedding_model` is pulled
+through the existing Ollama installer. `tests\test_semantic.py` (11 model-free
+tests over a fake embedder). **Deferred (noted): hybridizing `search_files`**
+(the keyword path is untouched) and scene-memory indexing (waits on D). This also
+unblocks D's "where did I leave my keys?" — revisit D's priority now.
+
 ### AC — Onboarding overhaul (added 2026-07-10, user request)
 Phase 41's wizard covers config editing; this makes first-run (and adding any
 integration later) guided, validated, and confidence-inspiring instead of

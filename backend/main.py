@@ -249,6 +249,15 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 print(f"WARNING: Could not ensure Jarvis calendar: {e}")
 
+    # Milestone AB — catch up the vector store on any notes/facts saved while
+    # semantic memory was off (idempotent; skips already-indexed refs).
+    if settings.semantic_memory_enabled:
+        import semantic
+
+        indexed = await semantic.backfill()
+        if indexed:
+            print(f"Semantic memory: backfilled {indexed} note(s)/fact(s).")
+
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
     events.reset()

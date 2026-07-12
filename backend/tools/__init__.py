@@ -1,6 +1,7 @@
 from typing import Callable
 
 from schedules import schedule_task
+from semantic import recall_memory
 from skills import list_skills, read_skill, write_skill
 from tools.browser import read_page
 from tools.browser_automation import (
@@ -38,6 +39,7 @@ TOOLS: dict[str, Callable] = {
     "list_skills": list_skills,
     "read_skill": read_skill,
     "write_skill": write_skill,
+    "recall_memory": recall_memory,
     "search_files": search_files,
     "read_document": read_document,
     "browser_navigate": browser_navigate,

@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     # at the /device handshake, so changes apply to NEW connections.
     announce_enabled: bool = False
 
+    # Milestone AB — semantic memory: embed notes/facts/read documents with a
+    # local Ollama model and recall them by meaning, not keywords. Off by default
+    # (needs the embedding model pulled); enabling backfills existing notes/facts.
+    semantic_memory_enabled: bool = False
+    embedding_model: str = "nomic-embed-text"
+
     # Milestone AR — store secret-classed .env values in the OS credential store
     # (DPAPI via keyring), leaving a `keyring:<KEY>` sentinel in .env. Off by
     # default = plaintext .env exactly as today. A one-time startup migration

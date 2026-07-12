@@ -10,6 +10,22 @@ def _db_path() -> Path:
     return Path(__file__).parent / get_settings().db_path
 
 
+async def _semantic_index(kind: str, ref: str, text: str) -> None:
+    """Milestone AB — keep the vector store in sync with a note/fact write. Flag-
+    guarded here so the off path imports nothing and stays byte-identical."""
+    if get_settings().semantic_memory_enabled:
+        import semantic
+
+        await semantic.index(kind, ref, text)
+
+
+async def _semantic_drop(kind: str, ref: str) -> None:
+    if get_settings().semantic_memory_enabled:
+        import semantic
+
+        await semantic.drop(kind, ref)
+
+
 _MEMORY_MD_PATH = Path(__file__).parent / "memory.md"
 
 # Milestone I — scheduled DB backups.
@@ -195,6 +211,16 @@ async def init_db() -> None:
                 origin      TEXT NOT NULL DEFAULT 'chat',   -- chat | schedule
                 started_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+            -- Milestone AB — semantic memory: one float32-BLOB embedding per
+            -- note/fact/document, keyed by (kind, ref) so re-indexing upserts.
+            CREATE TABLE IF NOT EXISTS semantic_memory (
+                kind        TEXT NOT NULL,                  -- note | fact | document
+                ref         TEXT NOT NULL,                  -- title | key | path
+                text        TEXT NOT NULL,
+                vector      BLOB NOT NULL,
+                updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (kind, ref)
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -253,12 +279,14 @@ async def save_fact(key: str, value: str) -> None:
             (key, value),
         )
         await db.commit()
+    await _semantic_index("fact", key, f"{key}: {value}")
 
 
 async def forget_fact(key: str) -> None:
     async with aiosqlite.connect(_db_path()) as db:
         await db.execute("DELETE FROM facts WHERE key = ?", (key,))
         await db.commit()
+    await _semantic_drop("fact", key)
 
 
 async def get_facts() -> dict[str, str]:
@@ -418,6 +446,7 @@ async def create_note(title: str, body: str = "") -> None:
             (title, body),
         )
         await db.commit()
+    await _semantic_index("note", title, f"{title}\n{body}")
 
 
 async def list_notes() -> list[dict]:
@@ -438,7 +467,9 @@ async def delete_note(title: str) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM notes WHERE title = ?", (title,))
         await db.commit()
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+    await _semantic_drop("note", title)
+    return deleted
 
 
 async def create_contact(

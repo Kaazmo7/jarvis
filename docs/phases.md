@@ -56,7 +56,7 @@
 | 44 | Voice timers — set_timer/cancel_timer/list_timers, chime via `speak`, countdown pill | Done — VISION.md Milestone Y |
 | 45 | Recurring scheduled tasks — cron-style schedules that launch `run_task` prompts | Done — VISION.md Milestone Z |
 | 46 | MCP client — map external MCP servers' tools into the registry | Planned (GPU-gated, after Milestone P) — VISION.md Milestone AA |
-| 47 | Semantic memory — local embeddings (Ollama + sqlite-vec) over notes/docs/scenes | Planned (after Milestone P) — VISION.md Milestone AB |
+| 47 | Semantic memory — local Ollama embeddings over notes/facts/documents, brute-force cosine recall | Done — VISION.md Milestone AB; `backend/semantic.py` + `embeddings.py`, `recall_memory` tool, `SEMANTIC_MEMORY_ENABLED` off by default (no sqlite-vec — numpy cosine at single-user scale) |
 | 48 | Onboarding overhaul — guided brain choice with live validation, per-integration Test buttons, Telegram pairing, voice check, security step, setup health panel | Done — VISION.md Milestone AC |
 | 49 | One-file setup.exe — OpenClaw-style install→deps→autostart→wizard path; absorbs the V-item2 installer rebuild; depends on AC | Done — VISION.md Milestone AD; `desktop/build-installer.ps1`, torch excluded by default |
 | 50 | Ollama efficiency quick wins — `keep_alive` + cache-stable system-prompt ordering | Done — VISION.md Milestone AE |

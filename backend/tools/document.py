@@ -89,4 +89,13 @@ async def search_files(query: str, directory: str | None = None) -> str:
 
 
 async def read_document(path: str) -> str:
-    return await asyncio.to_thread(_read_document_sync, path)
+    text = await asyncio.to_thread(_read_document_sync, path)
+    # Milestone AB — index what we read so it's later recallable by meaning.
+    # Flag-guarded so the off path is unchanged; index() itself no-ops on failure.
+    from config import get_settings
+
+    if get_settings().semantic_memory_enabled and not text.startswith(("File not found", "Not a file")):
+        import semantic
+
+        await semantic.index("document", path, text)
+    return text

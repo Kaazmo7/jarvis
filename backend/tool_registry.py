@@ -519,6 +519,33 @@ TOOL_DEFS: dict[str, ToolDef] = {
             },
         },
     ),
+    "recall_memory": ToolDef(
+        group="core",
+        usage=(
+            "When the user asks about something they told you before, saved, or read — "
+            "especially phrased differently than they'd have written it — call recall_memory "
+            "to search notes, facts, and read documents by meaning. Returns nothing useful "
+            "when semantic memory is off; fall back to keyword tools then."
+        ),
+        schema={
+            "type": "function",
+            "function": {
+                "name": "recall_memory",
+                "description": (
+                    "Semantic search over the user's saved notes, remembered facts, and "
+                    "previously read documents — finds relevant items even when the wording "
+                    "differs from what was stored."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "What to recall, in natural language"},
+                    },
+                    "required": ["query"],
+                },
+            },
+        },
+    ),
     "read_skill": ToolDef(
         group="core",
         usage=(

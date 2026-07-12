@@ -43,6 +43,8 @@ Two new tools in `tools/document.py`, registered in `tools/__init__.py`, dispatc
 
 **No new test file**: per Phase 14's convention, `tools/` filesystem implementations are out of automated pytest scope. Direct verification was done via throwaway script; 39/39 existing tests pass.
 
+**Milestone AB adds a semantic complement:** `read_document` also indexes what it read into the vector store (when `SEMANTIC_MEMORY_ENABLED`), and a `recall_memory(query)` core tool searches notes/facts/read-documents by meaning. The keyword `search_files` path above is untouched. See docs/memory.md "Semantic memory".
+
 ## Browser automation (Phase 24)
 
 `tools/browser_automation.py` — 6 tools over a persistent Playwright session, approval-gated (all except `browser_close`).

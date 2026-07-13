@@ -33,6 +33,15 @@ const CLAUDE_MODELS = [
 
 // Where each cloud provider hands out API keys — shown inline in the Brain step
 // so the key field isn't a "paste something here, good luck" dead end.
+// Human-readable provider names for the dropdown — "claude" etc. mean nothing
+// to a non-technical first-time user.
+const PROVIDER_LABEL: Record<string, string> = {
+  claude: "Claude (recommended)",
+  openai: "OpenAI (ChatGPT)",
+  gemini: "Google Gemini",
+  ollama: "Ollama — local, on this PC",
+};
+
 const PROVIDER_KEY_HELP: Record<string, { label: string; url: string }> = {
   claude: { label: "console.anthropic.com → API keys", url: "https://console.anthropic.com/settings/keys" },
   openai: { label: "platform.openai.com → API keys", url: "https://platform.openai.com/api-keys" },
@@ -398,9 +407,22 @@ export default function SetupWizard() {
           {step === 1 && (
             <>
               <p className="text-xs text-cyan-200/80 leading-relaxed">
-                Pick the brain Jarvis thinks with. Ollama is fully local and needs no
-                key; cloud providers need an API key. Test runs one live round-trip so
-                you see it working before moving on.
+                Jarvis needs a “brain” — the AI it thinks with. Two ways to go:
+              </p>
+              <ul className="text-xs text-cyan-200/70 leading-relaxed space-y-1 list-none pl-0">
+                <li>
+                  <span className="text-cyan-400">Easiest —</span> a cloud brain (Claude, OpenAI, or
+                  Gemini): paste an API key and it works instantly. Costs a small amount per use.
+                </li>
+                <li>
+                  <span className="text-cyan-400">Private &amp; free —</span> Ollama runs entirely on
+                  this computer: no key, no per-use cost, but it needs a fairly powerful PC and a
+                  large one-time download.
+                </li>
+              </ul>
+              <p className="text-[10px] text-cyan-700">
+                Not sure? Pick Claude — it’s the simplest to get working. “Save &amp; test brain”
+                proves it works before you continue.
               </p>
               <label className="block space-y-1">
                 <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Provider</span>
@@ -410,7 +432,7 @@ export default function SetupWizard() {
                   className={INPUT_CLASS}
                 >
                   {["claude", "openai", "gemini", "ollama"].map((o) => (
-                    <option key={o} value={o} className="bg-slate-900">{o}</option>
+                    <option key={o} value={o} className="bg-slate-900">{PROVIDER_LABEL[o] ?? o}</option>
                   ))}
                 </select>
               </label>

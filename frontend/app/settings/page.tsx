@@ -17,6 +17,7 @@ import {
   getLlmMetrics,
   getInstallStatus,
   getSetupConfig,
+  getDiagnostics,
   getSetupStatus,
   listDevices,
   listSchedules,
@@ -288,6 +289,18 @@ export default function SettingsPage() {
   const [twofaBusy, setTwofaBusy] = useState(false);
   const [twofaNote, setTwofaNote] = useState("");
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopyDiagnostics() {
+    if (!token) return;
+    try {
+      await navigator.clipboard.writeText(await getDiagnostics(token));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Couldn't copy diagnostics");
+    }
+  }
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -981,8 +994,26 @@ export default function SettingsPage() {
         {/* Setup health (Milestone AC) */}
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Setup health</h2>
+          {/* Plain-words "is Jarvis OK?" + a one-click dump to report problems */}
+          <div className="flex items-center justify-between gap-3 rounded-sm border border-cyan-900/40 px-3 py-2.5">
+            <span className="text-xs">
+              {!status ? (
+                <span className="text-cyan-700">Checking status…</span>
+              ) : (status.llm.provider === "ollama"
+                  ? status.ollama.reachable && status.ollama.chat_model_pulled
+                  : status.llm.credentials) ? (
+                <span className="text-cyan-300">✓ Jarvis is ready.</span>
+              ) : (
+                <span className="text-amber-300">⚠ No AI brain set up yet — configure one in the LLM section above.</span>
+              )}
+            </span>
+            <button onClick={handleCopyDiagnostics} className={BUTTON_CLASS}>
+              {copied ? "Copied!" : "Copy diagnostics"}
+            </button>
+          </div>
           <p className="text-[10px] text-cyan-700">
             Each Test makes one real call to the integration and reports the actual error.
+            “Copy diagnostics” grabs version + recent logs to paste when reporting a problem.
           </p>
           <div className="space-y-2">
             {HEALTH_ROWS.map((row) => {

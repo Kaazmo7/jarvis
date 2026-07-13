@@ -10,6 +10,32 @@ import JarvisOrb from "@/app/components/JarvisOrb";
 const DEVICE_RECONNECT_MS = 5000;
 const DEFAULT_IMAGE_PROMPT = "What's in this image?";
 
+// Shown calmly instead of a scary "backend down" when a request can't reach the
+// server — the device socket auto-reconnects, so it usually is a blip.
+const CONN_ERROR = "Couldn't reach Jarvis just now — it may be reconnecting. Give it a moment and try again.";
+
+// Empty-state prompt chips: teach a brand-new user what to even say. Chosen to
+// work without any integration configured (reminders, weather, tasks, timers,
+// web, and a meta "what can you do").
+const SUGGESTIONS = [
+  "What can you help me with?",
+  "Remind me to take a break in 30 minutes",
+  "What's the weather today?",
+  "Add 'try Jarvis voice' to my tasks",
+  "Set a 5 minute timer",
+  "Search the web for today's news",
+];
+
+// The "?" help panel — capabilities by category with tap-to-try examples.
+const HELP_CATEGORIES: { title: string; examples: string[] }[] = [
+  { title: "Reminders & timers", examples: ["Remind me to call Mom at 6pm", "Set a 10 minute timer"] },
+  { title: "Tasks & notes", examples: ["Add 'pay rent' to my tasks", "Take a note about the weekend plan"] },
+  { title: "Calendar", examples: ["What's on my calendar today?", "Schedule lunch Friday at noon"] },
+  { title: "Email", examples: ["Summarize my unread emails", "Draft a reply to the last email"] },
+  { title: "Web & weather", examples: ["What's the weather this weekend?", "Search the web for the news"] },
+  { title: "Music", examples: ["Play some jazz", "Pause the music"] },
+];
+
 type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
 // via: which channel the approval arrived on, and therefore where the answer
 // goes — "device" answers over the /device socket, "http" via POST /chat/approve.
@@ -95,6 +121,9 @@ export default function ChatPage() {
   // Milestone AQ — "update available" banner, fed by /health's update object
   const [update, setUpdate] = useState<HealthInfo["update"] | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  // Device-socket connection state — drives the calm "connecting" banner.
+  const [connected, setConnected] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
     if (timers.length === 0) return;
@@ -244,7 +273,10 @@ export default function ChatPage() {
       ws = new WebSocket(`${apiBase().replace(/^http/, "ws")}/device?token=${token}`);
       // Capabilities are declared once up front — the always-listen toggle
       // just starts/stops streaming mic frames into this same socket.
-      ws.onopen = () => ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
+      ws.onopen = () => {
+        setConnected(true);
+        ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
+      };
       ws.onmessage = (e) => {
         try {
           handleDeviceMessage(JSON.parse(e.data) as DeviceMessage);
@@ -257,6 +289,7 @@ export default function ChatPage() {
       // queue resets so a stale reply's speak_done can't send a spurious
       // playback_done to the next connection.
       ws.onclose = () => {
+        setConnected(false);
         deviceWsRef.current = null;
         speakQueue.reset();
         if (!stopped) retryTimer = window.setTimeout(connect, DEVICE_RECONNECT_MS);
@@ -333,7 +366,7 @@ export default function ChatPage() {
         } else if (event.type === "error") {
           setMessages((prev) => {
             const next = [...prev];
-            next[next.length - 1] = { ...next[next.length - 1], text: "Error — is the backend running?" };
+            next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
             return next;
           });
         }
@@ -341,7 +374,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => {
         const next = [...prev];
-        next[next.length - 1] = { ...next[next.length - 1], text: "Error — is the backend running?" };
+        next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
         return next;
       });
     } finally {
@@ -377,7 +410,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: "Error — is the backend running?", time: Date.now() },
+        { role: "jarvis", text: CONN_ERROR, time: Date.now() },
       ]);
     } finally {
       setLoading(false);
@@ -402,7 +435,7 @@ export default function ChatPage() {
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: "jarvis", text: "Error — is the backend running?", time: Date.now() },
+        { role: "jarvis", text: CONN_ERROR, time: Date.now() },
       ]);
     } finally {
       setLoading(false);
@@ -436,7 +469,7 @@ export default function ChatPage() {
         } catch {
           setMessages((prev) => [
             ...prev,
-            { role: "jarvis", text: "Error transcribing audio — is the backend running?", time: Date.now() },
+            { role: "jarvis", text: "Couldn't process the audio just now — Jarvis may be reconnecting. Try again in a moment.", time: Date.now() },
           ]);
         } finally {
           setLoading(false);
@@ -577,6 +610,13 @@ export default function ChatPage() {
       <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3 shrink-0">
         <span className="font-orbitron holo-chroma holo-glitch text-base tracking-widest text-cyan-400">JARVIS</span>
         <div className="flex items-center gap-4">
+          <button
+            onClick={() => setShowHelp(true)}
+            title="What can Jarvis do?"
+            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide cursor-pointer"
+          >
+            ? help
+          </button>
           <Link
             href="/settings"
             className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide"
@@ -621,6 +661,13 @@ export default function ChatPage() {
         </div>
       )}
 
+      {/* Milestone AC follow-up — calm connection status instead of scary errors */}
+      {!connected && (
+        <div className="mx-4 mt-2 px-3 py-1.5 rounded-sm border border-amber-900/50 bg-amber-950/20 text-[11px] text-amber-300/90 flex items-center gap-2 shrink-0">
+          <span className="hud-blink">⟳</span> Connecting to Jarvis…
+        </div>
+      )}
+
       {/* Main — hologram centered behind the messages */}
       <div className="flex-1 relative overflow-hidden">
 
@@ -634,9 +681,29 @@ export default function ChatPage() {
 
         <div className="relative h-full overflow-y-auto px-4 py-4 space-y-3">
           {messages.length === 0 && (
-            <p className="text-center text-cyan-800 text-sm mt-20 uppercase tracking-[0.25em]">
-              Awaiting input, sir.<span className="hud-blink text-cyan-500">▌</span>
-            </p>
+            <div className="mt-16 flex flex-col items-center gap-4">
+              <p className="text-center text-cyan-800 text-sm uppercase tracking-[0.25em]">
+                Awaiting input, sir.<span className="hud-blink text-cyan-500">▌</span>
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 max-w-md">
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => sendUserMessage(s)}
+                    disabled={loading || !!pendingApproval}
+                    className="text-[11px] text-cyan-300 bg-cyan-950/40 border border-cyan-900/50 rounded-full px-3 py-1.5 hover:bg-cyan-900/40 hover:text-cyan-100 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setShowHelp(true)}
+                className="text-[10px] text-cyan-700 hover:text-cyan-400 underline uppercase tracking-wider cursor-pointer"
+              >
+                see everything Jarvis can do
+              </button>
+            </div>
           )}
           {messages.map((msg, i) => {
             // Streaming placeholder — don't render an empty holo panel before the first token.
@@ -848,6 +915,53 @@ export default function ChatPage() {
           <SendIcon />
         </button>
       </form>
+
+      {/* "What can Jarvis do?" panel — capability discovery for new users */}
+      {showHelp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setShowHelp(false)}
+        >
+          <div
+            className="holo-panel holo-brackets max-w-lg w-full max-h-[80vh] overflow-y-auto p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-orbitron text-cyan-400 tracking-widest text-sm">WHAT JARVIS CAN DO</h2>
+              <button
+                onClick={() => setShowHelp(false)}
+                aria-label="Close"
+                className="text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-cyan-700">Tap an example to try it — or just talk to Jarvis naturally.</p>
+            <div className="space-y-3">
+              {HELP_CATEGORIES.map((cat) => (
+                <div key={cat.title} className="space-y-1.5">
+                  <p className="text-[10px] text-cyan-500 uppercase tracking-wider">{cat.title}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {cat.examples.map((ex) => (
+                      <button
+                        key={ex}
+                        onClick={() => { setShowHelp(false); sendUserMessage(ex); }}
+                        disabled={loading || !!pendingApproval}
+                        className="text-[11px] text-cyan-200 bg-cyan-950/40 border border-cyan-900/50 rounded-sm px-2 py-1 hover:bg-cyan-900/40 transition-colors cursor-pointer disabled:opacity-40"
+                      >
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-cyan-800">
+              Also: voice (say “hey jarvis” once voice is set up), image questions (attach a photo), and more in Settings.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

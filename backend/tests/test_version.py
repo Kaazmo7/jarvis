@@ -35,3 +35,16 @@ def test_health_carries_version():
         body = client.get("/health").json()
     assert body["status"] == "ok"
     assert "version" in body and "build_date" in body  # dev run -> version "dev"
+
+
+def test_diagnostics_requires_auth_and_carries_no_secrets():
+    from auth import create_access_token
+    from config import get_settings
+
+    with TestClient(main.app) as client:
+        assert client.get("/diagnostics").status_code == 401
+        headers = {"Authorization": f"Bearer {create_access_token(get_settings())}"}
+        body = client.get("/diagnostics", headers=headers).json()
+    assert "Jarvis" in body["text"] and "Brain:" in body["text"]
+    # the dump is for pasting into a bug report — must never include secrets
+    assert "JWT_SECRET" not in body["text"] and get_settings().jwt_secret not in body["text"]

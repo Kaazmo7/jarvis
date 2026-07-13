@@ -225,6 +225,11 @@ export async function getSetupStatus(token: string): Promise<SetupStatus> {
   return (await getAuthed("/setup/status", token)).json();
 }
 
+// Copy-pasteable troubleshooting dump (version, platform, brain, log tail).
+export async function getDiagnostics(token: string): Promise<string> {
+  return (await getAuthed("/diagnostics", token)).json().then((d) => d.text as string);
+}
+
 export type HealthInfo = {
   status: string;
   version: string;

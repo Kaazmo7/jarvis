@@ -392,6 +392,42 @@ async def me(username: Annotated[str, Depends(get_current_user)]):
     return {"username": username}
 
 
+@app.get("/diagnostics")
+async def diagnostics(user: Annotated[str, Depends(get_current_user)]) -> dict:
+    """Copy-pasteable status dump for troubleshooting — version, platform, brain,
+    update status, and the tail of the supervisor log. Backs the Settings "Copy
+    diagnostics" button so a user can report a problem without a helper present.
+    Deliberately carries no secrets (keys/tokens are never included)."""
+    import platform as _platform
+
+    from supervisor import _LOG_FILE
+
+    settings = get_settings()
+    ver = version.get_version()
+    upd = update_check.get_status()
+    brain = settings.llm_provider
+    if settings.llm_provider == "ollama":
+        brain += f" / {settings.ollama_model}"
+    elif settings.llm_provider == "claude":
+        brain += f" / {settings.anthropic_model}"
+
+    lines = [
+        f"Jarvis {ver['version']}" + (f" (build {ver['build_date']})" if ver["build_date"] else " (dev build)"),
+        f"OS: {_platform.platform()}",
+        f"Python: {_platform.python_version()}",
+        f"Brain: {brain}",
+        "Update: " + (f"{upd['latest']} available" if upd["available"] else "up to date / not checked"),
+        "",
+        "--- supervisor log (recent) ---",
+    ]
+    try:
+        log_lines = _LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines.extend(log_lines[-30:] or ["(log is empty)"])
+    except OSError:
+        lines.append("(no supervisor log found — running without the supervisor)")
+    return {"text": "\n".join(lines)}
+
+
 @app.websocket("/device")
 async def device_ws(websocket: WebSocket):
     """Milestone B — the device protocol socket (see device.py for the wire

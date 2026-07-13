@@ -1315,6 +1315,22 @@ no such file and reports `{"version": "dev", "build_date": null}`. Surfaced on
 `tests\test_version.py` (4 tests: dev default, bundled read, malformed fallback,
 /health carries it).
 
+**Step 2 done (2026-07-13)** — the update *check* (steps 3's full electron-updater
+stays deferred). A second machine now exists (a tester's install), so the check
+shipped. `backend/update_check.py`: `compare_versions()` (newer/equal/older/
+malformed, zero-padded) + a daily `run()` loop (always created; no-op when
+disabled or on a `"dev"` build) that fetches a public manifest and records an
+"update available" notice surfaced on `/health` (additive `update` object) and in
+the Settings header as a download link. Check-and-notify only — the NSIS oneClick
+installer does the in-place upgrade, `JARVIS_HOME` keeps `.env`/DB safe. Config:
+`UPDATE_CHECK_ENABLED` (on) + `UPDATE_MANIFEST_URL`
+(`https://m4tthew.org/jarvis/latest.json`, hosted at `m4tthew.org/public/jarvis/
+latest.json`). Chosen hosting: manifest on m4tthew.org Pages (public, secret-free),
+installer as a GitHub Release on the private repo (collaborators download
+in-browser) — see `docs/ops.md` "Shipping an update". `tests\test_update_check.py`
+(11 compare cases + 6 check_once/health tests). Release ops (cut the v1.0.0
+baseline release, deploy the manifest) are the outward steps done at ship time.
+
 ### AR — Secrets at rest (DPAPI via keyring, optional hardening)
 `.env` holds every secret in plaintext (JWT secret, API keys, bot tokens).
 Industry practice is the OS credential store — on Windows, DPAPI through the

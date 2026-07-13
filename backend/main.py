@@ -28,6 +28,7 @@ import schedules
 import secrets_store
 import sleep_memory
 import telegram
+import update_check
 import version
 import voice
 import webhooks
@@ -290,12 +291,14 @@ async def lifespan(app: FastAPI):
     )
     # Milestone Z — recurring scheduled tasks; always on (no rows = no work)
     app.state.schedules_loop = asyncio.create_task(schedules.run())
+    # Milestone AQ — daily update check; always created, no-op when disabled/dev
+    app.state.update_check = asyncio.create_task(update_check.run())
 
     yield
 
     monitors = [
         app.state.screen_monitor, app.state.system_monitor, app.state.events_loop,
-        app.state.schedules_loop,
+        app.state.schedules_loop, app.state.update_check,
     ]
     if app.state.briefing_scheduler is not None:
         monitors.append(app.state.briefing_scheduler)
@@ -381,7 +384,7 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", **version.get_version()}
+    return {"status": "ok", **version.get_version(), "update": update_check.get_status()}
 
 
 @app.get("/me")

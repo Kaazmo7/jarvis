@@ -114,6 +114,13 @@ class Settings(BaseSettings):
     # task behavior. Read per task launch, so no restart is needed.
     task_planning_enabled: bool = False
 
+    # Milestone AQ (step 2) — update check for the installed app. A daily backend
+    # tick fetches this public manifest and notifies when it names a newer build;
+    # check-and-notify only (the NSIS installer does the in-place upgrade). Dev
+    # builds never check. Read per tick, so a toggle needs no restart.
+    update_check_enabled: bool = True
+    update_manifest_url: str = "https://m4tthew.org/jarvis/latest.json"
+
     # LLM
     llm_provider: str = "claude"
     anthropic_api_key: str = ""

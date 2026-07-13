@@ -614,6 +614,16 @@ export default function SettingsPage() {
                   : `v${health.version}${health.build_date ? ` · ${health.build_date}` : ""}`}
               </span>
             )}
+            {health?.update?.available && (
+              <a
+                href={health.update.url || undefined}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-3 text-[10px] tracking-normal text-cyan-300 normal-case underline hover:text-cyan-200"
+              >
+                update available: v{health.update.latest} →
+              </a>
+            )}
           </span>
           <Link
             href="/"

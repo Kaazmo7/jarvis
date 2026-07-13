@@ -225,7 +225,12 @@ export async function getSetupStatus(token: string): Promise<SetupStatus> {
   return (await getAuthed("/setup/status", token)).json();
 }
 
-export type HealthInfo = { status: string; version: string; build_date: string | null };
+export type HealthInfo = {
+  status: string;
+  version: string;
+  build_date: string | null;
+  update?: { available: boolean; latest: string | null; url: string | null };
+};
 
 // Milestone AQ — /health is unauthenticated (it also carries the stamped build).
 export async function getHealth(): Promise<HealthInfo> {

@@ -98,6 +98,9 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Autonomous tasks — task_planning_enabled is read per task launch, no restart
     "task_timeout_seconds": _FieldMeta(),
     "task_planning_enabled": _FieldMeta(),
+    # Milestone AQ — update check; both read per loop tick, no restart
+    "update_check_enabled": _FieldMeta(),
+    "update_manifest_url": _FieldMeta(),
     # Backups — the loop is created (or not) in lifespan, dir read at startup
     "backup_enabled": _FieldMeta(restart_required=True),
     "backup_dir": _FieldMeta(restart_required=True),

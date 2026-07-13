@@ -108,28 +108,14 @@ serving — a wedged one looks identical. Always check `/health`.
 ## Shipping an update to an installed machine (Milestone AQ)
 
 An installed build can't update itself, but it *notices* newer builds: a daily
-backend tick (`backend/update_check.py`) fetches a public manifest, compares it
-to the stamped build version (`version.py`), and — when the manifest names a
-newer version — surfaces "update available" on `/health` and in the Settings
+backend tick (`backend/update_check.py`) fetches a public manifest
+(`https://m4tthew.org/jarvis/latest.json`), compares it to the stamped build
+version (`version.py`), and — when the manifest names a newer version — surfaces
+"update available" on `/health`, as a main-screen banner, and in the Settings
 header with a download link. Check-and-notify only; the NSIS oneClick installer
 does the in-place upgrade, and `JARVIS_HOME` keeps `.env` + the DB outside the
-install dir so a reinstall never touches settings or memory.
+install dir so a reinstall never touches settings or memory. A dev run (version
+`"dev"`) never checks.
 
-Manifest lives on m4tthew.org Pages (public, no secrets):
-`m4tthew.org/public/jarvis/latest.json` → `https://m4tthew.org/jarvis/latest.json`
-(the default `UPDATE_MANIFEST_URL`). A dev run (version `"dev"`) never checks.
-
-To cut an update:
-
-1. **Bump the version** in `desktop/package.json` (single source of truth —
-   electron-builder and `build_info.json` both read it).
-2. **Build** the installer: `powershell -ExecutionPolicy Bypass -File desktop\build-installer.ps1`
-   → `desktop/dist/Jarvis Setup X.Y.Z.exe`.
-3. **Publish** the installer as a GitHub Release on the (private) `jarvis` repo:
-   `gh release create vX.Y.Z "desktop/dist/Jarvis Setup X.Y.Z.exe" --title vX.Y.Z --notes "..."`.
-   Collaborators download it from the Releases page in-browser.
-4. **Point the manifest at it**: bump `version` (and `notes`) in
-   `m4tthew.org/public/jarvis/latest.json`, then `cd m4tthew.org && npm run deploy`.
-
-Within a day (or a minute of the next restart) the installed machine shows the
-notice; running the downloaded installer upgrades in place.
+**Full step-by-step (bump → build → GitHub Release → deploy manifest), with the
+gotchas: see `docs/releasing.md`.**

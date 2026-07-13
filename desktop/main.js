@@ -14,14 +14,17 @@ let mainWindow;
 let isQuitting = false;
 
 function spawnBackend() {
+  // Milestone AT — launch the supervisor (--supervise), not the backend directly.
+  // The supervisor owns the backend's lifecycle and health-restarts it, so a
+  // crash or wedge self-heals and Electron is no longer the backend's owner.
   if (app.isPackaged) {
     const exePath = path.join(process.resourcesPath, "jarvis-backend.exe");
-    backendProcess = spawn(exePath);
+    backendProcess = spawn(exePath, ["--supervise"]);
   } else {
     const backendDir = path.join(__dirname, "..", "backend");
     backendProcess = spawn(
       path.join(backendDir, ".venv", "Scripts", "python.exe"),
-      ["run_packaged.py"],
+      ["run_packaged.py", "--supervise"],
       { cwd: backendDir }
     );
   }
@@ -169,8 +172,26 @@ app.whenReady().then(async () => {
   createWindow();
 });
 
+function stopBackend() {
+  if (!backendProcess) return;
+  // Milestone AT — tree-kill. backendProcess is now the supervisor, which has a
+  // backend (and Radicale grandchild) beneath it. On Windows, Electron's kill()
+  // hard-terminates only the supervisor, orphaning its children — taskkill /T
+  // reaps the whole tree. On POSIX the supervisor's SIGTERM handler cleans up.
+  if (process.platform === "win32") {
+    try {
+      spawn("taskkill", ["/F", "/T", "/PID", String(backendProcess.pid)]);
+    } catch (err) {
+      console.error("taskkill failed:", err);
+    }
+  } else {
+    backendProcess.kill();
+  }
+  backendProcess = null;
+}
+
 app.on("window-all-closed", () => {
-  if (backendProcess) backendProcess.kill();
+  stopBackend();
   if (staticServer) staticServer.close();
   app.quit();
 });

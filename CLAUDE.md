@@ -51,5 +51,6 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 | `docs/security.md` | Security rules, remote restrictions, audit log, 2FA, approval-gated email |
 | `docs/testing.md` | Pytest fixtures/conventions and known caveats |
 | `docs/settings.md` | Settings/setup API conventions (`_FIELDS`, installers, OAuth) |
+| `docs/ops.md` | Startup/boot chain, the process supervisor (health-restart watchdog), per-OS autostart |
 
 Also at repo root: `VISION.md` (roadmap/milestones), `REMOTE_SETUP.md` (tunnel ops), `HANDOFF.md` (known issues, e.g. local-model tool-call flakiness).

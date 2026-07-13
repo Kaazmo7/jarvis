@@ -1434,6 +1434,75 @@ render it free); the live widget is deferred polish on an off-by-default feature
 The AH seam ("save this plan as a skill") is left uncoupled as specced.
 `tests\test_task_planning.py` (7 model-free tests). Full suite **324 passed**.
 
+## Milestone AT (added 2026-07-12, from a startup-reliability review)
+
+### AT — Resilient process supervision (health-not-liveness watchdog)
+
+**Trigger (a real incident):** a packaged `jarvis-backend.exe` was found running
+for **4 days** — 1 thread, ~0.9MB, holding no ports, answering nothing. It was a
+PyInstaller onefile **bootloader stub** whose worker child had died: Electron
+spawned the backend as a child but only killed it on `window-all-closed`, so when
+Electron exited uncleanly the backend orphaned and wedged. Nothing noticed because
+the only check anyone made was "is a process alive," not "is it serving." Meanwhile
+the tunnel (`cloudflared`, its own service) was forwarding to a dead `:8000`.
+
+**Root problems this fixes:**
+- **Wedge blindness** — a process can be alive but not serving. The fix judges the
+  backend by `GET /health`, not liveness.
+- **Split ownership** — Electron owned the backend's life, so a UI exit could kill
+  or orphan it. The fix gives ownership to a dedicated supervisor; Electron becomes
+  pure UI and the backend survives the window closing (it must — Telegram/voice/
+  briefings run headless). Only tray **Quit** stops everything.
+- **Fragmented startup** — four uncoordinated autostart mechanisms (installed
+  Electron, a *stray leftover dev-Electron* Run-key entry double-launching every
+  login, cloudflared service, Ollama shortcut) and no health supervision.
+
+**Design — deliberately OS-agnostic** (fits the device-agnostic north star): the
+supervisor is `backend/supervisor.py`, pure stdlib + subprocess + an HTTP poll, so
+the identical logic runs on this PC, a Mac, or the Pi. No Windows Service / Task
+Scheduler / systemd logic in the codebase — those are per-OS and were rejected.
+- `watch` (alias `--supervise`): launch backend, honor a **startup grace** (90s —
+  whisper/kokoro/radicale/backfill boot slowly and must not read as a wedge), then
+  health-check every 30s and **restart after 3 consecutive failures** (crash *or*
+  wedge). **Crash-loop backoff** 5s→5min (resets after a ≥60s healthy run).
+- **Tree-kill on restart/stop** — the backend spawns **Radicale as a grandchild**;
+  a naive single-process kill would orphan it, re-creating the exact zombie one
+  layer down. Windows `taskkill /T`; POSIX `killpg` (backend spawned in its own
+  session). Electron's quit path (`stopBackend`) tree-kills too, since Electron's
+  own `kill()` would hard-terminate only the supervisor.
+- **Single-owner guard** (no second supervisor; refuse to spawn atop a foreign
+  backend on the port) + **rotating log** at `~/.jarvis/supervisor.log` — the
+  "why did it restart at 3am?" trail that was previously nonexistent.
+- `status`/`stop`/`restart` for a one-glance view and control. It **observes but
+  does not manage** cloudflared/Ollama (they self-heal via their own OS mechanisms;
+  managing them would drag OS-specific service commands back in) — `status` just
+  curls their ports.
+
+**Two supervision layers:** inner (portable) supervisor catches worker crashes/
+wedges; the thin per-OS **outer** hook (Electron `openAtLogin`, or systemd
+`Restart=always` on the Pi) restarts the supervisor itself if it dies. `/health`
+covers the failure actually seen; the outer layer is the backstop.
+
+**Packaged entry (option A — fewest moving parts):** `run_packaged.py --supervise`
+routes to the supervisor, which relaunches the same exe (no args) as the worker —
+one artifact, default behavior unchanged, heavy app imported only on the worker
+branch so the supervisor stays lightweight.
+
+**Deliberately NOT:** no Windows Service/scheduled task (per-OS, rejected); no
+managing cloudflared/Ollama lifecycles; no deep readiness probe yet (`/health` is
+shallow — catches whole-process wedge/crash, not a single stuck background loop or
+an unreachable LLM; deeper checks noted as future).
+
+**Docs:** `docs/ops.md` — the single "how Jarvis starts and stays up" reference
+(boot chain, supervisor behavior, per-OS autostart one-liner).
+
+**Done (2026-07-12)** — `backend/supervisor.py` + `run_packaged.py` routing +
+`desktop/main.js` repointed to `--supervise` with a tree-killing `stopBackend`.
+`tests/test_supervisor.py` (10 model-free tests: state machine, startup grace,
+backoff paths, tree-kill helpers, dispatch/status). `docs/ops.md` written.
+**Deferred (needs user OK — mutates the machine):** remove the stray dev-Electron
+Run-key entry; confirm the single Jarvis login item.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

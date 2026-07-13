@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, JarvisEvent, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, getHealth, HealthInfo, JarvisEvent, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { SpeakQueue } from "@/lib/speakQueue";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
@@ -92,6 +92,9 @@ export default function ChatPage() {
   // Milestone Y — active countdown timers (from timer_set/timer_done/timer_cancelled events)
   const [timers, setTimers] = useState<{ id: number; label: string; endsAt: string }[]>([]);
   const [, setTimerTick] = useState(0); // re-render each second while timers run
+  // Milestone AQ — "update available" banner, fed by /health's update object
+  const [update, setUpdate] = useState<HealthInfo["update"] | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
 
   useEffect(() => {
     if (timers.length === 0) return;
@@ -131,6 +134,11 @@ export default function ChatPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (!token) return;
+    getHealth().then((h) => setUpdate(h.update ?? null)).catch(() => {});
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -583,6 +591,35 @@ export default function ChatPage() {
           </button>
         </div>
       </header>
+
+      {/* Milestone AQ — update-available banner */}
+      {update?.available && !updateDismissed && (
+        <div className="holo-panel holo-brackets mx-4 mt-2 px-3 py-2 flex items-center justify-between gap-3 shrink-0">
+          <span className="text-xs text-cyan-200">
+            <span className="text-cyan-400 uppercase tracking-wide">⬆ Update available</span>
+            {" — "}Jarvis v{update.latest} is ready to install.
+          </span>
+          <span className="flex items-center gap-3 shrink-0">
+            {update.url && (
+              <a
+                href={update.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-cyan-300 hover:text-cyan-100 underline uppercase tracking-wide"
+              >
+                download
+              </a>
+            )}
+            <button
+              onClick={() => setUpdateDismissed(true)}
+              aria-label="Dismiss update notice"
+              className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer"
+            >
+              ✕
+            </button>
+          </span>
+        </div>
+      )}
 
       {/* Main — hologram centered behind the messages */}
       <div className="flex-1 relative overflow-hidden">

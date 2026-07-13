@@ -368,6 +368,28 @@ async def _install_playwright(job: str) -> None:
     await _install_subprocess(job, [sys.executable, "-m", "playwright", "install", "chromium"])
 
 
+async def _install_ollama_runtime(job: str) -> None:
+    """Milestone AC follow-up — install the Ollama runtime via winget so the
+    local-LLM onboarding path is guided end-to-end (not "go download it
+    yourself"). winget installs Ollama per-user (no admin prompt) and its
+    installer starts the server, so a reachability re-check picks it up. If
+    winget is absent (pre-1809 Windows), say so instead of a cryptic error."""
+    import shutil
+
+    if not shutil.which("winget"):
+        raise RuntimeError(
+            "winget isn't available on this machine — install Ollama manually from ollama.com/download"
+        )
+    await _install_subprocess(
+        job,
+        [
+            "winget", "install", "--id", "Ollama.Ollama", "-e",
+            "--silent", "--disable-interactivity",
+            "--accept-package-agreements", "--accept-source-agreements",
+        ],
+    )
+
+
 async def _install_piper(job: str) -> None:
     await _install_subprocess(
         job,
@@ -470,6 +492,7 @@ _RUNNERS = {
     "ollama_model": _install_ollama_model,
     "ollama_vision_model": _install_ollama_model,
     "embedding_model": _install_ollama_model,  # Milestone AB — pull nomic-embed-text
+    "ollama_runtime": _install_ollama_runtime,
     "playwright_chromium": _install_playwright,
     "piper_voice": _install_piper,
     "kokoro_model": _install_kokoro,

@@ -31,6 +31,14 @@ const CLAUDE_MODELS = [
   "claude-haiku-4-5",
 ];
 
+// Where each cloud provider hands out API keys — shown inline in the Brain step
+// so the key field isn't a "paste something here, good luck" dead end.
+const PROVIDER_KEY_HELP: Record<string, { label: string; url: string }> = {
+  claude: { label: "console.anthropic.com → API keys", url: "https://console.anthropic.com/settings/keys" },
+  openai: { label: "platform.openai.com → API keys", url: "https://platform.openai.com/api-keys" },
+  gemini: { label: "aistudio.google.com → Get API key", url: "https://aistudio.google.com/apikey" },
+};
+
 const INPUT_CLASS =
   "w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-3 py-2 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 placeholder-cyan-800 transition-all";
 
@@ -128,6 +136,28 @@ export default function SetupWizard() {
         />
       </label>
     );
+  }
+
+  function keyHelp(providerName: string) {
+    const h = PROVIDER_KEY_HELP[providerName];
+    if (!h) return null;
+    return (
+      <p className="text-[10px] text-cyan-700">
+        Get a key at{" "}
+        <a
+          href={h.url}
+          target="_blank"
+          rel="noreferrer"
+          className="text-cyan-400 hover:text-cyan-200 underline"
+        >
+          {h.label}
+        </a>
+      </p>
+    );
+  }
+
+  async function recheckStatus() {
+    if (token) setStatus(await getSetupStatus(token));
   }
 
   async function saveFields(names: string[]): Promise<boolean> {
@@ -387,6 +417,7 @@ export default function SetupWizard() {
               {provider === "claude" && (
                 <>
                   {field("anthropic_api_key", "Anthropic API key", "password")}
+                  {keyHelp("claude")}
                   <label className="block space-y-1">
                     <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Claude model</span>
                     <select
@@ -401,14 +432,79 @@ export default function SetupWizard() {
                   </label>
                 </>
               )}
-              {provider === "openai" && field("openai_api_key", "OpenAI API key", "password")}
-              {provider === "gemini" && field("google_api_key", "Google API key", "password")}
+              {provider === "openai" && (
+                <>
+                  {field("openai_api_key", "OpenAI API key", "password")}
+                  {keyHelp("openai")}
+                </>
+              )}
+              {provider === "gemini" && (
+                <>
+                  {field("google_api_key", "Google API key", "password")}
+                  {keyHelp("gemini")}
+                </>
+              )}
               {provider === "ollama" && (
                 <>
                   {field("ollama_base_url", "Ollama base URL")}
                   {field("ollama_model", "Chat model")}
-                  {status && !status.ollama.reachable && (
-                    <p className="text-xs text-amber-300">Ollama isn&apos;t reachable — install it from ollama.com, then pull models in the last step.</p>
+                  {status?.ollama.reachable ? (
+                    // Runtime is up — offer the one-click model pull right here
+                    // instead of sending the user to the last step.
+                    (() => {
+                      const job = jobs.ollama_model;
+                      const model = values.ollama_model ?? String(config?.ollama_model?.value ?? "");
+                      if (status.ollama.chat_model_pulled && job?.status !== "running") {
+                        return <p className="text-xs text-cyan-400">✓ Ollama is running and {model} is downloaded.</p>;
+                      }
+                      if (job?.status === "running") {
+                        return (
+                          <div className="space-y-1">
+                            <p className="text-xs text-cyan-300">
+                              Downloading {model}… {job.progress != null ? `${job.progress}%` : ""}
+                            </p>
+                            {job.progress != null && (
+                              <div className="h-1.5 w-full rounded-sm bg-cyan-950/60">
+                                <div className="h-full rounded-sm bg-cyan-400/80" style={{ width: `${job.progress}%` }} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="space-y-1.5">
+                          <p className="text-xs text-cyan-400">✓ Ollama is running.</p>
+                          <button onClick={() => handleInstall("ollama_model")} className={BUTTON_CLASS}>
+                            {job?.status === "error" ? "Retry download" : `Download ${model} (several GB)`}
+                          </button>
+                          {job?.status === "error" && <p className="text-[10px] text-red-300">{job.detail}</p>}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    // Runtime missing — install it in-place (winget) or link out.
+                    <div className="space-y-2">
+                      <p className="text-xs text-amber-300">
+                        Ollama isn&apos;t running yet. Install it below, or download it from{" "}
+                        <a href="https://ollama.com/download" target="_blank" rel="noreferrer" className="text-cyan-400 hover:text-cyan-200 underline">
+                          ollama.com/download
+                        </a>
+                        .
+                      </p>
+                      {jobs.ollama_runtime?.status === "running" ? (
+                        <p className="text-xs text-cyan-300">Installing Ollama… {jobs.ollama_runtime.detail || "working…"}</p>
+                      ) : (
+                        <div className="flex items-center gap-3">
+                          <button onClick={() => handleInstall("ollama_runtime")} className={BUTTON_CLASS}>
+                            {jobs.ollama_runtime?.status === "error" ? "Retry install" : "Install Ollama"}
+                          </button>
+                          <button onClick={recheckStatus} className={SKIP_CLASS}>recheck</button>
+                        </div>
+                      )}
+                      {jobs.ollama_runtime?.status === "error" && (
+                        <p className="text-[10px] text-red-300">{jobs.ollama_runtime.detail}</p>
+                      )}
+                    </div>
                   )}
                 </>
               )}

@@ -247,6 +247,18 @@ async def test_install_job_error_captured(monkeypatch):
     assert "disk full" in snap["detail"]
 
 
+async def test_ollama_runtime_install_needs_winget(monkeypatch):
+    import shutil
+
+    # winget absent -> friendly error instead of a cryptic FileNotFoundError.
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    await setup_api.start_install("ollama_runtime", user="admin")
+    await setup_api._TASKS["ollama_runtime"]
+    snap = (await setup_api.install_status(user="admin"))["jobs"]["ollama_runtime"]
+    assert snap["status"] == "error"
+    assert "winget" in snap["detail"]
+
+
 async def test_two_jobs_run_concurrently(monkeypatch):
     release = asyncio.Event()
 

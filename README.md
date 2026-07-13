@@ -2,7 +2,15 @@
 
 Personal AI agent — chat interface, agentic tool use, persistent memory.
 
-## Quickstart
+## Installing the app (for users)
+
+Just want to run Jarvis, not develop it? Download **`Jarvis Setup <version>.exe`**
+from the [latest release](https://github.com/Kaazmo7/jarvis/releases/latest) and
+run it — a setup wizard walks you through the rest. Full step-by-step (including
+the first-run `admin` / `changeme` login and the brain choice) is in
+**[docs/installing.md](docs/installing.md)**.
+
+## Developer quickstart
 
 ```bash
 # 1. Copy env and fill in your values

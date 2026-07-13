@@ -235,6 +235,9 @@ export type HealthInfo = {
   version: string;
   build_date: string | null;
   update?: { available: boolean; latest: string | null; url: string | null };
+  // True only for a local caller on a fresh install (default credentials) —
+  // lets the login page hint the default login without leaking it off-machine.
+  setup_needed?: boolean;
 };
 
 // Milestone AQ — /health is unauthenticated (it also carries the stamped build).

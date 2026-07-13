@@ -53,5 +53,6 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 | `docs/settings.md` | Settings/setup API conventions (`_FIELDS`, installers, OAuth) |
 | `docs/ops.md` | Startup/boot chain, the process supervisor (health-restart watchdog), per-OS autostart |
 | `docs/releasing.md` | Shipping an update: version bump → build → GitHub Release → manifest deploy (Milestone AQ), with gotchas |
+| `docs/installing.md` | End-user install guide (download → run → first-run `admin`/`changeme` → wizard); linked from README |
 
 Also at repo root: `VISION.md` (roadmap/milestones), `REMOTE_SETUP.md` (tunnel ops), `HANDOFF.md` (known issues, e.g. local-model tool-call flakiness).

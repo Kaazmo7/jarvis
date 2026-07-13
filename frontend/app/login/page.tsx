@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getSetupStatus, login } from "@/lib/api";
+import { getHealth, getSetupStatus, login } from "@/lib/api";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
 export default function LoginPage() {
@@ -11,7 +11,23 @@ export default function LoginPage() {
   const [totp, setTotp] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [firstRun, setFirstRun] = useState(false);
   const router = useRouter();
+
+  // Fresh, local install (default credentials) → hint + prefill the default
+  // login so a brand-new user isn't stranded at an empty form with no clue.
+  // The backend only sets setup_needed for local callers, never over the tunnel.
+  useEffect(() => {
+    getHealth()
+      .then((h) => {
+        if (h.setup_needed) {
+          setFirstRun(true);
+          setUsername((u) => u || "admin");
+          setPassword((p) => p || "changeme");
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,6 +71,13 @@ export default function LoginPage() {
           className="boot-in boot-in-delay-2 holo-panel holo-brackets space-y-3 p-5"
         >
           <p className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Identity verification</p>
+          {firstRun && (
+            <p className="text-[11px] text-cyan-300/90 leading-relaxed">
+              First time? The default login (<span className="text-cyan-200">admin</span> /{" "}
+              <span className="text-cyan-200">changeme</span>) is filled in below — just Authenticate,
+              and you’ll set your own password next.
+            </p>
+          )}
           <input
             type="text"
             placeholder="Username"

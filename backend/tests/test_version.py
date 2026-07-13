@@ -37,6 +37,14 @@ def test_health_carries_version():
     assert "version" in body and "build_date" in body  # dev run -> version "dev"
 
 
+def test_health_setup_needed_never_revealed_over_tunnel():
+    with TestClient(main.app) as client:
+        # A public-tunnel request carries CF-Connecting-IP; default-cred state
+        # must never leak off-machine (it would advertise that admin/changeme works).
+        body = client.get("/health", headers={"cf-connecting-ip": "1.2.3.4"}).json()
+    assert body["setup_needed"] is False
+
+
 def test_diagnostics_requires_auth_and_carries_no_secrets():
     from auth import create_access_token
     from config import get_settings

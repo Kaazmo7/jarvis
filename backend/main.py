@@ -383,8 +383,22 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
 
 
 @app.get("/health")
-async def health():
-    return {"status": "ok", **version.get_version(), "update": update_check.get_status()}
+async def health(request: Request):
+    # Reveal "still on default credentials" ONLY to a local caller (desktop app /
+    # first-run browser), never to a public-tunnel visitor — otherwise /health
+    # would advertise that admin/changeme works. Lets the login page hint the
+    # default login on a genuinely fresh install without leaking it off-machine.
+    settings = get_settings()
+    setup_needed = not came_via_tunnel(request.headers) and (
+        settings.jarvis_password == Settings.model_fields["jarvis_password"].default
+        or settings.jwt_secret == Settings.model_fields["jwt_secret"].default
+    )
+    return {
+        "status": "ok",
+        **version.get_version(),
+        "update": update_check.get_status(),
+        "setup_needed": setup_needed,
+    }
 
 
 @app.get("/me")

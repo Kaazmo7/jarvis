@@ -6,23 +6,24 @@ from pathlib import Path
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# The fixed fallback install root, used only under a frozen build with no
-# JARVIS_HOME set. Kept as the last resort so an existing frozen install on this
-# machine keeps working with no env var.
-_DEFAULT_INSTALL_ROOT = Path(r"C:\Users\dudle\Projects\jarvis")
+# Per-user data root for a frozen build when JARVIS_HOME isn't set. MUST be a
+# real, writable, machine-independent location that exists for ANY user — never a
+# hardcoded dev path. Matches the supervisor's ~/.jarvis convention so `.env`, the
+# DB, and voice models all live in one place regardless of who installed it.
+_DEFAULT_INSTALL_ROOT = Path.home() / ".jarvis"
 
 
 def install_root() -> Path:
-    """The project root — the folder holding `.env` and `backend/`. Shared by
-    config (for `.env`) and voice (for `voice_models/`) so both resolve the same
-    way. In dev it's relative to this file. Under PyInstaller `__file__` points
-    into the temp/_internal bundle instead, so `JARVIS_HOME` (an OS environment
-    variable, set before launch — not read from `.env`, which this locates)
-    overrides the root so a moved/renamed install needs no code edit; absent, it
-    falls back to `_DEFAULT_INSTALL_ROOT`."""
+    """The data root — the folder holding `.env`, the DB, and `voice_models/`.
+    Shared by config, memory, and voice so all resolve the same way. In dev it's
+    the repo (relative to this file). Under PyInstaller `__file__` points into an
+    ephemeral temp bundle, so we use `JARVIS_HOME` if set, else `~/.jarvis`
+    (created on demand) — a per-user location that works on every machine."""
     if getattr(sys, "frozen", False):
         home = os.environ.get("JARVIS_HOME")
-        return Path(home) if home else _DEFAULT_INSTALL_ROOT
+        root = Path(home) if home else _DEFAULT_INSTALL_ROOT
+        root.mkdir(parents=True, exist_ok=True)  # first run on a fresh machine
+        return root
     # Resolved relative to this file, not cwd — .env lives in the project root,
     # but uvicorn is run from backend/, so a bare ".env" never matched.
     return Path(__file__).resolve().parent.parent

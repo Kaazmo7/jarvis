@@ -29,7 +29,7 @@ def _backup_dir() -> Path:
 
 
 def _live_db() -> Path:
-    return Path(__file__).parent / get_settings().db_path
+    return memory._db_path()  # single source of truth (frozen-safe, ~/.jarvis)
 
 
 async def _backup() -> None:

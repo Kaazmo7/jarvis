@@ -669,7 +669,10 @@ async def voice_speak(
 # localhost-only bind and tailscale serve is the only ingress. Same frozen-path
 # fallback as config.py. Registered last, so every API route above wins.
 if getattr(sys, "frozen", False):
-    _FRONTEND_OUT = Path(r"C:\Users\dudle\Projects\jarvis\frontend\out")
+    # electron-builder packages the static export beside the exe (resourcesPath/out);
+    # in the desktop app Electron also serves it, so this is a machine-independent
+    # fallback rather than a hardcoded dev path.
+    _FRONTEND_OUT = Path(sys.executable).parent / "out"
 else:
     _FRONTEND_OUT = Path(__file__).resolve().parent.parent / "frontend" / "out"
 

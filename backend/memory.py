@@ -3,11 +3,17 @@ from pathlib import Path
 
 import aiosqlite
 
-from config import get_settings
+from config import get_settings, install_root
 
 
 def _db_path() -> Path:
-    return Path(__file__).parent / get_settings().db_path
+    # Under a frozen build __file__ is an ephemeral temp dir (the DB would vanish
+    # on exit), so resolve against install_root() (~/.jarvis) — the DB must
+    # persist and exist for any user. Dev is unchanged: install_root()/backend is
+    # this file's directory. An absolute db_path (tests) overrides the join.
+    p = install_root() / "backend" / get_settings().db_path
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 async def _semantic_index(kind: str, ref: str, text: str) -> None:

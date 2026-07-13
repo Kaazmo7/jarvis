@@ -27,7 +27,12 @@ def get_version() -> dict:
     path = _build_info_path()
     if path.is_file():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            # utf-8-sig: the build writes build_info.json via PowerShell, whose
+            # Set-Content -Encoding utf8 prepends a BOM; plain utf-8 leaves it in
+            # the string and json.loads chokes, silently falling back to "dev"
+            # (which also disables the update check). utf-8-sig strips any BOM and
+            # is a no-op without one.
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             return {
                 "version": data.get("version") or "dev",
                 "build_date": data.get("build_date") or None,

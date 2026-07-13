@@ -47,7 +47,10 @@ if (-not $IncludeImageGen) {
 # --add-data source path is relative to backend/ (the Push-Location CWD below).
 $pkg = Get-Content (Join-Path $PSScriptRoot "package.json") -Raw | ConvertFrom-Json
 $buildInfo = @{ version = $pkg.version; build_date = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json -Compress
-Set-Content -Path (Join-Path $root "backend\build_info.json") -Value $buildInfo -Encoding utf8
+# WriteAllText writes UTF-8 with NO BOM (Set-Content -Encoding utf8 on PS 5.1
+# prepends a BOM, which version.py's json.loads chokes on). version.py also reads
+# utf-8-sig now, so this is belt-and-suspenders.
+[System.IO.File]::WriteAllText((Join-Path $root "backend\build_info.json"), $buildInfo)
 $piArgs += @("--add-data", "build_info.json;.")
 Write-Host "stamped version $($pkg.version) (build $(Get-Date -Format 'yyyy-MM-dd'))"
 Push-Location (Join-Path $root "backend")

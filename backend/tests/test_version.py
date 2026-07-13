@@ -23,6 +23,16 @@ def test_reads_bundled_build_info(monkeypatch, tmp_path):
     assert version.get_version() == {"version": "1.2.3", "build_date": "2026-07-12"}
 
 
+def test_reads_build_info_with_utf8_bom(monkeypatch, tmp_path):
+    # The real build writes this file via PowerShell, which prepends a UTF-8 BOM;
+    # get_version must still parse it (else it silently degrades to "dev" and the
+    # update check turns off). utf-8-sig on the read handles it.
+    path = tmp_path / "build_info.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"version": "1.0.1", "build_date": "2026-07-13"}')
+    monkeypatch.setattr(version, "_build_info_path", lambda: path)
+    assert version.get_version() == {"version": "1.0.1", "build_date": "2026-07-13"}
+
+
 def test_malformed_build_info_falls_back(monkeypatch, tmp_path):
     path = tmp_path / "build_info.json"
     path.write_text("{not json", encoding="utf-8")

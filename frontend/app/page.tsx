@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, getHealth, HealthInfo, JarvisEvent, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, getHealth, getSetupStatus, HealthInfo, JarvisEvent, SetupStatus, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { SpeakQueue } from "@/lib/speakQueue";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
@@ -27,13 +27,15 @@ const SUGGESTIONS = [
 ];
 
 // The "?" help panel — capabilities by category with tap-to-try examples.
-const HELP_CATEGORIES: { title: string; examples: string[] }[] = [
+// `configured` (when present) marks categories that need an integration set up
+// first, so a newcomer isn't sent into a "Spotify is not configured" dead end.
+const HELP_CATEGORIES: { title: string; examples: string[]; configured?: (s: SetupStatus) => boolean }[] = [
   { title: "Reminders & timers", examples: ["Remind me to call Mom at 6pm", "Set a 10 minute timer"] },
   { title: "Tasks & notes", examples: ["Add 'pay rent' to my tasks", "Take a note about the weekend plan"] },
-  { title: "Calendar", examples: ["What's on my calendar today?", "Schedule lunch Friday at noon"] },
-  { title: "Email", examples: ["Summarize my unread emails", "Draft a reply to the last email"] },
+  { title: "Calendar", examples: ["What's on my calendar today?", "Schedule lunch Friday at noon"], configured: (s) => s.calendar.configured },
+  { title: "Email", examples: ["Summarize my unread emails", "Draft a reply to the last email"], configured: (s) => s.email.configured },
   { title: "Web & weather", examples: ["What's the weather this weekend?", "Search the web for the news"] },
-  { title: "Music", examples: ["Play some jazz", "Pause the music"] },
+  { title: "Music", examples: ["Play some jazz", "Pause the music"], configured: (s) => s.spotify.connected },
 ];
 
 type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
@@ -124,6 +126,9 @@ export default function ChatPage() {
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  // Setup status — drives the no-brain banner, voice guards, and help-panel
+  // "needs setup" tags. Null while loading/unreachable = no warnings shown.
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
 
   useEffect(() => {
     if (timers.length === 0) return;
@@ -167,7 +172,15 @@ export default function ChatPage() {
   useEffect(() => {
     if (!token) return;
     getHealth().then((h) => setUpdate(h.update ?? null)).catch(() => {});
+    getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
+
+  // Same "is the brain usable" predicate as the Settings setup-health panel.
+  const brainReady =
+    setupStatus !== null &&
+    (setupStatus.llm.provider === "ollama"
+      ? setupStatus.ollama.reachable && setupStatus.ollama.chat_model_pulled
+      : setupStatus.llm.credentials);
 
   useEffect(() => {
     if (!token) return;
@@ -364,9 +377,15 @@ export default function ChatPage() {
           });
           if (autoSpeak && fullText) handleSpeak(fullText);
         } else if (event.type === "error") {
+          // The server reached us fine — this is the actual failure (bad API
+          // key, missing model, …). Masking it as a connection blip told stuck
+          // users to wait for something waiting would never fix.
+          const errText = event.message
+            ? `Jarvis hit an error: ${event.message}\n\nIf this mentions an API key or model, check Settings → AI.`
+            : CONN_ERROR;
           setMessages((prev) => {
             const next = [...prev];
-            next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
+            next[next.length - 1] = { ...next[next.length - 1], text: errText };
             return next;
           });
         }
@@ -518,6 +537,14 @@ export default function ChatPage() {
 
   async function handleSpeak(text: string) {
     if (!token) return;
+    // No TTS voice installed → the backend can only error. Point at the fix.
+    if (setupStatus !== null && !setupStatus.voice.kokoro && !setupStatus.voice.piper) {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Text-to-speech isn't installed yet — add a voice in Settings → System → Components.", time: Date.now() },
+      ]);
+      return;
+    }
     try {
       await playWavBlob(await synthesizeSpeech(text, token));
     } catch {
@@ -543,6 +570,15 @@ export default function ChatPage() {
 
   async function startAlwaysListening() {
     if (!token) return;
+    // Without the wake-word model the server-side detector can never fire —
+    // the UI would claim "Listening for 'hey jarvis'..." forever. Say so instead.
+    if (setupStatus !== null && !setupStatus.voice.wakeword) {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: "Voice isn't set up yet — install the “Hey Jarvis” wake word and a voice in Settings → System → Components.", time: Date.now() },
+      ]);
+      return;
+    }
     if (deviceWsRef.current?.readyState !== WebSocket.OPEN) {
       setMessages((prev) => [
         ...prev,
@@ -658,6 +694,18 @@ export default function ChatPage() {
               ✕
             </button>
           </span>
+        </div>
+      )}
+
+      {/* No brain configured — the one state where Jarvis can't answer anything.
+          Shown persistently so a user who skipped the Brain step isn't left
+          guessing why every message fails. */}
+      {setupStatus !== null && !brainReady && (
+        <div className="mx-4 mt-2 px-3 py-1.5 rounded-sm border border-amber-900/50 bg-amber-950/20 text-[11px] text-amber-300/90 flex items-center gap-2 shrink-0">
+          <span>⚠</span> Jarvis has no AI brain yet — nothing will answer until one is set up.
+          <Link href="/settings" className="text-amber-200 underline hover:text-amber-100">
+            Set one up in Settings
+          </Link>
         </div>
       )}
 
@@ -940,7 +988,14 @@ export default function ChatPage() {
             <div className="space-y-3">
               {HELP_CATEGORIES.map((cat) => (
                 <div key={cat.title} className="space-y-1.5">
-                  <p className="text-[10px] text-cyan-500 uppercase tracking-wider">{cat.title}</p>
+                  <p className="text-[10px] text-cyan-500 uppercase tracking-wider">
+                    {cat.title}
+                    {cat.configured && setupStatus !== null && !cat.configured(setupStatus) && (
+                      <Link href="/settings" className="ml-2 normal-case text-amber-400/80 hover:text-amber-300 underline">
+                        · needs setup
+                      </Link>
+                    )}
+                  </p>
                   <div className="flex flex-wrap gap-1.5">
                     {cat.examples.map((ex) => (
                       <button

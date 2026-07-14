@@ -63,6 +63,10 @@ just type or talk naturally — "remind me to…", "what's the weather?",
 - In **Settings** there's a status line ("✓ Jarvis is ready" / "⚠ no brain set up
   yet") and a **Copy diagnostics** button — click it and paste the result when
   asking for help. It contains no passwords or keys.
+- **Forgot your password?** (For whoever is helping:) it's the `JARVIS_PASSWORD=`
+  line in `C:\Users\<name>\.jarvis\.env` — edit it to a new value, quit Jarvis
+  from its tray icon, and open it again. If the line starts with `keyring:`, the
+  password lives in Windows Credential Manager instead (look for a Jarvis entry).
 
 ## Updates
 

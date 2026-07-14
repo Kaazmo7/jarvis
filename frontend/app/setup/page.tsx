@@ -727,7 +727,8 @@ export default function SetupWizard() {
               </div>
               <p className="text-[10px] text-cyan-800">
                 Note: if the Telegram bridge is already running with this token, pairing
-                can conflict with it — restart the backend after pairing.
+                can conflict with it — after pairing, quit Jarvis from its tray icon and
+                open it again.
               </p>
             </>
           )}

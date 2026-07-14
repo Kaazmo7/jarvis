@@ -738,7 +738,7 @@ export default function SettingsPage() {
         {restartFields.length > 0 && (
           <div className="holo-panel-amber holo-brackets holo-brackets-amber px-4 py-3 text-xs text-amber-200">
             <span className="uppercase tracking-[0.2em] glow-text-amber">Restart required</span>
-            <span className="text-amber-200/80"> — restart the backend for these to take effect: {restartFields.join(", ")}</span>
+            <span className="text-amber-200/80"> — quit Jarvis from its tray icon and open it again for these to take effect: {restartFields.join(", ")}</span>
           </div>
         )}
 

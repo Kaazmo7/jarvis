@@ -435,6 +435,16 @@ export default function ChatPage() {
     abortRef.current?.abort();
   }
 
+  // Esc interrupts the in-flight reply, same as the stop button (a no-op when
+  // nothing is streaming — image sends and idle states have no controller).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") abortRef.current?.abort();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Milestone AU — tap a queued chip to pull its text back into the input for
   // editing (the input IS the editor). Never clobber something being typed.
   function reclaimQueued(index: number) {
@@ -871,9 +881,10 @@ export default function ChatPage() {
                 {abortRef.current && (
                   <button
                     onClick={handleStop}
+                    title="Stop the reply (Esc)"
                     className="text-[10px] text-gray-500 hover:text-amber-300 transition-colors uppercase tracking-wider cursor-pointer"
                   >
-                    stop
+                    stop · esc
                   </button>
                 )}
               </div>

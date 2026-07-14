@@ -238,6 +238,23 @@ const INSTALLERS: { name: string; label: string; installed: (s: SetupStatus) => 
   { name: "playwright_chromium", label: "Playwright Chromium", installed: (s) => s.playwright.chromium },
 ];
 
+const SECTION_MAP: Record<string, SectionDef> = Object.fromEntries(SECTIONS.map((s) => [s.title, s]));
+
+// Milestone AC UX pass — group the flat scroll into tabs. Sections are referenced
+// by title; every SECTIONS entry lives in exactly one tab (see the switch below).
+const TABS: { id: string; label: string; sections: string[] }[] = [
+  { id: "ai", label: "AI", sections: ["LLM", "Semantic memory", "Sleep-time memory"] },
+  {
+    id: "integrations",
+    label: "Integrations",
+    sections: ["Email", "GitHub", "Discord", "Spotify", "Home Assistant", "Weather", "Calendar"],
+  },
+  { id: "voice", label: "Voice", sections: ["Native voice", "Announcements"] },
+  { id: "automation", label: "Automation", sections: ["Briefings", "Heartbeat"] },
+  { id: "security", label: "Security", sections: [] },
+  { id: "system", label: "System", sections: ["Backups", "Advanced"] },
+];
+
 const INPUT_CLASS =
   "w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-3 py-2 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 placeholder-cyan-800 transition-all";
 
@@ -264,7 +281,8 @@ export default function SettingsPage() {
   const [config, setConfig] = useState<Record<string, SetupField> | null>(null);
   const [jobs, setJobs] = useState<Record<string, InstallJob>>({});
   const [edited, setEdited] = useState<Record<string, string | boolean>>({});
-  const [saving, setSaving] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState("ai");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [restartFields, setRestartFields] = useState<string[]>([]);
   const [newPassword, setNewPassword] = useState("");
@@ -354,30 +372,23 @@ export default function SettingsPage() {
     return String(cfg.value ?? "");
   }
 
-  async function handleSave(section: SectionDef) {
+  async function handleSaveAll() {
     if (!token) return;
-    const values: Record<string, unknown> = {};
-    for (const f of section.fields) {
-      if (f.name in edited) values[f.name] = edited[f.name];
-    }
+    const values: Record<string, unknown> = { ...edited };
     if (Object.keys(values).length === 0) return;
-    setSaving(section.title);
+    setSaving(true);
     setError("");
     try {
       const res = await putSetupConfig(values, token);
       setRestartFields((prev) => [...new Set([...prev, ...res.restart_required])]);
-      setEdited((prev) => {
-        const next = { ...prev };
-        for (const k of Object.keys(values)) delete next[k];
-        return next;
-      });
+      setEdited({});
       const [c, s] = await Promise.all([getSetupConfig(token), getSetupStatus(token)]);
       setConfig(c);
       setStatus(s);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
     } finally {
-      setSaving(null);
+      setSaving(false);
     }
   }
 
@@ -612,11 +623,89 @@ export default function SettingsPage() {
     }
   }
 
+  function renderConfigSection(section: SectionDef) {
+    return (
+      <section key={section.title} className="holo-panel holo-brackets p-5 space-y-3">
+        <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// {section.title}</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {section.fields.map((f) => {
+            const cfg = config?.[f.name];
+            const restart = cfg?.restart_required;
+            return (
+              <label key={f.name} className="block space-y-1">
+                <span className="text-[10px] text-cyan-700 uppercase tracking-wider">
+                  {f.label}
+                  {restart && <span className="text-amber-400/80"> · restart</span>}
+                </span>
+                {f.kind === "select" ? (
+                  <select
+                    value={String(fieldValue(f))}
+                    onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                    className={INPUT_CLASS}
+                  >
+                    {f.options!.map((o) => (
+                      <option key={o} value={o} className="bg-slate-900">
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                ) : f.kind === "checkbox" ? (
+                  <span className="flex h-9 items-center">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(fieldValue(f))}
+                      onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.checked }))}
+                      className="h-4 w-4 accent-cyan-400"
+                    />
+                  </span>
+                ) : (
+                  <input
+                    type={f.kind}
+                    value={String(fieldValue(f))}
+                    placeholder={cfg?.secret ? String(cfg.value || "not set") : undefined}
+                    onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                    className={INPUT_CLASS}
+                  />
+                )}
+              </label>
+            );
+          })}
+        </div>
+        {section.spotify && (
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleSpotifyConnect}
+              disabled={!status?.spotify.credentials || jobs.spotify_oauth?.status === "running"}
+              className={BUTTON_CLASS}
+            >
+              {jobs.spotify_oauth?.status === "running"
+                ? "Waiting for browser..."
+                : status?.spotify.connected
+                  ? "Reconnect Spotify"
+                  : "Connect Spotify"}
+            </button>
+            {jobs.spotify_oauth?.status === "error" && (
+              <span className="text-xs text-red-300">{jobs.spotify_oauth.detail}</span>
+            )}
+            {jobs.spotify_oauth?.status === "done" && (
+              <span className="text-xs text-cyan-300">connected</span>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  const sectionEls = (id: string) =>
+    (TABS.find((t) => t.id === id)?.sections ?? []).map((title) => renderConfigSection(SECTION_MAP[title]));
+
+  const pendingCount = Object.keys(edited).length;
+
   if (!token) return null;
 
   return (
     <main className="min-h-screen font-hudmono text-gray-100">
-      <div className="mx-auto max-w-3xl px-4 py-6 space-y-4">
+      <div className="mx-auto max-w-3xl px-4 py-6 pb-28 space-y-4">
         <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3">
           <span className="font-orbitron holo-chroma text-base tracking-widest text-cyan-400">
             JARVIS <span className="text-cyan-700">// SETTINGS</span>
@@ -659,7 +748,28 @@ export default function SettingsPage() {
           </div>
         )}
 
+        <nav className="holo-panel holo-brackets flex flex-wrap gap-1 p-1.5">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`px-3 py-2 text-[11px] uppercase tracking-[0.2em] rounded-sm transition-colors cursor-pointer ${
+                activeTab === t.id
+                  ? "bg-cyan-500/20 border border-cyan-300/60 text-cyan-100"
+                  : "border border-transparent text-gray-500 hover:text-cyan-300"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Config sections for the active tab. System renders its config lower,
+            after its diagnostics panels. */}
+        {activeTab !== "system" && sectionEls(activeTab)}
+
         {/* Integration status */}
+        {activeTab === "system" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// System status</h2>
           {status ? (
@@ -681,8 +791,10 @@ export default function SettingsPage() {
             <div className="hud-loader h-1.5 w-full rounded-sm" />
           )}
         </section>
+        )}
 
         {/* Security */}
+        {activeTab === "security" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Security</h2>
           {status?.needs_onboarding && (
@@ -800,89 +912,10 @@ export default function SettingsPage() {
             {twofaNote && <p className="text-xs text-cyan-300">{twofaNote}</p>}
           </div>
         </section>
-
-        {/* Config sections */}
-        {SECTIONS.map((section) => (
-          <section key={section.title} className="holo-panel holo-brackets p-5 space-y-3">
-            <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// {section.title}</h2>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {section.fields.map((f) => {
-                const cfg = config?.[f.name];
-                const restart = cfg?.restart_required;
-                return (
-                  <label key={f.name} className="block space-y-1">
-                    <span className="text-[10px] text-cyan-700 uppercase tracking-wider">
-                      {f.label}
-                      {restart && <span className="text-amber-400/80"> · restart</span>}
-                    </span>
-                    {f.kind === "select" ? (
-                      <select
-                        value={String(fieldValue(f))}
-                        onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                        className={INPUT_CLASS}
-                      >
-                        {f.options!.map((o) => (
-                          <option key={o} value={o} className="bg-slate-900">
-                            {o}
-                          </option>
-                        ))}
-                      </select>
-                    ) : f.kind === "checkbox" ? (
-                      <span className="flex h-9 items-center">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(fieldValue(f))}
-                          onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.checked }))}
-                          className="h-4 w-4 accent-cyan-400"
-                        />
-                      </span>
-                    ) : (
-                      <input
-                        type={f.kind}
-                        value={String(fieldValue(f))}
-                        placeholder={cfg?.secret ? String(cfg.value || "not set") : undefined}
-                        onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                        className={INPUT_CLASS}
-                      />
-                    )}
-                  </label>
-                );
-              })}
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => handleSave(section)}
-                disabled={saving !== null || !section.fields.some((f) => f.name in edited)}
-                className={BUTTON_CLASS}
-              >
-                {saving === section.title ? "Saving..." : "Save"}
-              </button>
-              {section.spotify && (
-                <>
-                  <button
-                    onClick={handleSpotifyConnect}
-                    disabled={!status?.spotify.credentials || jobs.spotify_oauth?.status === "running"}
-                    className={BUTTON_CLASS}
-                  >
-                    {jobs.spotify_oauth?.status === "running"
-                      ? "Waiting for browser..."
-                      : status?.spotify.connected
-                        ? "Reconnect Spotify"
-                        : "Connect Spotify"}
-                  </button>
-                  {jobs.spotify_oauth?.status === "error" && (
-                    <span className="text-xs text-red-300">{jobs.spotify_oauth.detail}</span>
-                  )}
-                  {jobs.spotify_oauth?.status === "done" && (
-                    <span className="text-xs text-cyan-300">connected</span>
-                  )}
-                </>
-              )}
-            </div>
-          </section>
-        ))}
+        )}
 
         {/* Installers */}
+        {activeTab === "system" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Components</h2>
           <div className="space-y-2">
@@ -934,8 +967,10 @@ export default function SettingsPage() {
             })}
           </div>
         </section>
+        )}
 
         {/* Voice satellites (Milestone F) */}
+        {activeTab === "voice" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Satellites</h2>
           <p className="text-[10px] text-cyan-700">
@@ -990,8 +1025,10 @@ export default function SettingsPage() {
             )}
           </div>
         </section>
+        )}
 
         {/* Setup health (Milestone AC) */}
+        {activeTab === "system" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Setup health</h2>
           {/* Plain-words "is Jarvis OK?" + a one-click dump to report problems */}
@@ -1050,8 +1087,13 @@ export default function SettingsPage() {
             })}
           </div>
         </section>
+        )}
+
+        {/* System config sections (backups, advanced) render after diagnostics. */}
+        {activeTab === "system" && sectionEls("system")}
 
         {/* Recurring scheduled tasks (Milestone Z) */}
+        {activeTab === "automation" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Scheduled tasks</h2>
           <p className="text-[10px] text-cyan-700">
@@ -1090,8 +1132,10 @@ export default function SettingsPage() {
             )}
           </div>
         </section>
+        )}
 
         {/* Webhook ingress (Milestone AL) */}
+        {activeTab === "automation" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Webhooks</h2>
           <p className="text-[10px] text-cyan-700">
@@ -1169,8 +1213,10 @@ export default function SettingsPage() {
             )}
           </div>
         </section>
+        )}
 
         {/* Security log (Milestone J) */}
+        {activeTab === "security" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Security log</h2>
@@ -1211,8 +1257,10 @@ export default function SettingsPage() {
             )}
           </div>
         </section>
+        )}
 
         {/* LLM metrics (Milestone AO) */}
+        {activeTab === "system" && (
         <section className="holo-panel holo-brackets p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// LLM metrics</h2>
@@ -1271,7 +1319,29 @@ export default function SettingsPage() {
             </div>
           )}
         </section>
+        )}
       </div>
+
+      {pendingCount > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-cyan-900/50 bg-slate-950/90 backdrop-blur">
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
+            <span className="text-xs text-cyan-300">
+              {pendingCount} unsaved change{pendingCount > 1 ? "s" : ""}
+            </span>
+            <span className="flex items-center gap-3">
+              <button
+                onClick={() => setEdited({})}
+                className="text-[10px] text-gray-500 hover:text-cyan-300 uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                Discard
+              </button>
+              <button onClick={handleSaveAll} disabled={saving} className={BUTTON_CLASS}>
+                {saving ? "Saving..." : "Save changes"}
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

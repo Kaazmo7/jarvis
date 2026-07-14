@@ -1553,8 +1553,11 @@ Build (three pieces, smallest set that closes it):
    history mid-turn anyway.
 2. **HUD type-ahead queue** (client-side, `page.tsx`): the input never disables
    while a reply streams; Enter while `loading` appends to a visible pending
-   list (small chips above the input, tap to remove), and each `done` auto-sends
-   the next. Per-tab, in-memory — surviving a refresh isn't worth the plumbing
+   list (small chips above the input), and each `done` auto-sends the next.
+   **Editing is tap-to-reclaim:** tapping a chip removes it from the queue and
+   puts its text back in the input — the input IS the editor; edit and Enter
+   re-queues. (If the input already holds text, the tap is ignored — never
+   clobber.) Per-tab, in-memory — surviving a refresh isn't worth the plumbing
    (the `_PENDING`/timers durability trade-off again). No vitest extraction
    unless the wiring turns out messy; a FIFO of strings isn't speakQueue.
 3. **Stop button** (the Esc analog): while a turn streams, a stop control
@@ -1572,7 +1575,9 @@ Build (three pieces, smallest set that closes it):
   Queue-to-next-turn is the right single-user answer; revisit post-P if the GPU
   model makes steering trustworthy.
 - **No server-side queue store or queue APIs** — the queue is per-tab UI state.
-- **No editing queued messages** — remove and retype.
+- **No in-place chip editing** — no per-chip text fields/edit state; tapping a
+  chip reclaims its text into the input (see piece 2), which covers editing
+  without new UI machinery.
 - **/device typed-text keeps its per-connection busy error** — the global lock
   fixes the cross-origin race (a device chat now waits its turn instead of
   interleaving); per-device queueing of voice/text is speculative.

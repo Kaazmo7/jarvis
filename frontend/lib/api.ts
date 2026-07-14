@@ -122,7 +122,8 @@ export type StreamEvent =
 export async function* streamMessage(
   message: string,
   sessionId: string | null,
-  token: string
+  token: string,
+  signal?: AbortSignal
 ): AsyncGenerator<StreamEvent> {
   const res = await fetch(`${apiBase()}/chat/stream`, {
     method: "POST",
@@ -131,6 +132,7 @@ export async function* streamMessage(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ message, session_id: sessionId }),
+    signal,
   });
   handleUnauthorized(res);
   if (!res.ok) throw new Error("Stream request failed");

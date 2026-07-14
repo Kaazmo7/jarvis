@@ -185,6 +185,15 @@ def discard_pending(approval_id: str) -> None:
     _ChatState doesn't linger."""
     _PENDING.pop(approval_id, None)
 
+
+# Milestone AU — one interactive turn at a time. Without this, two concurrent
+# turns (two browser tabs, or web + Telegram at once) interleave the same
+# conversation history. Held for the body of stream_chat and resolve_approval's
+# continuation; an approval event ends the stream (the generator returns), so
+# the lock never waits on a human. Autonomous loops (run_task, heartbeat,
+# webhooks, sleep passes) have their own contexts and stay outside it.
+_TURN_LOCK = asyncio.Lock()
+
 # One active screen watch at a time — in-memory, same survival caveats as _PENDING.
 _SCREEN_WATCH: dict | None = None  # {condition: str, interval_seconds: int, last_checked: float}
 
@@ -1100,45 +1109,52 @@ async def stream_chat(
     origin: str = "local",
 ):
     """Yields SSE-style event dicts (see _stream_rounds for the shapes). chat()
-    is a consumer of this — it accumulates the events into one ChatResult."""
-    touch_activity()
-    settings = get_settings()
+    is a consumer of this — it accumulates the events into one ChatResult.
 
-    history = await memory.get_history(session_id)
-    saved_text = message + _IMAGE_MARKER if image_b64 else message
-    await memory.save_message(session_id, "user", saved_text)
-    await _maybe_summarize(session_id, settings)
-    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
+    Milestone AU — the whole body (user-message save included, so history can't
+    interleave) runs under _TURN_LOCK. The lock is held from the first __anext__
+    until the generator finishes; consumers MUST aclose() the generator when they
+    stop early (all three do: _collect_stream, /chat/stream, device streaming),
+    which releases the lock deterministically instead of waiting on GC."""
+    async with _TURN_LOCK:
+        touch_activity()
+        settings = get_settings()
 
-    if image_b64:
-        user_content = [
-            {"type": "text", "text": message},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
-        ]
-    else:
-        user_content = message
+        history = await memory.get_history(session_id)
+        saved_text = message + _IMAGE_MARKER if image_b64 else message
+        await memory.save_message(session_id, "user", saved_text)
+        await _maybe_summarize(session_id, settings)
+        system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
 
-    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
+        if image_b64:
+            user_content = [
+                {"type": "text", "text": message},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+            ]
+        else:
+            user_content = message
 
-    kwargs: dict = {
-        "model": _resolve_model(settings, has_image=image_b64 is not None),
-        "messages": messages,
-    }
-    # Local models combine vision + tool-calling unreliably — observed hallucinating
-    # irrelevant tool calls instead of ever describing the image. Image-attached
-    # turns are vision-only for now; revisit once a stronger model makes this
-    # combination reliable (same reasoning _maybe_summarize already applies).
-    if not image_b64:
-        kwargs["tools"] = _select_tools(_gate_text(message, history))
-        kwargs["tool_choice"] = "auto"
-    if settings.llm_provider == "ollama":
-        kwargs["api_base"] = settings.ollama_base_url
-        kwargs["think"] = False
-        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
 
-    state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
-    async for event in _stream_rounds(state):
-        yield event
+        kwargs: dict = {
+            "model": _resolve_model(settings, has_image=image_b64 is not None),
+            "messages": messages,
+        }
+        # Local models combine vision + tool-calling unreliably — observed hallucinating
+        # irrelevant tool calls instead of ever describing the image. Image-attached
+        # turns are vision-only for now; revisit once a stronger model makes this
+        # combination reliable (same reasoning _maybe_summarize already applies).
+        if not image_b64:
+            kwargs["tools"] = _select_tools(_gate_text(message, history))
+            kwargs["tool_choice"] = "auto"
+        if settings.llm_provider == "ollama":
+            kwargs["api_base"] = settings.ollama_base_url
+            kwargs["think"] = False
+            kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+
+        state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
+        async for event in _stream_rounds(state):
+            yield event
 
 
 _IMAGE_MARKER = "\n[image attached]"
@@ -1148,26 +1164,33 @@ async def _collect_stream(events) -> ChatResult:
     """Accumulate a _stream_rounds/stream_chat event stream into one ChatResult
     (Milestone O — the non-streaming interface is a consumer of the streaming
     one). Exceptions raised inside the generator propagate to the caller, same
-    as the old non-streaming loop."""
+    as the old non-streaming loop.
+
+    Milestone AU — returning on a terminal event leaves the generator suspended
+    at that yield; the finally acloses it so stream_chat's _TURN_LOCK releases
+    now, not at GC time."""
     reply_parts: list[str] = []
-    async for event in events:
-        kind = event["type"]
-        if kind == "token":
-            reply_parts.append(event["text"])
-        elif kind == "approval":
-            return ChatResult(
-                session_id=event["session_id"],
-                approval=ApprovalRequest(id=event["id"], description=event["description"]),
-                tools_used=event["tools_used"],
-                images=event["images"],
-            )
-        elif kind in ("done", "error"):
-            return ChatResult(
-                session_id=event["session_id"],
-                reply=event["message"] if kind == "error" else "".join(reply_parts),
-                tools_used=event["tools_used"],
-                images=event["images"],
-            )
+    try:
+        async for event in events:
+            kind = event["type"]
+            if kind == "token":
+                reply_parts.append(event["text"])
+            elif kind == "approval":
+                return ChatResult(
+                    session_id=event["session_id"],
+                    approval=ApprovalRequest(id=event["id"], description=event["description"]),
+                    tools_used=event["tools_used"],
+                    images=event["images"],
+                )
+            elif kind in ("done", "error"):
+                return ChatResult(
+                    session_id=event["session_id"],
+                    reply=event["message"] if kind == "error" else "".join(reply_parts),
+                    tools_used=event["tools_used"],
+                    images=event["images"],
+                )
+    finally:
+        await events.aclose()
     raise RuntimeError("chat stream ended without a terminal event")
 
 
@@ -1198,24 +1221,29 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
     name = tc.function.name
     args = json.loads(tc.function.arguments)
 
-    state = pending.state
-    if approved:
-        result = await _run_tool(name, args)
-        state.tools_used.append(name)
-        _append_tool_result(state, tc, name, result)
-        await memory.log_tool_call(
-            name, state.origin, _audit_detail(name, args), session_id=state.session_id
-        )
-    else:
-        # Denial text is plain text, never the screenshot special-case payload —
-        # append directly rather than through _append_tool_result.
-        result = f"User denied permission to run {name}."
-        state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
-        await memory.log_tool_call(
-            name, state.origin, _audit_detail(name, args), status="denied", session_id=state.session_id
-        )
+    # Milestone AU — the continuation is the rest of an interactive turn, so it
+    # re-acquires the turn lock (the original stream released it when it ended
+    # at the approval event). Waiting for the lock here is waiting on another
+    # turn, never on a human.
+    async with _TURN_LOCK:
+        state = pending.state
+        if approved:
+            result = await _run_tool(name, args)
+            state.tools_used.append(name)
+            _append_tool_result(state, tc, name, result)
+            await memory.log_tool_call(
+                name, state.origin, _audit_detail(name, args), session_id=state.session_id
+            )
+        else:
+            # Denial text is plain text, never the screenshot special-case payload —
+            # append directly rather than through _append_tool_result.
+            result = f"User denied permission to run {name}."
+            state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
+            await memory.log_tool_call(
+                name, state.origin, _audit_detail(name, args), status="denied", session_id=state.session_id
+            )
 
-    next_pending = await _process_tool_calls(state, pending.remaining)
-    if next_pending is not None:
-        return next_pending
-    return await _collect_stream(_stream_rounds(state))
+        next_pending = await _process_tool_calls(state, pending.remaining)
+        if next_pending is not None:
+            return next_pending
+        return await _collect_stream(_stream_rounds(state))

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass
 
@@ -179,7 +180,12 @@ def clear_pending():
     agent._PENDING.clear()
     agent._SCREEN_WATCH = None
     agent._SYSTEM_WATCH = None
+    # Milestone AU — a fresh turn lock per test: one bound to a previous test's
+    # (closed) event loop, or left held by a deliberately-abandoned generator,
+    # must never leak into the next test.
+    agent._TURN_LOCK = asyncio.Lock()
     yield
     agent._PENDING.clear()
     agent._SCREEN_WATCH = None
     agent._SYSTEM_WATCH = None
+    agent._TURN_LOCK = asyncio.Lock()

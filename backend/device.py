@@ -420,34 +420,51 @@ async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str
     full_text = ""
     tools_used: list[str] = []
     images: list[str] = []
-    async for event in agent.stream_chat(text, session_id, remote=conn.remote, origin="device"):
-        kind = event["type"]
-        if kind == "token":
-            buffer += event["text"]
-            full_text += event["text"]
-            sentences, buffer = voice.pop_sentences(buffer)
-            for sentence in sentences:
-                await _send_speak(conn, sentence)
-        elif kind == "approval":
-            conn.stream_saved = True  # whatever follows is saved by resolve_approval
-            if conn.has("display"):
-                conn.pending_approval_id = event["id"]
-                await conn.send_json(
-                    {"type": "approval", "id": event["id"], "description": event["description"]}
-                )
-                return  # busy stays True until approval_response
-            # No display to ask on — deny and continue, same as the briefing loop.
-            result = await agent.resolve_approval(event["id"], approved=False)
-            await _deliver(conn, result, denied=[event["description"]])
-            return
-        elif kind == "done":
-            conn.stream_saved = True
-            tools_used = event["tools_used"]
-            images = event["images"]
-        elif kind == "error":
-            conn.stream_saved = True  # the fallback message was saved — speak it too
-            buffer += " " + event["message"]
-            full_text += " " + event["message"]
+    # Milestone AU — stream_chat holds the turn lock while suspended, so this
+    # consumer must aclose() it whenever it stops early (approval returns,
+    # barge-in cancellation), and the speaker-only auto-deny must run AFTER the
+    # stream is closed — resolve_approval re-acquires the lock, and calling it
+    # while the generator still held it would deadlock.
+    deny_id: str | None = None
+    deny_description = ""
+    stream = agent.stream_chat(text, session_id, remote=conn.remote, origin="device")
+    try:
+        async for event in stream:
+            kind = event["type"]
+            if kind == "token":
+                buffer += event["text"]
+                full_text += event["text"]
+                sentences, buffer = voice.pop_sentences(buffer)
+                for sentence in sentences:
+                    await _send_speak(conn, sentence)
+            elif kind == "approval":
+                conn.stream_saved = True  # whatever follows is saved by resolve_approval
+                if conn.has("display"):
+                    conn.pending_approval_id = event["id"]
+                    await conn.send_json(
+                        {"type": "approval", "id": event["id"], "description": event["description"]}
+                    )
+                    return  # busy stays True until approval_response
+                # No display to ask on — deny and continue (below, once the
+                # stream is closed), same as the briefing loop.
+                deny_id = event["id"]
+                deny_description = event["description"]
+                break
+            elif kind == "done":
+                conn.stream_saved = True
+                tools_used = event["tools_used"]
+                images = event["images"]
+            elif kind == "error":
+                conn.stream_saved = True  # the fallback message was saved — speak it too
+                buffer += " " + event["message"]
+                full_text += " " + event["message"]
+    finally:
+        await stream.aclose()
+
+    if deny_id is not None:
+        result = await agent.resolve_approval(deny_id, approved=False)
+        await _deliver(conn, result, denied=[deny_description])
+        return
 
     full_text = full_text.strip()
     # display before the seconds-long synthesis of the tail so text lands now

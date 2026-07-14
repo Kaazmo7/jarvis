@@ -507,6 +507,37 @@ async def chat_image(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
+async def _hud_chat_stream(message: str, session_id: str, remote: bool):
+    """Milestone AU — the /chat/stream event source. Tracks what the client
+    actually saw so an abandoned stream (stop button, closed tab) leaves history
+    matching the screen: the partial reply is saved with the same
+    "[interrupted]" marker the voice barge-in path uses. The finally acloses
+    stream_chat so its turn lock releases now, not at GC time."""
+    stream = agent.stream_chat(
+        message, session_id, remote=remote,
+        origin=("remote" if remote else "local"),
+    )
+    shown: list[str] = []
+    settled = False
+    try:
+        async for event in stream:
+            if event["type"] == "token":
+                shown.append(event["text"])
+            elif event["type"] in ("done", "error", "approval"):
+                settled = True
+            yield {"data": json.dumps(event)}
+    except (asyncio.CancelledError, GeneratorExit):
+        if not settled and shown:
+            await memory.save_message(
+                session_id, "assistant", "".join(shown) + " [interrupted]"
+            )
+        raise
+    except Exception as e:
+        yield {"data": json.dumps({"type": "error", "message": str(e), "session_id": session_id})}
+    finally:
+        await stream.aclose()
+
+
 @app.post("/chat/stream")
 @limiter.limit("30/minute")
 async def chat_stream(
@@ -516,18 +547,7 @@ async def chat_stream(
 ):
     session_id = body.session_id or DEFAULT_SESSION_ID
     remote = came_via_tunnel(request.headers)
-
-    async def generate():
-        try:
-            async for event in agent.stream_chat(
-                body.message, session_id, remote=remote,
-                origin=("remote" if remote else "local"),
-            ):
-                yield {"data": json.dumps(event)}
-        except Exception as e:
-            yield {"data": json.dumps({"type": "error", "message": str(e), "session_id": session_id})}
-
-    return EventSourceResponse(generate())
+    return EventSourceResponse(_hud_chat_stream(body.message, session_id, remote))
 
 
 @app.post("/chat/approve", response_model=ChatResponse)

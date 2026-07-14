@@ -129,6 +129,12 @@ export default function ChatPage() {
   // Setup status — drives the no-brain banner, voice guards, and help-panel
   // "needs setup" tags. Null while loading/unreachable = no warnings shown.
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
+  // Milestone AU — type-ahead queue: messages typed while a reply streams (or
+  // an approval is pending) wait here and auto-send in order. Per-tab, in-memory.
+  const [queuedMsgs, setQueuedMsgs] = useState<string[]>([]);
+  // Milestone AU — aborts the in-flight stream (the stop button). Only set for
+  // streaming text turns; image sends aren't stoppable.
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (timers.length === 0) return;
@@ -355,6 +361,8 @@ export default function ChatPage() {
 
   async function sendUserMessage(text: string, autoSpeak = false) {
     if (!token) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
     setMessages((prev) => [
       ...prev,
       { role: "user", text, time: Date.now() },
@@ -366,7 +374,7 @@ export default function ChatPage() {
       let fullText = "";
       let toolsUsed: string[] = [];
 
-      for await (const event of streamMessage(text, sessionId, token)) {
+      for await (const event of streamMessage(text, sessionId, token, ac.signal)) {
         if (event.type === "token") {
           fullText += event.text;
           setMessages((prev) => {
@@ -407,21 +415,59 @@ export default function ChatPage() {
         }
       }
     } catch {
-      setMessages((prev) => {
-        const next = [...prev];
-        next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
-        return next;
-      });
+      // A deliberate stop isn't an error: the partial reply stays on screen
+      // (the backend saved it to history marked "[interrupted]").
+      if (!ac.signal.aborted) {
+        setMessages((prev) => {
+          const next = [...prev];
+          next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
+          return next;
+        });
+      }
     } finally {
+      abortRef.current = null;
       setLoading(false);
       inputRef.current?.focus();
     }
   }
 
+  function handleStop() {
+    abortRef.current?.abort();
+  }
+
+  // Milestone AU — tap a queued chip to pull its text back into the input for
+  // editing (the input IS the editor). Never clobber something being typed.
+  function reclaimQueued(index: number) {
+    if (input.trim()) return;
+    const text = queuedMsgs[index];
+    setQueuedMsgs((q) => q.filter((_, i) => i !== index));
+    setInput(text);
+    inputRef.current?.focus();
+  }
+
+  // Milestone AU — drain the type-ahead queue: whenever the turn (and any
+  // pending approval) finishes, send the next queued message.
+  useEffect(() => {
+    if (loading || pendingApproval || queuedMsgs.length === 0) return;
+    const next = queuedMsgs[0];
+    setQueuedMsgs((q) => q.slice(1));
+    sendUserMessage(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, pendingApproval, queuedMsgs]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
-    if ((!text && !attachedImage) || !token || loading || pendingApproval) return;
+    if (!token) return;
+    // Busy → queue instead of dropping the keystroke (Milestone AU).
+    if (loading || pendingApproval) {
+      if (text) {
+        setQueuedMsgs((q) => [...q, text]);
+        setInput("");
+      }
+      return;
+    }
+    if (!text && !attachedImage) return;
 
     setInput("");
     if (attachedImage) {
@@ -822,6 +868,14 @@ export default function ChatPage() {
               <div className="holo-panel holo-brackets rounded-sm px-4 py-2.5 flex items-center gap-3">
                 <span className="text-[10px] text-cyan-500 uppercase tracking-[0.25em]">Processing</span>
                 <span className="hud-loader block w-20 h-[3px]" />
+                {abortRef.current && (
+                  <button
+                    onClick={handleStop}
+                    className="text-[10px] text-gray-500 hover:text-amber-300 transition-colors uppercase tracking-wider cursor-pointer"
+                  >
+                    stop
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -938,6 +992,23 @@ export default function ChatPage() {
         </div>
       )}
 
+      {/* Milestone AU — type-ahead queue chips: tap to pull one back into the input */}
+      {queuedMsgs.length > 0 && (
+        <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 shrink-0">
+          <span className="text-[10px] text-cyan-800 uppercase tracking-wider">queued</span>
+          {queuedMsgs.map((q, i) => (
+            <button
+              key={`${i}-${q}`}
+              onClick={() => reclaimQueued(i)}
+              title="Tap to edit — moves it back into the input"
+              className="max-w-[240px] truncate text-[11px] text-cyan-300 bg-cyan-950/40 border border-cyan-900/50 rounded-full px-3 py-1 hover:bg-cyan-900/40 hover:text-cyan-100 transition-colors cursor-pointer"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Attached image preview */}
       {attachedImagePreviewUrl && (
         <div className="mx-4 mb-2 flex items-center gap-2 shrink-0">
@@ -969,15 +1040,20 @@ export default function ChatPage() {
           ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={recording ? "Listening..." : "Message Jarvis..."}
-          disabled={loading || !!pendingApproval}
+          placeholder={
+            recording
+              ? "Listening..."
+              : loading || pendingApproval
+                ? "Type ahead — Enter queues it..."
+                : "Message Jarvis..."
+          }
           className="flex-1 bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-2.5 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 disabled:opacity-50 transition-all"
         />
         <button
           type="submit"
-          disabled={loading || !!pendingApproval || (!input.trim() && !attachedImage)}
-          title="Send"
-          aria-label="Send"
+          disabled={!input.trim() && !attachedImage}
+          title={loading || pendingApproval ? "Queue message" : "Send"}
+          aria-label={loading || pendingApproval ? "Queue message" : "Send"}
           className="bg-cyan-500/20 hover:bg-cyan-400/30 border border-cyan-300/60 shadow-[0_0_14px_rgba(56,189,248,0.25)] disabled:opacity-40 rounded-sm px-4 py-2.5 text-cyan-100 transition-colors cursor-pointer"
         >
           <SendIcon />

@@ -832,6 +832,10 @@ export default function ChatPage() {
                 <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
                   {pendingApproval.description}
                 </p>
+                <p className="text-[10px] text-amber-500/80 leading-relaxed mb-3">
+                  Jarvis always asks before doing anything that changes your computer or sends
+                  anything on your behalf. Denying is always safe.
+                </p>
                 <div className="flex gap-2">
                   <button
                     onClick={() => handleApproval(true)}
@@ -1029,6 +1033,7 @@ export default function ChatPage() {
             </div>
             <p className="text-[10px] text-cyan-800">
               Also: voice (say “hey jarvis” once voice is set up), image questions (attach a photo), and more in Settings.
+              For anything that changes your computer or sends something, Jarvis asks for your approval first.
             </p>
           </div>
         </div>

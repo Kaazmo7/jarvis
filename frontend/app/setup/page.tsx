@@ -80,6 +80,9 @@ export default function SetupWizard() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
+  // Brain is the one skippable step Jarvis can't function without — warn once
+  // before letting the skip through.
+  const [brainSkipWarned, setBrainSkipWarned] = useState(false);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -120,6 +123,22 @@ export default function SetupWizard() {
     }, 2000);
     return () => clearInterval(timer);
   }, [token, anyRunning]);
+
+  function skipBrain() {
+    const configured = status
+      ? status.llm.provider === "ollama"
+        ? status.ollama.reachable && status.ollama.chat_model_pulled
+        : status.llm.credentials
+      : false;
+    if (!configured && !brainSkipWarned) {
+      setBrainSkipWarned(true);
+      setNote(
+        "Without a brain, Jarvis can't answer anything. You can add one later in Settings → AI — or press skip again to continue."
+      );
+      return;
+    }
+    next();
+  }
 
   function next() {
     setNote("");
@@ -560,7 +579,7 @@ export default function SetupWizard() {
                     {busy ? "Saving..." : "Continue"}
                   </button>
                 </div>
-                <button onClick={next} className={SKIP_CLASS}>skip</button>
+                <button onClick={skipBrain} className={SKIP_CLASS}>skip</button>
               </div>
             </>
           )}

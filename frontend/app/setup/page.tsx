@@ -124,7 +124,9 @@ export default function SetupWizard() {
   function next() {
     setNote("");
     if (step >= STEPS.length - 1) {
-      router.replace("/");
+      // ?welcome=1 → the chat page auto-sends an intro message, so the first
+      // thing a brand-new user sees after setup is Jarvis actually working.
+      router.replace("/?welcome=1");
     } else {
       setStep(step + 1);
     }

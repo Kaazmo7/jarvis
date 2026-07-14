@@ -182,6 +182,22 @@ export default function ChatPage() {
       ? setupStatus.ollama.reachable && setupStatus.ollama.chat_model_pulled
       : setupStatus.llm.credentials);
 
+  // Guided first success — the setup wizard finishes to /?welcome=1 and we
+  // auto-send one intro message, so a new user's first sight is Jarvis working.
+  // The param is stripped immediately so a refresh doesn't re-send; if the
+  // brain isn't ready the no-brain banner takes over instead.
+  const welcomeHandledRef = useRef(false);
+  useEffect(() => {
+    if (!token || setupStatus === null || welcomeHandledRef.current) return;
+    if (!new URLSearchParams(window.location.search).has("welcome")) return;
+    welcomeHandledRef.current = true;
+    window.history.replaceState(null, "", "/");
+    if (brainReady) {
+      sendUserMessage("Introduce yourself and tell me three things you can do.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, setupStatus, brainReady]);
+
   useEffect(() => {
     if (!token) return;
     if (typeof Notification !== "undefined" && Notification.permission === "default") {

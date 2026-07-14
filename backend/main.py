@@ -38,6 +38,7 @@ from auth import decode_token, get_current_user, router as auth_router
 from config import Settings, get_settings
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
+from memory_api import router as memory_router
 from schedules_api import router as schedules_router
 from setup_api import router as setup_router
 from webhooks_api import router as webhooks_router
@@ -341,6 +342,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(devices_router)
+app.include_router(memory_router)
 app.include_router(schedules_router)
 app.include_router(webhooks_router)
 

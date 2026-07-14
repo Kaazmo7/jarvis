@@ -75,4 +75,4 @@
 | 63 | Secrets at rest — DPAPI keyring for secret-classed `.env` fields, sentinel + fallback reads | Done — VISION.md Milestone AR; `backend/secrets_store.py`, `SECRETS_IN_KEYRING` off by default, keyring-aware `write_env_values` + Settings resolver + startup migration |
 | 64 | Agent self-planning — `update_plan` checklist tool for the run_task loop (the TodoWrite pattern) | Done — VISION.md Milestone AS; measure-first, `task_planning_enabled` off by default, `python evals/run_task_planning_evals.py` for the off/on delta |
 | 65 | Message management — type-ahead queue, interactive-turn lock, stop button (the Claude Code pattern) | Done — VISION.md Milestone AU; `_TURN_LOCK` in agent.py, HUD type-ahead queue + stop, `[interrupted]` partial saves |
-| 66 | Memory viewer — Settings Memory tab (facts/summary/notes/contacts, view+edit+delete) | Planned — VISION.md Milestone AV |
+| 66 | Memory viewer — Settings Memory tab (facts/summary/notes/contacts, view+edit+delete) | Done — VISION.md Milestone AV; `backend/memory_api.py` + Settings Memory tab, creation stays chat-driven |

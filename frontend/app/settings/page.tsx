@@ -7,15 +7,21 @@ import {
   connectSpotify,
   createDevice,
   createWebhook,
+  deleteContact,
+  deleteFact,
+  deleteNote,
   deleteSchedule,
   deleteWebhook,
   disable2FA,
   enable2FA,
   generate2FA,
   getAuditLog,
+  getContact,
   getHealth,
   getLlmMetrics,
   getInstallStatus,
+  getMemoryOverview,
+  getNote,
   getSetupConfig,
   getDiagnostics,
   getSetupStatus,
@@ -23,7 +29,11 @@ import {
   listSchedules,
   listWebhooks,
   login,
+  putContact,
+  putFact,
+  putNote,
   putSetupConfig,
+  putSummary,
   revokeDevice,
   testIntegration,
   updateSchedule,
@@ -31,6 +41,8 @@ import {
   secureCredentials,
   startInstall,
   type AuditEntry,
+  type MemoryContact,
+  type MemoryOverview,
   type HealthInfo,
   type LlmMetrics,
   type InstallJob,
@@ -244,6 +256,7 @@ const SECTION_MAP: Record<string, SectionDef> = Object.fromEntries(SECTIONS.map(
 // by title; every SECTIONS entry lives in exactly one tab (see the switch below).
 const TABS: { id: string; label: string; sections: string[] }[] = [
   { id: "ai", label: "AI", sections: ["LLM", "Semantic memory", "Sleep-time memory"] },
+  { id: "memory", label: "Memory", sections: [] },
   {
     id: "integrations",
     label: "Integrations",
@@ -308,6 +321,17 @@ export default function SettingsPage() {
   const [twofaNote, setTwofaNote] = useState("");
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [copied, setCopied] = useState(false);
+  // Milestone AV — memory viewer/editor. One row edits at a time: the fact
+  // being edited, the note/contact expanded open. Summary edits buffer in a
+  // draft that's null until touched (so a background refetch can't clobber
+  // typing, and Save stays disabled while unchanged).
+  const [memoryData, setMemoryData] = useState<MemoryOverview | null>(null);
+  const [editingFactKey, setEditingFactKey] = useState<string | null>(null);
+  const [factDraft, setFactDraft] = useState("");
+  const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
+  const [openNote, setOpenNote] = useState<{ title: string; body: string } | null>(null);
+  const [openContact, setOpenContact] = useState<MemoryContact | null>(null);
+  const [memoryBusy, setMemoryBusy] = useState(false);
 
   async function handleCopyDiagnostics() {
     if (!token) return;
@@ -343,6 +367,7 @@ export default function SettingsPage() {
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
     getHealth().then(setHealth).catch(() => {});
+    getMemoryOverview(token).then(setMemoryData).catch(() => {});
   }, [token]);
 
   // Poll install jobs every 2s only while one is running.
@@ -557,6 +582,139 @@ export default function SettingsPage() {
     }
   }
 
+  // Milestone AV — memory viewer/editor handlers. Every mutation refetches the
+  // overview (simplest consistency; the panel is low-traffic).
+  async function handleSaveFact(key: string) {
+    if (!token) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await putFact(key, factDraft, token);
+      setEditingFactKey(null);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to save the fact");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function handleForgetFact(key: string) {
+    if (!token) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await deleteFact(key, token);
+      if (editingFactKey === key) setEditingFactKey(null);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to forget the fact");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function handleSaveSummary() {
+    if (!token || summaryDraft === null) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await putSummary(summaryDraft, token);
+      setSummaryDraft(null);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to save the summary");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function handleOpenNote(title: string) {
+    if (!token) return;
+    if (openNote?.title === title) {
+      setOpenNote(null); // toggle closed, discarding any unsaved edit
+      return;
+    }
+    setError("");
+    try {
+      setOpenNote(await getNote(title, token));
+    } catch {
+      setError("Failed to load the note");
+    }
+  }
+
+  async function handleSaveNote() {
+    if (!token || !openNote) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await putNote(openNote.title, openNote.body, token);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to save the note");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function handleDeleteNote(title: string) {
+    if (!token) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await deleteNote(title, token);
+      setOpenNote(null);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to delete the note");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function handleOpenContact(name: string) {
+    if (!token) return;
+    if (openContact?.name === name) {
+      setOpenContact(null);
+      return;
+    }
+    setError("");
+    try {
+      setOpenContact(await getContact(name, token));
+    } catch {
+      setError("Failed to load the contact");
+    }
+  }
+
+  async function handleSaveContact() {
+    if (!token || !openContact) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await putContact(openContact, token);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to save the contact");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
+  async function handleDeleteContact(name: string) {
+    if (!token) return;
+    setError("");
+    setMemoryBusy(true);
+    try {
+      await deleteContact(name, token);
+      setOpenContact(null);
+      setMemoryData(await getMemoryOverview(token));
+    } catch {
+      setError("Failed to delete the contact");
+    } finally {
+      setMemoryBusy(false);
+    }
+  }
+
   async function handleToggleRemoteRestrictions(checked: boolean) {
     if (!token) return;
     setError("");
@@ -767,6 +925,203 @@ export default function SettingsPage() {
         {/* Config sections for the active tab. System renders its config lower,
             after its diagnostics panels. */}
         {activeTab !== "system" && sectionEls(activeTab)}
+
+        {/* Memory viewer/editor (Milestone AV) — creation stays chat-driven;
+            this manages what exists. */}
+        {activeTab === "memory" && (
+          <>
+            <section className="holo-panel holo-brackets p-5 space-y-3">
+              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Facts</h2>
+              <p className="text-[10px] text-cyan-700">
+                What Jarvis has saved about you. To add one, just tell Jarvis in chat
+                (&quot;remember that ...&quot;).
+              </p>
+              {!memoryData ? (
+                <div className="hud-loader h-1.5 w-full rounded-sm" />
+              ) : Object.keys(memoryData.facts).length === 0 ? (
+                <p className="text-[10px] text-cyan-800">Nothing saved yet — ask Jarvis to remember something.</p>
+              ) : (
+                <div className="space-y-2">
+                  {Object.entries(memoryData.facts).map(([key, value]) => (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                    >
+                      <span className="text-xs text-cyan-100 min-w-0 flex-1">
+                        {key}
+                        {editingFactKey === key ? (
+                          <input
+                            value={factDraft}
+                            onChange={(e) => setFactDraft(e.target.value)}
+                            className={`${INPUT_CLASS} mt-1`}
+                            autoFocus
+                          />
+                        ) : (
+                          <span className="text-[10px] text-cyan-800 block truncate">{value}</span>
+                        )}
+                      </span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        {editingFactKey === key ? (
+                          <>
+                            <button onClick={() => handleSaveFact(key)} disabled={memoryBusy} className={BUTTON_CLASS}>
+                              Save
+                            </button>
+                            <button onClick={() => setEditingFactKey(null)} className={BUTTON_CLASS}>
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => { setEditingFactKey(key); setFactDraft(value); }}
+                              className={BUTTON_CLASS}
+                            >
+                              Edit
+                            </button>
+                            <button onClick={() => handleForgetFact(key)} disabled={memoryBusy} className={BUTTON_CLASS}>
+                              Forget
+                            </button>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="holo-panel holo-brackets p-5 space-y-3">
+              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Conversation summary</h2>
+              <p className="text-[10px] text-cyan-700">
+                Jarvis maintains this automatically as chats age out of the recent window. Edits
+                stay until it next folds in new conversation.
+              </p>
+              {!memoryData ? (
+                <div className="hud-loader h-1.5 w-full rounded-sm" />
+              ) : (
+                <>
+                  <textarea
+                    value={summaryDraft ?? memoryData.summary}
+                    onChange={(e) => setSummaryDraft(e.target.value)}
+                    rows={6}
+                    placeholder="(no summary yet — it appears once enough conversation has accumulated)"
+                    className={`${INPUT_CLASS} resize-y`}
+                  />
+                  <button
+                    onClick={handleSaveSummary}
+                    disabled={memoryBusy || summaryDraft === null || summaryDraft === memoryData.summary}
+                    className={BUTTON_CLASS}
+                  >
+                    Save summary
+                  </button>
+                </>
+              )}
+            </section>
+
+            <section className="holo-panel holo-brackets p-5 space-y-3">
+              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Notes</h2>
+              {!memoryData ? (
+                <div className="hud-loader h-1.5 w-full rounded-sm" />
+              ) : memoryData.notes.length === 0 ? (
+                <p className="text-[10px] text-cyan-800">No notes yet — ask Jarvis to take one.</p>
+              ) : (
+                <div className="space-y-2">
+                  {memoryData.notes.map((n) => (
+                    <div key={n.id} className="border border-cyan-900/40 rounded-sm">
+                      <button
+                        onClick={() => handleOpenNote(n.title)}
+                        className="w-full text-left px-3 py-2.5 text-xs text-cyan-100 cursor-pointer hover:text-cyan-300 transition-colors"
+                      >
+                        {n.title}
+                        <span className="float-right text-cyan-800">{openNote?.title === n.title ? "−" : "+"}</span>
+                      </button>
+                      {openNote?.title === n.title && (
+                        <div className="px-3 pb-3 space-y-2">
+                          <textarea
+                            value={openNote.body}
+                            onChange={(e) => setOpenNote({ ...openNote, body: e.target.value })}
+                            rows={4}
+                            className={`${INPUT_CLASS} resize-y`}
+                          />
+                          <div className="flex gap-2">
+                            <button onClick={handleSaveNote} disabled={memoryBusy} className={BUTTON_CLASS}>
+                              Save
+                            </button>
+                            <button onClick={() => handleDeleteNote(n.title)} disabled={memoryBusy} className={BUTTON_CLASS}>
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="holo-panel holo-brackets p-5 space-y-3">
+              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Contacts</h2>
+              {!memoryData ? (
+                <div className="hud-loader h-1.5 w-full rounded-sm" />
+              ) : memoryData.contacts.length === 0 ? (
+                <p className="text-[10px] text-cyan-800">No contacts yet — tell Jarvis about someone.</p>
+              ) : (
+                <div className="space-y-2">
+                  {memoryData.contacts.map((c) => (
+                    <div key={c.id} className="border border-cyan-900/40 rounded-sm">
+                      <button
+                        onClick={() => handleOpenContact(c.name)}
+                        className="w-full text-left px-3 py-2.5 text-xs text-cyan-100 cursor-pointer hover:text-cyan-300 transition-colors"
+                      >
+                        {c.name}
+                        {c.relationship && <span className="text-[10px] text-cyan-800 ml-2">{c.relationship}</span>}
+                        <span className="float-right text-cyan-800">{openContact?.name === c.name ? "−" : "+"}</span>
+                      </button>
+                      {openContact?.name === c.name && (
+                        <div className="px-3 pb-3 space-y-2">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <input
+                              placeholder="Email"
+                              value={openContact.email}
+                              onChange={(e) => setOpenContact({ ...openContact, email: e.target.value })}
+                              className={INPUT_CLASS}
+                            />
+                            <input
+                              placeholder="Phone"
+                              value={openContact.phone}
+                              onChange={(e) => setOpenContact({ ...openContact, phone: e.target.value })}
+                              className={INPUT_CLASS}
+                            />
+                            <input
+                              placeholder="Relationship"
+                              value={openContact.relationship}
+                              onChange={(e) => setOpenContact({ ...openContact, relationship: e.target.value })}
+                              className={INPUT_CLASS}
+                            />
+                            <input
+                              placeholder="Notes"
+                              value={openContact.notes}
+                              onChange={(e) => setOpenContact({ ...openContact, notes: e.target.value })}
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div className="flex gap-2">
+                            <button onClick={handleSaveContact} disabled={memoryBusy} className={BUTTON_CLASS}>
+                              Save
+                            </button>
+                            <button onClick={() => handleDeleteContact(c.name)} disabled={memoryBusy} className={BUTTON_CLASS}>
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
 
         {/* Integration status */}
         {activeTab === "system" && (

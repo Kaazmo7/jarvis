@@ -462,6 +462,76 @@ export async function deleteSchedule(id: number, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete schedule");
 }
 
+// Milestone AV — memory viewer/editor (Settings Memory tab). Creation stays
+// chat-driven; these manage what exists.
+export type MemoryNoteRef = { id: number; title: string };
+export type MemoryContactRef = { id: number; name: string; relationship: string };
+export type MemoryContact = {
+  name: string;
+  email: string;
+  phone: string;
+  relationship: string;
+  notes: string;
+};
+export type MemoryOverview = {
+  facts: Record<string, string>;
+  summary: string;
+  notes: MemoryNoteRef[];
+  contacts: MemoryContactRef[];
+};
+
+export async function getMemoryOverview(token: string): Promise<MemoryOverview> {
+  return (await getAuthed("/memory", token)).json();
+}
+
+async function memoryMutate(path: string, method: "PUT" | "DELETE", token: string, body?: object): Promise<void> {
+  const res = await fetch(`${apiBase()}${path}`, {
+    method,
+    headers: body
+      ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
+      : { Authorization: `Bearer ${token}` },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Request failed");
+}
+
+export async function putFact(key: string, value: string, token: string): Promise<void> {
+  return memoryMutate("/memory/facts", "PUT", token, { key, value });
+}
+
+export async function deleteFact(key: string, token: string): Promise<void> {
+  return memoryMutate(`/memory/facts?key=${encodeURIComponent(key)}`, "DELETE", token);
+}
+
+export async function putSummary(content: string, token: string): Promise<void> {
+  return memoryMutate("/memory/summary", "PUT", token, { content });
+}
+
+export async function getNote(title: string, token: string): Promise<{ title: string; body: string }> {
+  return (await getAuthed(`/memory/note?title=${encodeURIComponent(title)}`, token)).json();
+}
+
+export async function putNote(title: string, body: string, token: string): Promise<void> {
+  return memoryMutate("/memory/notes", "PUT", token, { title, body });
+}
+
+export async function deleteNote(title: string, token: string): Promise<void> {
+  return memoryMutate(`/memory/notes?title=${encodeURIComponent(title)}`, "DELETE", token);
+}
+
+export async function getContact(name: string, token: string): Promise<MemoryContact> {
+  return (await getAuthed(`/memory/contact?name=${encodeURIComponent(name)}`, token)).json();
+}
+
+export async function putContact(contact: MemoryContact, token: string): Promise<void> {
+  return memoryMutate("/memory/contacts", "PUT", token, contact);
+}
+
+export async function deleteContact(name: string, token: string): Promise<void> {
+  return memoryMutate(`/memory/contacts?name=${encodeURIComponent(name)}`, "DELETE", token);
+}
+
 // Milestone J — security log (tool-call audit).
 export type AuditEntry = {
   id: number;

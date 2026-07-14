@@ -1667,6 +1667,14 @@ update/delete with 404s.
 **Verify:** seed a fact/note/contact/summary → Settings → Memory tab shows
 all four → edit a fact value, reload, it stuck → forget it → gone.
 
+**Done (2026-07-14)** — built as specced, no deviations.
+`tests/test_memory_api.py` (15 model-free tests: per-route 401s, overview over
+all four kinds, fact upsert/delete, summary rewrite preserves the cursor, note
+and contact round-trips with 404s). Full suite **400 passed**. Live-verified
+headless against an isolated instance: all four kinds render, a fact edit
+persists across reload, Forget removes the row, a note body lazy-loads on
+expand. Write-up: docs/memory.md "Memory viewer/editor".
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

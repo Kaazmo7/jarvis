@@ -1618,6 +1618,55 @@ scope that re-cancels EVERY await in the frame, so the interrupted-save had to
 run as its own shielded task (`asyncio.ensure_future` + `shield`) to survive.
 Write-up: docs/agent.md "Turn serialization + interrupted streams".
 
+### AV — Memory viewer/editor (see what Jarvis knows)
+
+Everything Jarvis remembers lives in SQLite, invisible except through chat
+("what do you know about me?") or the gitignored `backend/memory.md` dump.
+Trust needs sight: seeing a wrong fact — and fixing or forgetting it on the
+spot — is the point. A Settings **Memory** tab shows facts, the rolling
+summary, notes, and contacts, with view + edit + delete. The Milestone Z
+convention holds: creation stays chat/agent-driven; Settings is the
+management surface.
+
+Build (thin — every storage helper already exists in `memory.py`):
+1. **`backend/memory_api.py`** (the `schedules_api.py` shape, auth on every
+   route): `GET /memory` returns `{facts, summary, notes, contacts}` in one
+   payload; `PUT`/`DELETE /memory/facts` (body `{key, value}` / `?key=` —
+   keys, titles, and names are arbitrary user strings, so mutations ride the
+   JSON body or query params, never path segments); `PUT /memory/summary` is
+   a **content-only rewrite that preserves `last_summarized_id`** (the sleep
+   memory `rewrite_summary` rule — editing text is orthogonal to what's been
+   folded in); `GET /memory/note?title=` + `PUT`/`DELETE /memory/notes`
+   (upsert body via `create_note`, which re-indexes); `GET
+   /memory/contact?name=` + `PUT`/`DELETE /memory/contacts`. Semantic index
+   stays in sync for free — `save_fact`/`forget_fact`/`create_note`/
+   `delete_note` already handle it.
+2. **Settings Memory tab** (`frontend/app/settings/page.tsx`): four
+   holo-panels — Facts (per-row Edit-in-place/Forget), Summary (textarea +
+   Save, helper text that Jarvis maintains it automatically), Notes (title
+   rows expanding to a lazy-fetched body textarea + Save/Delete), Contacts
+   (rows expanding to email/phone/relationship/notes + Save/Delete). Any
+   mutation refetches the overview.
+
+**Deliberately NOT:**
+- **No add forms** — creating memories is what chatting with Jarvis is for;
+  the panel manages what exists (the Milestone Z creation/management split).
+- **No delete confirmations** — matches the webhooks/schedules panels; the
+  daily backups (Milestone I) are the safety net.
+- **No audit rows for Settings-side edits** — the audit log tracks *tool*
+  calls; an authed human clicking in Settings isn't one (schedules_api
+  precedent).
+- **Contacts stay semantically un-indexed** (kind ∈ note|fact|document —
+  unchanged).
+
+Tests (`tests/test_memory_api.py`, model-free): every route 401s untokened;
+overview round-trip over all four kinds; fact upsert + delete; summary
+rewrite preserves the cursor; note body edit/read/delete with 404s; contact
+update/delete with 404s.
+
+**Verify:** seed a fact/note/contact/summary → Settings → Memory tab shows
+all four → edit a fact value, reload, it stuck → forget it → gone.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

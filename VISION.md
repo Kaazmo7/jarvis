@@ -1593,6 +1593,31 @@ send in order as each reply lands; text Jarvis on Telegram while a web turn
 streams → answered after it, history cleanly ordered; stop mid-reply → tokens
 stop, the partial reply stays on screen and in history marked interrupted.
 
+**Done (2026-07-14)** — built as specced, two deviations found during build:
+- **The interrupted-save is per-consumer, not in `stream_chat`.** What should
+  land in history is what was *perceived*: the HUD saw yielded tokens (so
+  `main._hud_chat_stream` — the `/chat/stream` body, extracted to module level
+  for testability — tracks them and saves the partial on cancellation), while
+  a voice device only heard spoken sentences (Milestone K's save in
+  `device.py._barge_in` keeps that job, deliberately not unified). Putting the
+  save inside `stream_chat` would have double-saved the barge-in case with the
+  wrong content.
+- **A held-lock deadlock in the device speaker-only deny path.** `stream_chat`
+  holds the lock while suspended at a yield, so consumers must `aclose()` it
+  when stopping early (all three now do, in `finally` blocks) — and
+  `device._run_chat_streaming`'s auto-deny had to move to AFTER the stream is
+  closed, because `resolve_approval` re-acquires the lock.
+`tests/test_turn_lock.py` (4 model-free tests: serialization, approval never
+holds the lock, cancelled stream saves `[interrupted]` + releases, settled
+close adds nothing); `conftest` resets the lock per test. Full suite **381
+passed**. **Live-verified** against the real dev backend + Ollama: a real
+client disconnect three tokens into a streamed reply left
+`"One, two, three, four, [interrupted]"` in history — which caught a bug the
+unit tests couldn't: uvicorn delivers the disconnect through an anyio cancel
+scope that re-cancels EVERY await in the frame, so the interrupted-save had to
+run as its own shielded task (`asyncio.ensure_future` + `shield`) to survive.
+Write-up: docs/agent.md "Turn serialization + interrupted streams".
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

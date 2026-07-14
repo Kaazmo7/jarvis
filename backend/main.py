@@ -528,9 +528,18 @@ async def _hud_chat_stream(message: str, session_id: str, remote: bool):
             yield {"data": json.dumps(event)}
     except (asyncio.CancelledError, GeneratorExit):
         if not settled and shown:
-            await memory.save_message(
-                session_id, "assistant", "".join(shown) + " [interrupted]"
+            # A real disconnect cancels this frame through an anyio cancel
+            # scope that re-cancels EVERY await in it (verified live: a plain
+            # await here died before the INSERT landed). Run the save as its
+            # own task — immune to the scope — and shield the wait; if the
+            # wait is re-cancelled the task still completes on the loop.
+            save = asyncio.ensure_future(
+                memory.save_message(session_id, "assistant", "".join(shown) + " [interrupted]")
             )
+            try:
+                await asyncio.shield(save)
+            except (asyncio.CancelledError, GeneratorExit):
+                pass
         raise
     except Exception as e:
         yield {"data": json.dumps({"type": "error", "message": str(e), "session_id": session_id})}

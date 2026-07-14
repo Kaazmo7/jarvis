@@ -575,6 +575,15 @@ async def approve(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
+@app.get("/chat/history")
+async def chat_history(
+    username: Annotated[str, Depends(get_current_user)],
+    limit: int = 50,
+):
+    """Recent turns of the main session — the UI hydrates its transcript on load."""
+    return {"messages": await memory.get_history_with_times(DEFAULT_SESSION_ID, limit)}
+
+
 @app.get("/audit")
 async def audit(
     username: Annotated[str, Depends(get_current_user)],

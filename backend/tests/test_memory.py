@@ -43,6 +43,24 @@ async def test_get_history_respects_limit_and_returns_most_recent():
     assert [m["content"] for m in history] == ["message 3", "message 4"]
 
 
+async def test_get_history_with_times_round_trip():
+    await memory.save_message("s1", "user", "hello")
+    await memory.save_message("s1", "assistant", "hi there")
+    history = await memory.get_history_with_times("s1")
+    assert [(m["role"], m["content"]) for m in history] == [
+        ("user", "hello"),
+        ("assistant", "hi there"),
+    ]
+    assert all(m["created_at"] for m in history)
+
+
+async def test_get_history_with_times_respects_limit_and_returns_most_recent():
+    for i in range(5):
+        await memory.save_message("s1", "user", f"message {i}")
+    history = await memory.get_history_with_times("s1", limit=2)
+    assert [m["content"] for m in history] == ["message 3", "message 4"]
+
+
 async def test_get_messages_since_returns_only_newer_messages():
     await memory.save_message("s1", "user", "old")
     history = await memory.get_history("s1")

@@ -254,6 +254,28 @@ async def get_history(session_id: str, limit: int = 20) -> list[dict]:
     return [{"role": r["role"], "content": r["content"]} for r in rows]
 
 
+async def get_history_with_times(session_id: str, limit: int = 50) -> list[dict]:
+    """Like get_history but with created_at — for the UI transcript, never the LLM
+    (extra keys in an LLM messages list would break completions)."""
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            """
+            SELECT role, content, created_at FROM (
+                SELECT role, content, created_at, id FROM conversations
+                WHERE session_id = ?
+                ORDER BY id DESC LIMIT ?
+            ) ORDER BY id ASC
+            """,
+            (session_id, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        {"role": r["role"], "content": r["content"], "created_at": r["created_at"]}
+        for r in rows
+    ]
+
+
 async def get_messages_since(session_id: str, after_id: int) -> list[dict]:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row

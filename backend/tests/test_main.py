@@ -1,8 +1,11 @@
+import asyncio
+
 import pyotp
 from fastapi.testclient import TestClient
 
 import agent
 import main
+import memory
 from auth import create_access_token
 from config import Settings, get_settings
 from ratelimit import limiter
@@ -109,6 +112,29 @@ def test_chat_with_valid_token_calls_agent(monkeypatch):
         )
     assert resp.status_code == 200
     assert resp.json()["response"] == "ack"
+
+
+def test_chat_history_rejects_missing_token():
+    with TestClient(main.app) as client:
+        resp = client.get("/chat/history")
+    assert resp.status_code == 401
+
+
+def test_chat_history_returns_main_session_messages():
+    asyncio.run(memory.save_message(main.DEFAULT_SESSION_ID, "user", "hello"))
+    asyncio.run(memory.save_message(main.DEFAULT_SESSION_ID, "assistant", "hi there"))
+    asyncio.run(memory.save_message("other-session", "user", "not shown"))
+
+    token = create_access_token(get_settings())  # see JWT note above
+    with TestClient(main.app) as client:
+        resp = client.get("/chat/history", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    messages = resp.json()["messages"]
+    assert [(m["role"], m["content"]) for m in messages] == [
+        ("user", "hello"),
+        ("assistant", "hi there"),
+    ]
+    assert all(m["created_at"] for m in messages)
 
 
 # --- 2FA login (Milestone J) -------------------------------------------------

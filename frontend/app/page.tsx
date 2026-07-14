@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, getHealth, getSetupStatus, HealthInfo, JarvisEvent, SetupStatus, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, HealthInfo, JarvisEvent, SetupStatus, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { SpeakQueue } from "@/lib/speakQueue";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
@@ -179,6 +179,26 @@ export default function ChatPage() {
     if (!token) return;
     getHealth().then((h) => setUpdate(h.update ?? null)).catch(() => {});
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
+  }, [token]);
+
+  // Hydrate the transcript from server-side history so navigating to Settings
+  // (or a refresh) doesn't blank the chat. Ref-guarded against StrictMode's
+  // double effect run; prepended so anything that already arrived stays.
+  const historyLoadedRef = useRef(false);
+  useEffect(() => {
+    if (!token || historyLoadedRef.current) return;
+    historyLoadedRef.current = true;
+    getChatHistory(token)
+      .then((hist) => {
+        const restored: Message[] = hist.map((m) => ({
+          role: m.role === "user" ? "user" : "jarvis",
+          text: m.content,
+          // SQLite CURRENT_TIMESTAMP is UTC without a zone suffix.
+          time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
+        }));
+        if (restored.length > 0) setMessages((prev) => [...restored, ...prev]);
+      })
+      .catch(() => {});
   }, [token]);
 
   // Same "is the brain usable" predicate as the Settings setup-health panel.

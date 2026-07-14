@@ -161,6 +161,16 @@ export async function* streamMessage(
   }
 }
 
+// Recent turns of the main session, persisted server-side — the chat page
+// hydrates its transcript from this on load so navigation/refresh doesn't
+// blank the conversation.
+export type HistoryMessage = { role: "user" | "assistant"; content: string; created_at: string };
+
+export async function getChatHistory(token: string, limit = 50): Promise<HistoryMessage[]> {
+  const { messages } = await (await getAuthed(`/chat/history?limit=${limit}`, token)).json();
+  return messages;
+}
+
 // Typed deliverables pushed by the backend — since Milestone B they arrive
 // over the /device WebSocket (which replaced the /events socket).
 export type JarvisEvent =

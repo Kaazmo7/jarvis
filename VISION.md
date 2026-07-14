@@ -1519,6 +1519,75 @@ backoff paths, tree-kill helpers, dispatch/status). `docs/ops.md` written.
 **Deferred (needs user OK — mutates the machine):** remove the stray dev-Electron
 Run-key entry; confirm the single Jarvis login item.
 
+## Queued milestone AU (added 2026-07-14, user request)
+
+### AU — Message management: type-ahead queue, turn serialization, stop (the Claude Code pattern)
+
+Claude Code lets you keep typing while the agent works: messages queue visibly,
+deliver in order when the turn ends, and Esc interrupts a reply. Jarvis has none
+of that — and on this CPU, where one turn can take minutes, "you can't say
+anything until the reply finishes" is the single most-felt UX gap. Current
+behavior, per origin:
+- **HUD:** the input is `disabled={loading}` for the whole turn — typing is
+  simply impossible, and the thought you had mid-turn is gone by unlock.
+- **Backend:** nothing serializes interactive turns. Two `/chat/stream` calls
+  (two tabs, or web + Telegram simultaneously) run two agent loops concurrently
+  over the same history — an unguarded interleave the disabled input merely
+  hides. `stream_chat` saves the user message up front and the reply only at
+  `done`, so a mid-turn disconnect also silently loses the reply half.
+- **/device:** typed `text` while busy is refused with a hard error ("busy — a
+  chat is already in progress").
+- **Telegram:** accidentally correct within itself (the poll loop awaits each
+  message before fetching the next — natural FIFO) but races the other origins.
+
+Build (three pieces, smallest set that closes it):
+1. **Interactive turn lock** (the correctness fix): one module-level
+   `asyncio.Lock` held for the body of `stream_chat` (acquired `async with`
+   around the round loop, so cancellation/finalization releases it). All
+   interactive origins serialize for free — `chat()` is already a consumer
+   (Milestone O), covering `/chat`, `/chat/image`, device typed-text, and
+   Telegram. An approval event ends the generator, so **the lock never waits on
+   a human**; `resolve_approval`'s continuation re-acquires. Autonomous loops
+   (run_task, heartbeat, hooks, sleep passes, monitors) have their own contexts
+   and deliberately stay OUTSIDE the lock — they never touch conversation
+   history mid-turn anyway.
+2. **HUD type-ahead queue** (client-side, `page.tsx`): the input never disables
+   while a reply streams; Enter while `loading` appends to a visible pending
+   list (small chips above the input, tap to remove), and each `done` auto-sends
+   the next. Per-tab, in-memory — surviving a refresh isn't worth the plumbing
+   (the `_PENDING`/timers durability trade-off again). No vitest extraction
+   unless the wiring turns out messy; a FIFO of strings isn't speakQueue.
+3. **Stop button** (the Esc analog): while a turn streams, a stop control
+   aborts the fetch (`AbortController`); sse-starlette cancels the generator
+   server-side. Catch the `CancelledError`/`GeneratorExit` in the stream path to
+   save the partial reply to history with the `[interrupted]` marker (Milestone
+   K's voice barge-in precedent) so memory matches what was seen, and release
+   the turn lock via the `async with`. This also fixes today's silent
+   tab-close case for free.
+
+**Deliberately NOT:**
+- **Mid-turn steering** (Claude Code injects queued messages between tool
+  rounds of the running turn): real complexity, and feeding surprise context
+  into a weak local model mid-loop is a reliability risk, not a feature.
+  Queue-to-next-turn is the right single-user answer; revisit post-P if the GPU
+  model makes steering trustworthy.
+- **No server-side queue store or queue APIs** — the queue is per-tab UI state.
+- **No editing queued messages** — remove and retype.
+- **/device typed-text keeps its per-connection busy error** — the global lock
+  fixes the cross-origin race (a device chat now waits its turn instead of
+  interleaving); per-device queueing of voice/text is speculative.
+
+Tests (model-free, fake LLM): two concurrent `stream_chat` consumers serialize
+(second's history writes land after the first's terminal event); a pending
+approval does NOT hold the lock (a new turn runs while one waits); cancelling a
+mid-stream consumer saves the partial reply with `[interrupted]` and releases
+the lock for the next turn.
+
+**Verify:** send a message, immediately type two more → they queue visibly and
+send in order as each reply lands; text Jarvis on Telegram while a web turn
+streams → answered after it, history cleanly ordered; stop mid-reply → tokens
+stop, the partial reply stays on screen and in history marked interrupted.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

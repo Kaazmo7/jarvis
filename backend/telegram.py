@@ -29,6 +29,7 @@ import httpx
 
 import agent
 import events
+import llm
 from config import Settings, get_settings
 
 _API_BASE = "https://api.telegram.org"
@@ -111,7 +112,13 @@ async def _handle_update(update: dict, session_id: str) -> None:
         print(f"WARNING: ignoring Telegram message from unauthorized chat {chat_id}")
         return
 
-    result = await agent.chat(text, session_id=session_id, remote=True, origin="telegram")
+    try:
+        result = await agent.chat(text, session_id=session_id, remote=True, origin="telegram")
+    except Exception as e:
+        # Without this the failure only reaches the server log and the user
+        # gets silence — answer with the actionable version instead.
+        await _send_message(settings, chat_id, llm.friendly_error(e))
+        return
     # No approval UI on this channel — deny and fold, same as speaker-only
     # devices (device.py _deliver) and the briefing loop.
     denied: list[str] = []

@@ -70,6 +70,7 @@ import numpy as np
 
 import agent
 import events
+import llm
 import memory
 import voice
 from config import get_settings
@@ -702,7 +703,7 @@ async def _set_idle(conn: DeviceConnection) -> None:
 
 async def _fail(conn: DeviceConnection, exc: Exception) -> None:
     try:
-        await conn.send_json({"type": "error", "message": str(exc)})
+        await conn.send_json({"type": "error", "message": llm.friendly_error(exc)})
     except Exception:
         pass
     await _set_idle(conn)

@@ -799,7 +799,11 @@ async def test_integration(
     except asyncio.TimeoutError:
         return {"ok": False, "detail": "Timed out after 30s"}
     except Exception as e:
-        return {"ok": False, "detail": str(e) or type(e).__name__}
+        # friendly_error rewrites litellm failures (the "llm" tester) into
+        # actionable text and passes every other integration's error through.
+        import llm
+
+        return {"ok": False, "detail": llm.friendly_error(e) or type(e).__name__}
 
 
 # --- Guided Telegram pairing (Milestone AC) -------------------------------------

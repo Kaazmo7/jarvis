@@ -20,6 +20,7 @@ import json
 
 import agent
 import device
+import llm
 import events
 import heartbeat
 import local_voice
@@ -485,7 +486,7 @@ async def chat(
         )
         return _to_response(result)
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=llm.friendly_error(e))
 
 
 @app.post("/chat/image", response_model=ChatResponse)
@@ -507,7 +508,7 @@ async def chat_image(
         )
         return _to_response(result)
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=llm.friendly_error(e))
 
 
 async def _hud_chat_stream(message: str, session_id: str, remote: bool):
@@ -545,7 +546,7 @@ async def _hud_chat_stream(message: str, session_id: str, remote: bool):
                 pass
         raise
     except Exception as e:
-        yield {"data": json.dumps({"type": "error", "message": str(e), "session_id": session_id})}
+        yield {"data": json.dumps({"type": "error", "message": llm.friendly_error(e), "session_id": session_id})}
     finally:
         await stream.aclose()
 
@@ -575,7 +576,7 @@ async def approve(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=llm.friendly_error(e))
 
 
 @app.get("/chat/history")

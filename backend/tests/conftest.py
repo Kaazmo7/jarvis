@@ -8,6 +8,7 @@ import pytest
 import agent
 import config
 import heartbeat
+import llm
 import local_voice
 import main
 import memory
@@ -118,6 +119,7 @@ async def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "get_settings", lambda: test_settings)
     monkeypatch.setattr(memory, "get_settings", lambda: test_settings)
     monkeypatch.setattr(agent, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(llm, "get_settings", lambda: test_settings)
     monkeypatch.setattr(sleep_memory, "get_settings", lambda: test_settings)
     monkeypatch.setattr(heartbeat, "get_settings", lambda: test_settings)
     await memory.init_db()

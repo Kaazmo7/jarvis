@@ -60,6 +60,7 @@ type FieldDef = {
   label: string;
   kind: "text" | "password" | "select" | "checkbox";
   options?: string[];
+  providers?: string[]; // only render when llm_provider is one of these (e.g. no "Claude model" under ollama)
 };
 
 type SectionDef = { title: string; fields: FieldDef[]; spotify?: boolean };
@@ -82,18 +83,19 @@ const SECTIONS: SectionDef[] = [
     title: "LLM",
     fields: [
       { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "ollama"] },
-      { name: "anthropic_api_key", label: "Anthropic API key", kind: "password" },
+      { name: "anthropic_api_key", label: "Anthropic API key", kind: "password", providers: ["claude"] },
       {
         name: "anthropic_model",
         label: "Claude model",
         kind: "select",
         options: ["claude-sonnet-4-6", "claude-sonnet-5", "claude-opus-4-8", "claude-haiku-4-5"],
+        providers: ["claude"],
       },
-      { name: "openai_api_key", label: "OpenAI API key", kind: "password" },
-      { name: "google_api_key", label: "Google API key", kind: "password" },
-      { name: "ollama_base_url", label: "Ollama base URL", kind: "text" },
-      { name: "ollama_model", label: "Ollama chat model", kind: "text" },
-      { name: "ollama_vision_model", label: "Ollama vision model", kind: "text" },
+      { name: "openai_api_key", label: "OpenAI API key", kind: "password", providers: ["openai"] },
+      { name: "google_api_key", label: "Google API key", kind: "password", providers: ["gemini"] },
+      { name: "ollama_base_url", label: "Ollama base URL", kind: "text", providers: ["ollama"] },
+      { name: "ollama_model", label: "Ollama chat model", kind: "text", providers: ["ollama"] },
+      { name: "ollama_vision_model", label: "Ollama vision model", kind: "text", providers: ["ollama"] },
     ],
   },
   {
@@ -782,11 +784,15 @@ export default function SettingsPage() {
   }
 
   function renderConfigSection(section: SectionDef) {
+    // Same provider-conditional rendering the setup wizard's Brain step does —
+    // an unsaved dropdown change (edited) switches the visible fields live.
+    const provider = String(edited.llm_provider ?? config?.llm_provider?.value ?? "claude");
+    const fields = section.fields.filter((f) => !f.providers || f.providers.includes(provider));
     return (
       <section key={section.title} className="holo-panel holo-brackets p-5 space-y-3">
         <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// {section.title}</h2>
         <div className="grid gap-3 sm:grid-cols-2">
-          {section.fields.map((f) => {
+          {fields.map((f) => {
             const cfg = config?.[f.name];
             const restart = cfg?.restart_required;
             return (

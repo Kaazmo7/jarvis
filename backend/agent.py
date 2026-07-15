@@ -597,7 +597,7 @@ async def _run_autonomous_task(goal: str, running_id: int | None = None) -> None
     except asyncio.TimeoutError:
         report = f"The task hit its {settings.task_timeout_seconds}s time limit before finishing."
     except Exception as e:
-        report = f"The task failed: {e}"
+        report = f"The task failed: {llm.friendly_error(e)}"
     await memory.create_task_result(goal, report)
     # DELETE only after the result row exists — a crash in this window
     # double-reports (sweep + result) rather than losing the run (fail-loud).

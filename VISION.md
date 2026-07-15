@@ -1753,6 +1753,74 @@ bubble, `/clear`, and the mid-sentence-slash non-trigger all pass.
 Write-ups: docs/tools.md "Slash invocation", docs/frontend.md
 "Slash commands".
 
+## Queued milestone AX (added 2026-07-15, user request)
+
+### AX — Codex-style app shell (calm workspace redesign of the HUD)
+
+The Iron-Man holo HUD (Phases 12/25) is atmospheric but noisy: scanlines,
+glitch jitter, chromatic aberration, glowing borders, and all-caps mono text
+everywhere make long sessions tiring and make Jarvis read as a demo rather
+than a daily tool. Rework the frontend into a calm, Codex-desktop-style app
+shell (reference: `~/Projects/codex_example_UI.png` — left sidebar, centered
+welcome with quick-action cards, rounded composer with context chips).
+**Purely visual — zero behavior, API, or protocol changes.** The single main
+session stays the model; the sidebar is navigation, not a conversation list.
+
+Build (two phases, separately committed):
+
+**AX1 — theme foundation + chat shell:**
+1. **Tokens** (`globals.css`, `layout.tsx`): retire the scanline/grid body
+   background, scan bar, glitch/chroma/sheen/projector effects. Neutral
+   near-black palette (zinc scale), hairline borders, cyan demoted to a
+   sparse accent (active nav, focus, the orb). Body font becomes Inter via
+   `next/font` — Share Tech Mono stays only for timestamps/tool badges,
+   Orbitron only for the sidebar wordmark. Keep `msg-in`, the voice-dot
+   pulses, and the loader bar (recolored). `viewport.themeColor` follows the
+   new background. **Compatibility layer:** `.holo-panel`/`.holo-brackets`/
+   `.holo-panel-amber` are redefined as the new flat card styles (brackets
+   become no-ops), so settings/setup/login inherit the calm look before AX2
+   touches their markup.
+2. **App shell** (`page.tsx` + new `components/Sidebar.tsx`): two-column
+   layout. Sidebar (~240px; overlay drawer with a hamburger under `sm` —
+   phones via the PWA matter): wordmark, nav (Chat, Settings, "What can
+   Jarvis do?" opening the existing help modal), the Milestone Y timer pills
+   and Milestone AU queued chips move here as sidebar sections, footer =
+   connection dot + sign out. Main column: banners, transcript, composer.
+3. **Welcome state** (empty transcript): the orb centered where Codex puts
+   its logo, above a "What should we do, sir?" heading and four quick-start
+   cards built from the existing SUGGESTIONS. Once messages exist the orb
+   docks as a small always-animated instance at the top of the sidebar —
+   Phase 25 is not deleted.
+4. **Composer**: chips row (provider/model from `setupStatus.llm`, voice
+   state) above a rounded input bar: + attach, input, mic, always-listen,
+   circular send button that becomes stop while streaming. The slash menu
+   becomes a floating rounded panel anchored above the composer. Approval
+   card, update banner, no-brain banner, help modal restyled (amber stays
+   for approval/warnings).
+5. **Login** (`login/page.tsx`): same tokens — centered flat card, no glow.
+
+**AX2 — settings + setup markup pass:** sweep the inline cyan/holo classes
+in `settings/page.tsx` and `setup/page.tsx` onto the new tokens (mechanical
+class swaps; structure and tab logic untouched), then delete the AX1
+compatibility aliases.
+
+**Deliberately NOT:**
+- No multi-session / conversation-history sidebar — needs backend session
+  management; its own milestone if ever wanted.
+- No light mode, no theme toggle.
+- No new npm packages — icons stay inline SVG, fonts via `next/font`.
+- No behavior changes: every handler, socket, queue, approval, and slash
+  flow untouched — if a diff line isn't className/markup/CSS/font wiring,
+  it's out of scope.
+
+Tests: none new — the vitest suites are pure logic and unaffected. Gate:
+`tsc --noEmit` + `next build` (static export) clean; backend suite untouched.
+
+**Verify (live, dev backend):** sidebar renders and collapses at mobile
+width; welcome cards send; a streamed reply shows tool badges + stop; the
+approval card, slash menu, timers, and queued chips all render in their new
+homes; login/settings/setup match the theme; PWA theme color updated.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

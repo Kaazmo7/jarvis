@@ -77,3 +77,4 @@
 | 65 | Message management — type-ahead queue, interactive-turn lock, stop button (the Claude Code pattern) | Done — VISION.md Milestone AU; `_TURN_LOCK` in agent.py, HUD type-ahead queue + stop, `[interrupted]` partial saves |
 | 66 | Memory viewer — Settings Memory tab (facts/summary/notes/contacts, view+edit+delete) | Done — VISION.md Milestone AV; `backend/memory_api.py` + Settings Memory tab, creation stays chat-driven |
 | 67 | Slash commands — HUD `/` menu, built-ins (/help /clear /settings) + /skill-slug expansion | Done — VISION.md Milestone AW; `GET /skills` route, `lib/slashCommands.ts`, backend skill expansion in the chat path |
+| 68 | HUD redesign — Codex-style app shell: sidebar, welcome cards, rounded composer, calm zinc theme (visual only) | Planned — VISION.md Milestone AX; AX1 = tokens + chat shell + login, AX2 = settings/setup markup pass |

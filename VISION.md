@@ -1823,7 +1823,13 @@ homes; login/settings/setup match the theme; PWA theme color updated.
 
 ## Queued milestone AY (added 2026-07-15, user request)
 
-### AY — Activity and Status Center
+### AY — Activity and Status Center — DONE (2026-07-15)
+
+Delivered across three commits (roadmap, backend, frontend). Backend pytest
+(422 passed), `tsc --noEmit`, vitest (23 passed), and the production build all
+green; live-verified against the running server — timer→activity fan-out, unread
+accounting, read-all, and idempotent dismissal (delete → 404 on re-delete) all
+behave per spec, and the user signed off on the desktop UI checklist.
 
 Add a persistent, global activity inbox for this single-user Jarvis instance so
 current work, background tasks, completed reminders/briefings/timers, and

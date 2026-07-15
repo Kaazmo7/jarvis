@@ -78,4 +78,4 @@
 | 66 | Memory viewer — Settings Memory tab (facts/summary/notes/contacts, view+edit+delete) | Done — VISION.md Milestone AV; `backend/memory_api.py` + Settings Memory tab, creation stays chat-driven |
 | 67 | Slash commands — HUD `/` menu, built-ins (/help /clear /settings) + /skill-slug expansion | Done — VISION.md Milestone AW; `GET /skills` route, `lib/slashCommands.ts`, backend skill expansion in the chat path |
 | 68 | HUD redesign — Codex-style app shell: sidebar, welcome cards, rounded composer, calm zinc theme (visual only) | Planned — VISION.md Milestone AX; AX1 = tokens + chat shell + login, AX2 = settings/setup markup pass |
-| 69 | Activity and status center — persistent inbox, running-task state, live tool status, accessible toasts | Planned — VISION.md Milestone AY; no task cancellation or plan internals |
+| 69 | Activity and status center — persistent inbox, running-task state, live tool status, accessible toasts | Done — VISION.md Milestone AY; capped `activity_items` table, `/activity` routes, `activity_created`/`task_started`/`tool_start` events, sidebar drawer + toasts; no task cancellation or plan internals |

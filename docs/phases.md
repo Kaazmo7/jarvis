@@ -76,3 +76,4 @@
 | 64 | Agent self-planning — `update_plan` checklist tool for the run_task loop (the TodoWrite pattern) | Done — VISION.md Milestone AS; measure-first, `task_planning_enabled` off by default, `python evals/run_task_planning_evals.py` for the off/on delta |
 | 65 | Message management — type-ahead queue, interactive-turn lock, stop button (the Claude Code pattern) | Done — VISION.md Milestone AU; `_TURN_LOCK` in agent.py, HUD type-ahead queue + stop, `[interrupted]` partial saves |
 | 66 | Memory viewer — Settings Memory tab (facts/summary/notes/contacts, view+edit+delete) | Done — VISION.md Milestone AV; `backend/memory_api.py` + Settings Memory tab, creation stays chat-driven |
+| 67 | Slash commands — HUD `/` menu, built-ins (/help /clear /settings) + /skill-slug expansion | Planned — VISION.md Milestone AW; `GET /skills` route, `lib/slashCommands.ts`, backend skill expansion in the chat path |

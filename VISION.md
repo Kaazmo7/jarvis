@@ -1675,6 +1675,67 @@ headless against an isolated instance: all four kinds render, a fact edit
 persists across reload, Forget removes the row, a note body lazy-loads on
 expand. Write-up: docs/memory.md "Memory viewer/editor".
 
+## Queued milestone AW (added 2026-07-15, user request)
+
+### AW — Slash commands in the HUD chat (built-ins + skills, the Claude Code pattern)
+
+Typing `/` in the chat input should pop a command menu: a few built-in
+deterministic actions plus every skill in the Milestone AH library, invocable
+as `/<slug> <args>`. Two wins: discoverability (skills are invisible today
+unless you ask), and determinism — a skill invoked by slash gets its markdown
+injected into the turn directly, skipping the `read_skill` tool round (a real
+cost at ~3.5 min/round on local CPU, and it sidesteps the HANDOFF.md
+tool-call flakiness). Scope: HUD chat only — no Telegram command menu, no
+voice grammar.
+
+Build:
+1. **`GET /skills`** (auth'd route in `main.py`): returns
+   `[{name, description}]` via `skills._read_all()` — the popup needs a list
+   and agent tools aren't reachable from the UI. Read-only; writes stay
+   agent-driven through the approval-gated `write_skill`.
+2. **`frontend/lib/slashCommands.ts`** (pure logic, vitest like
+   `speakQueue`): the built-in registry, trigger detection (`/` at position 0
+   only — mid-sentence slashes and URLs never trigger), prefix filtering, and
+   completion. Built-ins, all client-side: `/help` (render the command list
+   as a local system-style bubble, not saved to history), `/clear` (empty the
+   on-screen transcript — a view reset, not a store wipe; reload re-hydrates
+   from `/chat/history` and the help text says so), `/settings` (navigate).
+   Built-ins win name collisions with skills.
+3. **Popup in `page.tsx`**: input starting with `/` opens a filtered menu
+   above the input (the AU queued-chips region); ↑/↓ move, Tab/Enter
+   complete, Esc closes — and while the menu is open Esc must NOT fire the
+   AU stream-interrupt (key-precedence over the existing binding). Skills
+   fetched once from `GET /skills` on first trigger. An unmatched `/foo`
+   sends as a normal message — a leading slash can be legitimate text, so no
+   error state.
+4. **Skill expansion in the backend chat path** (`agent.py`, before the LLM
+   call): a message starting with `/<slug>` that matches a skill file has the
+   skill markdown injected into the turn's context, with the rest of the
+   message as the arguments; history saves the original `/<slug> args` text
+   the user typed. The mechanism is origin-agnostic by construction (a
+   Telegram user typing `/slug` gets it too) — only the UI affordance is
+   HUD-scoped. No gating changes: the expanded turn is a normal agent turn
+   and existing approval/remote blocks apply to whatever tools the skill
+   leads to.
+
+**Deliberately NOT:**
+- **No server-side `/clear`** — the single main session (`DEFAULT_SESSION_ID`)
+  is the model; deleting memory lives in Settings → Memory (Milestone AV).
+- **No per-command argument schemas or forms** — skills take free text.
+- **No Telegram bot-command registration** — HUD-only scope, revisit later.
+- **No new tools and no gating changes.**
+
+Tests: backend — `GET /skills` 401s untokened and lists seeded skills;
+expansion unit tests (matching slug injects content and history keeps the
+original text; unknown slug passes through untouched; args carried).
+Frontend — vitest over `lib/slashCommands.ts` (position-0 trigger, filtering,
+completion, built-in-over-skill precedence).
+
+**Verify:** seed a skill → type `/` → popup lists built-ins + the skill →
+`/help` renders locally → `/clear` empties the transcript → `/<skill> do X`
+produces a reply that followed the skill's steps, with the original slash
+text in history.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

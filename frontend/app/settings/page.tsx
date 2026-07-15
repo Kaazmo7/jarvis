@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useToast } from "@/app/components/ToastProvider";
 import {
   connectSpotify,
   createDevice,
@@ -290,6 +291,7 @@ function Pill({ ok, label }: { ok: boolean; label: string }) {
 }
 
 export default function SettingsPage() {
+  const { toast } = useToast();
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [status, setStatus] = useState<SetupStatus | null>(null);
@@ -340,11 +342,21 @@ export default function SettingsPage() {
     try {
       await navigator.clipboard.writeText(await getDiagnostics(token));
       setCopied(true);
+      toast("Diagnostics copied", "success");
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Couldn't copy diagnostics");
     }
   }
+
+  async function copySecret(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast(`${label} copied`, "success");
+    } catch { setError(`Couldn't copy ${label.toLowerCase()}`); }
+  }
+
+  useEffect(() => { if (error) toast(error, "error"); }, [error, toast]);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -412,6 +424,7 @@ export default function SettingsPage() {
       const [c, s] = await Promise.all([getSetupConfig(token), getSetupStatus(token)]);
       setConfig(c);
       setStatus(s);
+      toast("Settings saved", "success");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -594,6 +607,7 @@ export default function SettingsPage() {
       await putFact(key, factDraft, token);
       setEditingFactKey(null);
       setMemoryData(await getMemoryOverview(token));
+      toast("Fact saved", "success");
     } catch {
       setError("Failed to save the fact");
     } finally {
@@ -609,6 +623,7 @@ export default function SettingsPage() {
       await deleteFact(key, token);
       if (editingFactKey === key) setEditingFactKey(null);
       setMemoryData(await getMemoryOverview(token));
+      toast("Fact forgotten", "success");
     } catch {
       setError("Failed to forget the fact");
     } finally {
@@ -624,6 +639,7 @@ export default function SettingsPage() {
       await putSummary(summaryDraft, token);
       setSummaryDraft(null);
       setMemoryData(await getMemoryOverview(token));
+      toast("Summary saved", "success");
     } catch {
       setError("Failed to save the summary");
     } finally {
@@ -652,6 +668,7 @@ export default function SettingsPage() {
     try {
       await putNote(openNote.title, openNote.body, token);
       setMemoryData(await getMemoryOverview(token));
+      toast("Note saved", "success");
     } catch {
       setError("Failed to save the note");
     } finally {
@@ -667,6 +684,7 @@ export default function SettingsPage() {
       await deleteNote(title, token);
       setOpenNote(null);
       setMemoryData(await getMemoryOverview(token));
+      toast("Note deleted", "success");
     } catch {
       setError("Failed to delete the note");
     } finally {
@@ -695,6 +713,7 @@ export default function SettingsPage() {
     try {
       await putContact(openContact, token);
       setMemoryData(await getMemoryOverview(token));
+      toast("Contact saved", "success");
     } catch {
       setError("Failed to save the contact");
     } finally {
@@ -710,6 +729,7 @@ export default function SettingsPage() {
       await deleteContact(name, token);
       setOpenContact(null);
       setMemoryData(await getMemoryOverview(token));
+      toast("Contact deleted", "success");
     } catch {
       setError("Failed to delete the contact");
     } finally {
@@ -723,6 +743,7 @@ export default function SettingsPage() {
     try {
       await putSetupConfig({ remote_tool_restrictions: checked }, token);
       setConfig(await getSetupConfig(token));
+      toast("Setting updated", "success");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update setting");
     }
@@ -734,6 +755,7 @@ export default function SettingsPage() {
     try {
       await putSetupConfig({ taint_tool_restrictions: checked }, token);
       setConfig(await getSetupConfig(token));
+      toast("Setting updated", "success");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update setting");
     }
@@ -1363,6 +1385,7 @@ export default function SettingsPage() {
               <code className="block break-all text-[11px] text-zinc-300 bg-zinc-900 rounded-lg px-2 py-1.5">
                 {mintedToken.token}
               </code>
+              <button type="button" onClick={() => copySecret(mintedToken.token, "Satellite token")} className={BUTTON_CLASS}>Copy token</button>
             </div>
           )}
           <div className="space-y-2">
@@ -1537,6 +1560,7 @@ export default function SettingsPage() {
               <code className="block break-all text-[11px] text-zinc-300 bg-zinc-900 rounded-lg px-2 py-1.5">
                 {mintedWebhook.token}
               </code>
+              <button type="button" onClick={() => copySecret(mintedWebhook.token, "Webhook token")} className={BUTTON_CLASS}>Copy token</button>
               <p className="text-[10px] text-zinc-500">
                 POST to <span className="text-zinc-400">{mintedWebhook.url}</span>
               </p>

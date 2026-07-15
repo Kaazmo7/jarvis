@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, JarvisEvent, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, dismissActivity, getActivity, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, type ActivityResponse } from "@/lib/api";
+import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
+import ActivityCenter from "@/app/components/ActivityCenter";
+import { useToast } from "@/app/components/ToastProvider";
 
 const DEVICE_RECONNECT_MS = 5000;
 const DEFAULT_IMAGE_PROMPT = "What's in this image?";
@@ -116,6 +119,7 @@ function ImageIcon() {
 }
 
 export default function ChatPage() {
+  const { toast } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -135,6 +139,10 @@ export default function ChatPage() {
   const [updateDismissed, setUpdateDismissed] = useState(false);
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityState, setActivityState] = useState<ActivityResponse>({ items: [], running_tasks: [], unread_count: 0 });
+  const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   // Setup status — drives the no-brain banner, voice guards, and help-panel
   // "needs setup" tags. Null while loading/unreachable = no warnings shown.
@@ -179,7 +187,45 @@ export default function ChatPage() {
   // Ref mirror of alwaysListening — the device socket effect runs once per
   // token, so its onmessage closure would otherwise see a stale value.
   const alwaysListeningRef = useRef(false);
+  const connectedOnceRef = useRef(false);
   const router = useRouter();
+
+  const refreshActivity = useCallback(async () => {
+    if (!token) return;
+    try { setActivityState(await getActivity(token)); }
+    catch { toast("Failed to refresh activity", "error"); }
+  }, [token, toast]);
+
+  const closeActivity = useCallback(() => setActivityOpen(false), []);
+  const openActivity = useCallback(async () => {
+    setActivityOpen(true);
+    if (!token) return;
+    try {
+      const latest = await getActivity(token);
+      setActivityState(latest);
+      await readAllActivity(token);
+      setActivityState((state) => ({
+        ...state, unread_count: 0,
+        items: state.items.map((item) => ({ ...item, read_at: item.read_at ?? new Date().toISOString() })),
+      }));
+    } catch { toast("Failed to open activity", "error"); }
+  }, [token, toast]);
+
+  const handleDismissActivity = useCallback(async (id: number) => {
+    if (!token) return;
+    try {
+      await dismissActivity(id, token);
+      setActivityState((state) => ({ ...state, items: state.items.filter((item) => item.id !== id) }));
+    } catch { toast("Failed to dismiss activity", "error"); }
+  }, [token, toast]);
+
+  const enableNotifications = useCallback(async () => {
+    if (typeof Notification === "undefined") { toast("Desktop notifications are not supported here", "error"); return; }
+    try {
+      const permission = await Notification.requestPermission();
+      toast(permission === "granted" ? "Desktop notifications enabled" : "Desktop notifications were not enabled", permission === "granted" ? "success" : "info");
+    } catch { toast("Could not enable desktop notifications", "error"); }
+  }, [toast]);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -196,6 +242,11 @@ export default function ChatPage() {
     getHealth().then((h) => setUpdate(h.update ?? null)).catch(() => {});
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    getActivity(token).then(setActivityState).catch(() => toast("Failed to refresh activity", "error"));
+  }, [token, toast]);
 
   // Hydrate the transcript from server-side history so navigating to Settings
   // (or a refresh) doesn't blank the chat. Ref-guarded against StrictMode's
@@ -242,9 +293,6 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!token) return;
-    if (typeof Notification !== "undefined" && Notification.permission === "default") {
-      Notification.requestPermission();
-    }
 
     function handleEvent(event: JarvisEvent) {
       const notify = (title: string, body: string) => {
@@ -252,13 +300,18 @@ export default function ChatPage() {
           new Notification(title, { body });
         }
       };
-      if (event.type === "reminder") {
+      if (event.type === "activity_created") {
+        setActivityState((state) => addActivityItem(state, event.item));
+      } else if (event.type === "task_started") {
+        setActivityState((state) => addRunningTask(state, event.task));
+      } else if (event.type === "reminder") {
         notify("Jarvis", event.message);
         setMessages((prev) => [...prev, { role: "jarvis", text: event.message, time: Date.now() }]);
       } else if (event.type === "briefing") {
         notify("Jarvis — Daily Briefing", event.content.slice(0, 120));
         setMessages((prev) => [...prev, { role: "jarvis", text: event.content, time: Date.now() }]);
       } else if (event.type === "task_result") {
+        void refreshActivity();
         notify("Jarvis — Task complete", event.goal.slice(0, 120));
         setMessages((prev) => [
           ...prev,
@@ -303,7 +356,8 @@ export default function ChatPage() {
     function handleDeviceMessage(msg: DeviceMessage) {
       if (
         msg.type === "reminder" || msg.type === "briefing" || msg.type === "task_result" ||
-        msg.type === "timer_set" || msg.type === "timer_done" || msg.type === "timer_cancelled"
+        msg.type === "timer_set" || msg.type === "timer_done" || msg.type === "timer_cancelled" ||
+        msg.type === "activity_created" || msg.type === "task_started"
       ) {
         handleEvent(msg);
       } else if (msg.type === "state") {
@@ -332,6 +386,7 @@ export default function ChatPage() {
       } else if (msg.type === "approval") {
         setPendingApproval({ id: msg.id, description: msg.description, via: "device" });
       } else if (msg.type === "error") {
+        toast(msg.message, "error");
         setMessages((prev) => [...prev, { role: "jarvis", text: msg.message, time: Date.now() }]);
       }
     }
@@ -346,6 +401,9 @@ export default function ChatPage() {
       // just starts/stops streaming mic frames into this same socket.
       ws.onopen = () => {
         setConnected(true);
+        void refreshActivity();
+        if (connectedOnceRef.current) toast("Connection restored", "success");
+        connectedOnceRef.current = true;
         ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
       };
       ws.onmessage = (e) => {
@@ -375,7 +433,7 @@ export default function ChatPage() {
       deviceWsRef.current = null;
       ws?.close();
     };
-  }, [token]);
+  }, [token, refreshActivity, toast]);
 
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);
@@ -399,6 +457,8 @@ export default function ChatPage() {
     if (!token) return;
     const ac = new AbortController();
     abortRef.current = ac;
+    setTurnStopped(false);
+    setActiveTool(null);
     setMessages((prev) => [
       ...prev,
       { role: "user", text, time: Date.now() },
@@ -418,12 +478,17 @@ export default function ChatPage() {
             next[next.length - 1] = { ...next[next.length - 1], text: fullText };
             return next;
           });
+        } else if (event.type === "tool_start") {
+          setActiveTool(event.name);
         } else if (event.type === "tool") {
+          setActiveTool((current) => current === event.name ? null : current);
           toolsUsed = [...toolsUsed, event.name];
         } else if (event.type === "approval") {
+          setActiveTool(null);
           setMessages((prev) => prev.slice(0, -1));
           setPendingApproval({ id: event.id, description: event.description, via: "http" });
         } else if (event.type === "done") {
+          setActiveTool(null);
           setSessionId(event.session_id);
           const doneImages = event.images;
           setMessages((prev) => {
@@ -437,6 +502,8 @@ export default function ChatPage() {
           });
           if (autoSpeak && fullText) handleSpeak(fullText);
         } else if (event.type === "error") {
+          setActiveTool(null);
+          toast(event.message || "Jarvis hit an error", "error");
           // The server reached us fine — this is the actual failure (bad API
           // key, missing model, …). Masking it as a connection blip told stuck
           // users to wait for something waiting would never fix.
@@ -454,6 +521,7 @@ export default function ChatPage() {
       // A deliberate stop isn't an error: the partial reply stays on screen
       // (the backend saved it to history marked "[interrupted]").
       if (!ac.signal.aborted) {
+        toast(CONN_ERROR, "error");
         setMessages((prev) => {
           const next = [...prev];
           next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
@@ -462,12 +530,14 @@ export default function ChatPage() {
       }
     } finally {
       abortRef.current = null;
+      setActiveTool(null);
       setLoading(false);
       inputRef.current?.focus();
     }
   }
 
   function handleStop() {
+    setTurnStopped(true);
     abortRef.current?.abort();
   }
 
@@ -475,7 +545,10 @@ export default function ChatPage() {
   // nothing is streaming — image sends and idle states have no controller).
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") abortRef.current?.abort();
+      if (e.key === "Escape" && abortRef.current) {
+        setTurnStopped(true);
+        abortRef.current.abort();
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -597,6 +670,7 @@ export default function ChatPage() {
       const res = await sendMessageWithImage(text, sessionId, image, token);
       handleChatResponse(res);
     } catch {
+      toast(CONN_ERROR, "error");
       setMessages((prev) => [
         ...prev,
         { role: "jarvis", text: CONN_ERROR, time: Date.now() },
@@ -622,6 +696,7 @@ export default function ChatPage() {
     try {
       handleChatResponse(await approveAction(id, approved, token));
     } catch {
+      toast(CONN_ERROR, "error");
       setMessages((prev) => [
         ...prev,
         { role: "jarvis", text: CONN_ERROR, time: Date.now() },
@@ -807,6 +882,7 @@ export default function ChatPage() {
     : orbAnalyser !== null  ? "speaking"
     : (recording || voiceState === "awake") ? "listening"
     : "idle";
+  const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
 
   if (!token) return null;
 
@@ -816,14 +892,26 @@ export default function ChatPage() {
         connected={connected}
         timers={timers}
         queuedMsgs={queuedMsgs}
+        unreadActivity={activityState.unread_count}
+        runningTasks={activityState.running_tasks.length}
         dockedOrb={messages.length > 0 ? (
           <div className="orb-glow rounded-full">
             <JarvisOrb state={orbState} analyser={orbAnalyser} size={78} />
           </div>
         ) : undefined}
         onHelp={() => setShowHelp(true)}
+        onActivity={openActivity}
         onReclaimQueued={reclaimQueued}
         onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+      />
+      <ActivityCenter
+        open={activityOpen}
+        items={activityState.items}
+        runningTasks={activityState.running_tasks}
+        currentStatus={currentChatStatus}
+        onClose={closeActivity}
+        onDismiss={handleDismissActivity}
+        onEnableNotifications={enableNotifications}
       />
       <main className="flex min-w-0 flex-1 flex-col">
 
@@ -956,8 +1044,8 @@ export default function ChatPage() {
           })}
           {loading && (
             <div className="msg-in flex justify-start">
-              <div className="surface-card flex items-center gap-3 px-4 py-2.5">
-                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">Processing</span>
+              <div className="surface-card flex items-center gap-3 px-4 py-2.5" role="status" aria-live="polite">
+                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool}` : "Thinking"}</span>
                 <span className="hud-loader block w-20 h-[3px]" />
               </div>
             </div>

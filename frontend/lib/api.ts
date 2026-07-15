@@ -114,6 +114,7 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
 
 export type StreamEvent =
   | { type: "token"; text: string }
+  | { type: "tool_start"; name: string }
   | { type: "tool"; name: string }
   | { type: "approval"; id: string; description: string }
   | { type: "done"; session_id: string; tools_used: string[]; images?: string[] }
@@ -179,12 +180,58 @@ export async function getSkills(token: string): Promise<SkillInfo[]> {
   return skills;
 }
 
+export type ActivityItem = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  severity: "info" | "success" | "warning" | "error";
+  source_key: string;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type RunningTask = {
+  id: number;
+  goal: string;
+  origin: string;
+  started_at: string;
+};
+
+export type ActivityResponse = {
+  items: ActivityItem[];
+  running_tasks: RunningTask[];
+  unread_count: number;
+};
+
+export async function getActivity(token: string): Promise<ActivityResponse> {
+  return (await getAuthed("/activity", token)).json();
+}
+
+export async function readAllActivity(token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/activity/read-all`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to mark activity read");
+}
+
+export async function dismissActivity(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/activity/${id}`, {
+    method: "DELETE", headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to dismiss activity");
+}
+
 // Typed deliverables pushed by the backend — since Milestone B they arrive
 // over the /device WebSocket (which replaced the /events socket).
 export type JarvisEvent =
   | { type: "reminder"; id: number; message: string; fire_at: string }
   | { type: "briefing"; id: number; content: string; created_at: string }
   | { type: "task_result"; id: number; goal: string; content: string; created_at: string }
+  | { type: "activity_created"; item: ActivityItem }
+  | { type: "task_started"; task: RunningTask }
   | { type: "timer_set"; id: number; label: string; ends_at: string; duration_seconds: number }
   | { type: "timer_done"; id: number; label: string; message: string }
   | { type: "timer_cancelled"; id: number; label: string };
@@ -624,4 +671,3 @@ export async function disable2FA(code: string, token: string): Promise<void> {
     throw new Error(typeof detail === "string" ? detail : "Failed to disable 2FA");
   }
 }
-

@@ -8,13 +8,16 @@ type Props = {
   connected: boolean;
   timers: Timer[];
   queuedMsgs: string[];
+  unreadActivity: number;
+  runningTasks: number;
   dockedOrb?: ReactNode;
   onHelp: () => void;
+  onActivity: () => void;
   onReclaimQueued: (index: number) => void;
   onSignOut: () => void;
 };
 
-function NavIcon({ kind }: { kind: "chat" | "settings" | "help" }) {
+function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" }) {
   if (kind === "chat") return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
       <path d="M5 17.5 3.5 21l4-1.5A9 9 0 1 0 5 17.5Z" strokeLinecap="round" strokeLinejoin="round" />
@@ -26,15 +29,16 @@ function NavIcon({ kind }: { kind: "chat" | "settings" | "help" }) {
       <path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.5 1a8 8 0 0 0-1.7-1L14.3 3h-4.6l-.4 3.1a8 8 0 0 0-1.7 1l-2.5-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 1.7 1l.4 3.1h4.6l.4-3.1a8 8 0 0 0 1.7-1l2.5 1 2-3.4-2-1.5a7 7 0 0 0 .1-1Z" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
-  return (
+  if (kind === "help") return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
       <circle cx="12" cy="12" r="9" />
       <path d="M9.8 9a2.3 2.3 0 1 1 3.6 1.9c-.9.6-1.4 1-1.4 2.1M12 17h.01" strokeLinecap="round" />
     </svg>
   );
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9Z" strokeLinejoin="round" /><path d="M9.5 20h5" strokeLinecap="round" /></svg>;
 }
 
-export default function Sidebar({ connected, timers, queuedMsgs, dockedOrb, onHelp, onReclaimQueued, onSignOut }: Props) {
+export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity, runningTasks, dockedOrb, onHelp, onActivity, onReclaimQueued, onSignOut }: Props) {
   const [open, setOpen] = useState(false);
   const content = (
     <aside className="flex h-full w-[240px] flex-col border-r border-line bg-sidebar px-3 py-3 text-zinc-300">
@@ -48,6 +52,11 @@ export default function Sidebar({ connected, timers, queuedMsgs, dockedOrb, onHe
       <nav className="mt-3 space-y-1 text-sm">
         <Link href="/" className="flex items-center gap-3 rounded-lg bg-zinc-800/80 px-3 py-2 text-zinc-50"><NavIcon kind="chat" /> Chat</Link>
         <Link href="/settings" className="flex items-center gap-3 rounded-lg px-3 py-2 text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"><NavIcon kind="settings" /> Settings</Link>
+        <button type="button" onClick={() => { setOpen(false); onActivity(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+          <NavIcon kind="activity" /> <span className="flex-1">Activity</span>
+          {runningTasks > 0 && <span className="rounded-full bg-cyan-950 px-1.5 py-0.5 text-[10px] text-cyan-300" aria-label={`${runningTasks} running tasks`}>{runningTasks}</span>}
+          {unreadActivity > 0 && <span className="min-w-5 rounded-full bg-zinc-100 px-1.5 py-0.5 text-center text-[10px] text-zinc-900" aria-label={`${unreadActivity} unread activity items`}>{unreadActivity > 99 ? "99+" : unreadActivity}</span>}
+        </button>
         <button type="button" onClick={() => { setOpen(false); onHelp(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
           <NavIcon kind="help" /> What can Jarvis do?
         </button>

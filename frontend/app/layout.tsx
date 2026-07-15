@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Orbitron, Share_Tech_Mono } from "next/font/google";
 import "./globals.css";
 import SwRegister from "./sw-register";
+import { ToastProvider } from "./components/ToastProvider";
 
 const orbitron = Orbitron({
   subsets: ["latin"],
@@ -37,7 +38,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`h-full ${inter.variable} ${orbitron.variable} ${shareTechMono.variable}`}>
       <body className="h-full">
         <SwRegister />
-        {children}
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

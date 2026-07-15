@@ -84,31 +84,6 @@ input { font: inherit; }
 .button-primary:hover { background: #d4d4d8; }
 .button-primary:disabled { opacity: 0.4; }
 
-/* AX1 compatibility: legacy pages inherit flat cards until the AX2 sweep. */
-.holo-panel {
-  position: relative;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0.875rem;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-.holo-panel-amber {
-  position: relative;
-  background: #1c1917;
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  border-radius: 0.875rem;
-  box-shadow: none;
-}
-
-.holo-brackets::before,
-.holo-brackets::after,
-.holo-brackets-amber::before,
-.holo-brackets-amber::after { content: none; }
-
-.hazard-top { border-top-color: rgba(245, 158, 11, 0.55); }
-
 @keyframes msg-in {
   0% { opacity: 0; transform: translateY(6px); }
   100% { opacity: 1; transform: none; }

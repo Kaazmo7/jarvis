@@ -49,13 +49,13 @@ const PROVIDER_KEY_HELP: Record<string, { label: string; url: string }> = {
 };
 
 const INPUT_CLASS =
-  "w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-3 py-2 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 placeholder-cyan-800 transition-all";
+  "field-calm w-full px-3 py-2 text-sm";
 
 const BUTTON_CLASS =
-  "bg-cyan-500/20 hover:bg-cyan-400/30 disabled:opacity-40 border border-cyan-300/60 rounded-sm px-4 py-2 text-xs font-medium text-cyan-100 uppercase tracking-[0.2em] transition-colors cursor-pointer";
+  "button-primary px-4 py-2 text-xs font-medium cursor-pointer";
 
 const SKIP_CLASS =
-  "text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide cursor-pointer";
+  "text-xs text-zinc-500 hover:text-zinc-200 transition-colors uppercase tracking-wide cursor-pointer";
 
 const INSTALLERS: { name: string; label: string; installed: (s: SetupStatus) => boolean; needsOllama?: boolean }[] = [
   { name: "kokoro_model", label: "Kokoro TTS voice (recommended)", installed: (s) => s.voice.kokoro },
@@ -156,7 +156,7 @@ export default function SetupWizard() {
     const current = name in values ? values[name] : cfg?.secret ? "" : String(cfg?.value ?? "");
     return (
       <label className="block space-y-1">
-        <span className="text-[10px] text-cyan-700 uppercase tracking-wider">{label}</span>
+        <span className="text-[10px] text-zinc-500 uppercase tracking-wider">{label}</span>
         <input
           type={kind}
           value={current}
@@ -172,13 +172,13 @@ export default function SetupWizard() {
     const h = PROVIDER_KEY_HELP[providerName];
     if (!h) return null;
     return (
-      <p className="text-[10px] text-cyan-700">
+      <p className="text-[10px] text-zinc-500">
         Get a key at{" "}
         <a
           href={h.url}
           target="_blank"
           rel="noreferrer"
-          className="text-cyan-400 hover:text-cyan-200 underline"
+          className="text-zinc-200 hover:text-zinc-100 underline"
         >
           {h.label}
         </a>
@@ -238,9 +238,9 @@ export default function SetupWizard() {
   function testBadge(name: string) {
     const t = tests[name];
     if (!t) return null;
-    if (t === "running") return <p className="text-xs text-cyan-300">Testing…</p>;
+    if (t === "running") return <p className="text-xs text-zinc-300">Testing…</p>;
     return (
-      <p className={`text-xs ${t.ok ? "text-cyan-300" : "text-red-300"}`}>
+      <p className={`text-xs ${t.ok ? "text-zinc-300" : "text-red-300"}`}>
         {t.ok ? "✓ " : "✗ "}
         {t.detail}
       </p>
@@ -334,17 +334,17 @@ export default function SetupWizard() {
     const current = name in values ? values[name] : String(cfg?.value ?? "");
     return (
       <label className="block space-y-1">
-        <span className="text-[10px] text-cyan-700 uppercase tracking-wider">{label}</span>
+        <span className="text-[10px] text-zinc-500 uppercase tracking-wider">{label}</span>
         <select
           value={current}
           onChange={(e) => setValues((prev) => ({ ...prev, [name]: e.target.value }))}
           className={INPUT_CLASS}
         >
-          <option value="" className="bg-slate-900">System default</option>
+          <option value="" className="bg-zinc-900">System default</option>
           {audioDevices
             .filter((d) => d[kind] > 0)
             .map((d) => (
-              <option key={d.index} value={String(d.index)} className="bg-slate-900">
+              <option key={d.index} value={String(d.index)} className="bg-zinc-900">
                 {d.index}: {d.name}
               </option>
             ))}
@@ -363,11 +363,11 @@ export default function SetupWizard() {
   const forcedSecurity = Boolean(status?.needs_onboarding);
 
   return (
-    <main className="min-h-screen flex items-center justify-center font-hudmono text-gray-100">
+    <main className="min-h-screen flex items-center justify-center text-zinc-100">
       <div className="w-full max-w-xl px-4 py-8 space-y-4">
-        <div className="text-center boot-in">
-          <h1 className="font-orbitron holo-chroma text-2xl tracking-widest text-cyan-400">JARVIS</h1>
-          <p className="text-cyan-700 text-xs mt-1 tracking-[0.3em] uppercase">first-run setup</p>
+        <div className="text-center">
+          <h1 className="text-2xl tracking-widest text-zinc-200">JARVIS</h1>
+          <p className="text-zinc-500 text-xs mt-1 tracking-[0.3em] uppercase">first-run setup</p>
         </div>
 
         {/* Stepper */}
@@ -376,29 +376,29 @@ export default function SetupWizard() {
             <div key={label} className="flex items-center gap-2">
               <span
                 className={`h-2 w-2 rounded-full ${
-                  i < step ? "bg-cyan-400" : i === step ? "bg-cyan-300 voice-dot-awake" : "bg-gray-700"
+                  i < step ? "bg-accent" : i === step ? "bg-accent voice-dot-awake" : "bg-zinc-700"
                 }`}
                 title={label}
               />
             </div>
           ))}
         </div>
-        <p className="text-center text-[10px] text-cyan-600 uppercase tracking-[0.25em]">
+        <p className="text-center text-[10px] text-zinc-500 uppercase tracking-[0.25em]">
           Step {step + 1} of {STEPS.length} — {STEPS[step]}
         </p>
 
-        <div className="holo-panel holo-brackets p-5 space-y-4 boot-in">
-          {note && <p className="text-xs text-amber-300 glow-text-amber">{note}</p>}
+        <div className="surface-card p-5 space-y-4">
+          {note && <p className="text-xs text-amber-300 ">{note}</p>}
 
           {step === 0 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Set a real password. This also generates a fresh JWT signing secret,
                 replacing the insecure defaults.
                 {forcedSecurity && " This step is required before anything else."}
               </p>
               {status && !status.needs_onboarding && (
-                <p className="text-xs text-cyan-400">Credentials are already secured — you can skip this step.</p>
+                <p className="text-xs text-zinc-200">Credentials are already secured — you can skip this step.</p>
               )}
               <input
                 type="password"
@@ -427,33 +427,33 @@ export default function SetupWizard() {
 
           {step === 1 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Jarvis needs a “brain” — the AI it thinks with. Two ways to go:
               </p>
-              <ul className="text-xs text-cyan-200/70 leading-relaxed space-y-1 list-none pl-0">
+              <ul className="text-xs text-zinc-400 leading-relaxed space-y-1 list-none pl-0">
                 <li>
-                  <span className="text-cyan-400">Easiest —</span> a cloud brain (Claude, OpenAI, or
+                  <span className="text-zinc-200">Easiest —</span> a cloud brain (Claude, OpenAI, or
                   Gemini): paste an API key and it works instantly. Costs a small amount per use.
                 </li>
                 <li>
-                  <span className="text-cyan-400">Private &amp; free —</span> Ollama runs entirely on
+                  <span className="text-zinc-200">Private &amp; free —</span> Ollama runs entirely on
                   this computer: no key, no per-use cost, but it needs a fairly powerful PC and a
                   large one-time download.
                 </li>
               </ul>
-              <p className="text-[10px] text-cyan-700">
+              <p className="text-[10px] text-zinc-500">
                 Not sure? Pick Claude — it’s the simplest to get working. “Save &amp; test brain”
                 proves it works before you continue.
               </p>
               <label className="block space-y-1">
-                <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Provider</span>
+                <span className="text-[10px] text-zinc-500 uppercase tracking-wider">Provider</span>
                 <select
                   value={provider}
                   onChange={(e) => setValues((prev) => ({ ...prev, llm_provider: e.target.value }))}
                   className={INPUT_CLASS}
                 >
                   {["claude", "openai", "gemini", "ollama"].map((o) => (
-                    <option key={o} value={o} className="bg-slate-900">{PROVIDER_LABEL[o] ?? o}</option>
+                    <option key={o} value={o} className="bg-zinc-900">{PROVIDER_LABEL[o] ?? o}</option>
                   ))}
                 </select>
               </label>
@@ -462,14 +462,14 @@ export default function SetupWizard() {
                   {field("anthropic_api_key", "Anthropic API key", "password")}
                   {keyHelp("claude")}
                   <label className="block space-y-1">
-                    <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Claude model</span>
+                    <span className="text-[10px] text-zinc-500 uppercase tracking-wider">Claude model</span>
                     <select
                       value={claudeModel}
                       onChange={(e) => setValues((prev) => ({ ...prev, anthropic_model: e.target.value }))}
                       className={INPUT_CLASS}
                     >
                       {CLAUDE_MODELS.map((m) => (
-                        <option key={m} value={m} className="bg-slate-900">{m}</option>
+                        <option key={m} value={m} className="bg-zinc-900">{m}</option>
                       ))}
                     </select>
                   </label>
@@ -498,17 +498,17 @@ export default function SetupWizard() {
                       const job = jobs.ollama_model;
                       const model = values.ollama_model ?? String(config?.ollama_model?.value ?? "");
                       if (status.ollama.chat_model_pulled && job?.status !== "running") {
-                        return <p className="text-xs text-cyan-400">✓ Ollama is running and {model} is downloaded.</p>;
+                        return <p className="text-xs text-zinc-200">✓ Ollama is running and {model} is downloaded.</p>;
                       }
                       if (job?.status === "running") {
                         return (
                           <div className="space-y-1">
-                            <p className="text-xs text-cyan-300">
+                            <p className="text-xs text-zinc-300">
                               Downloading {model}… {job.progress != null ? `${job.progress}%` : ""}
                             </p>
                             {job.progress != null && (
-                              <div className="h-1.5 w-full rounded-sm bg-cyan-950/60">
-                                <div className="h-full rounded-sm bg-cyan-400/80" style={{ width: `${job.progress}%` }} />
+                              <div className="h-1.5 w-full rounded-lg bg-zinc-900">
+                                <div className="h-full rounded-lg bg-zinc-400" style={{ width: `${job.progress}%` }} />
                               </div>
                             )}
                           </div>
@@ -516,7 +516,7 @@ export default function SetupWizard() {
                       }
                       return (
                         <div className="space-y-1.5">
-                          <p className="text-xs text-cyan-400">✓ Ollama is running.</p>
+                          <p className="text-xs text-zinc-200">✓ Ollama is running.</p>
                           <button onClick={() => handleInstall("ollama_model")} className={BUTTON_CLASS}>
                             {job?.status === "error" ? "Retry download" : `Download ${model} (several GB)`}
                           </button>
@@ -529,13 +529,13 @@ export default function SetupWizard() {
                     <div className="space-y-2">
                       <p className="text-xs text-amber-300">
                         Ollama isn&apos;t running yet. Install it below, or download it from{" "}
-                        <a href="https://ollama.com/download" target="_blank" rel="noreferrer" className="text-cyan-400 hover:text-cyan-200 underline">
+                        <a href="https://ollama.com/download" target="_blank" rel="noreferrer" className="text-zinc-200 hover:text-zinc-100 underline">
                           ollama.com/download
                         </a>
                         .
                       </p>
                       {jobs.ollama_runtime?.status === "running" ? (
-                        <p className="text-xs text-cyan-300">Installing Ollama… {jobs.ollama_runtime.detail || "working…"}</p>
+                        <p className="text-xs text-zinc-300">Installing Ollama… {jobs.ollama_runtime.detail || "working…"}</p>
                       ) : (
                         <div className="flex items-center gap-3">
                           <button onClick={() => handleInstall("ollama_runtime")} className={BUTTON_CLASS}>
@@ -586,7 +586,7 @@ export default function SetupWizard() {
 
           {step === 2 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Gmail access uses an app password (not your account password) — create
                 one at myaccount.google.com → Security → App passwords.
               </p>
@@ -617,7 +617,7 @@ export default function SetupWizard() {
 
           {step === 3 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 A GitHub personal access token lets Jarvis list PRs and issues and
                 create issues — github.com → Settings → Developer settings → Tokens.
               </p>
@@ -648,7 +648,7 @@ export default function SetupWizard() {
 
           {step === 4 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Create a free app at developer.spotify.com/dashboard with redirect URI
                 http://127.0.0.1:8888/callback, paste its credentials, then Connect —
                 a browser window will open to authorize.
@@ -687,20 +687,20 @@ export default function SetupWizard() {
 
           {step === 5 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Message Jarvis from your phone. Create a bot with @BotFather on
                 Telegram, paste its token, then Pair — send your bot any message and
                 Jarvis locks onto your chat automatically.
               </p>
               {field("telegram_bot_token", "Bot token", "password")}
               {status?.telegram.paired && (
-                <p className="text-xs text-cyan-400">✓ Paired — chat id is saved.</p>
+                <p className="text-xs text-zinc-200">✓ Paired — chat id is saved.</p>
               )}
               {pairJob?.status === "running" && (
-                <p className="text-xs text-cyan-300">{pairJob.detail || "Waiting…"}</p>
+                <p className="text-xs text-zinc-300">{pairJob.detail || "Waiting…"}</p>
               )}
               {pairJob?.status === "done" && (
-                <p className="text-xs text-cyan-300">✓ {pairJob.detail}</p>
+                <p className="text-xs text-zinc-300">✓ {pairJob.detail}</p>
               )}
               {pairJob?.status === "error" && (
                 <p className="text-xs text-red-300">{pairJob.detail}</p>
@@ -725,7 +725,7 @@ export default function SetupWizard() {
                 </div>
                 <button onClick={next} className={SKIP_CLASS}>skip</button>
               </div>
-              <p className="text-[10px] text-cyan-800">
+              <p className="text-[10px] text-zinc-600">
                 Note: if the Telegram bridge is already running with this token, pairing
                 can conflict with it — after pairing, quit Jarvis from its tray icon and
                 open it again.
@@ -735,7 +735,7 @@ export default function SetupWizard() {
 
           {step === 6 && (
             <>
-              <p className="text-xs text-cyan-200/80 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Pick audio devices and check them — everything runs on this machine.
                 The mic check listens for 4 seconds and reports level + wake-word
                 score, so say “hey jarvis” while it runs.
@@ -761,12 +761,12 @@ export default function SetupWizard() {
                 </button>
               </div>
               {voiceCheckJob && voiceCheckJob.status !== "running" && (
-                <p className={`text-xs ${voiceCheckJob.status === "done" ? "text-cyan-300" : "text-red-300"}`}>
+                <p className={`text-xs ${voiceCheckJob.status === "done" ? "text-zinc-300" : "text-red-300"}`}>
                   {voiceCheckJob.detail}
                 </p>
               )}
               {voiceCheckJob?.status === "running" && (
-                <p className="text-xs text-cyan-300">{voiceCheckJob.detail || "Listening…"}</p>
+                <p className="text-xs text-zinc-300">{voiceCheckJob.detail || "Listening…"}</p>
               )}
               <div className="space-y-2">
                 {INSTALLERS.map((inst) => {
@@ -775,13 +775,13 @@ export default function SetupWizard() {
                   const running = job?.status === "running";
                   const blocked = inst.needsOllama && status ? !status.ollama.reachable : false;
                   return (
-                    <div key={inst.name} className="border border-cyan-900/40 rounded-sm px-3 py-2.5 space-y-1.5">
+                    <div key={inst.name} className="border border-line rounded-lg px-3 py-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="text-xs text-cyan-100">{inst.label}</span>
+                        <span className="text-xs text-zinc-100">{inst.label}</span>
                         {installed && !running ? (
-                          <span className="text-[10px] text-cyan-400 uppercase tracking-wider">✓ installed</span>
+                          <span className="text-[10px] text-zinc-200 uppercase tracking-wider">✓ installed</span>
                         ) : running ? (
-                          <span className="text-[10px] text-cyan-300 uppercase tracking-wider">
+                          <span className="text-[10px] text-zinc-300 uppercase tracking-wider">
                             {job.progress != null ? `${job.progress}%` : "working..."}
                           </span>
                         ) : (
@@ -797,14 +797,14 @@ export default function SetupWizard() {
                       </div>
                       {running &&
                         (job.progress != null ? (
-                          <div className="h-1.5 w-full rounded-sm bg-cyan-950/60">
+                          <div className="h-1.5 w-full rounded-lg bg-zinc-900">
                             <div
-                              className="h-full rounded-sm bg-cyan-400/80 shadow-[0_0_8px_rgba(56,189,248,0.5)] transition-all"
+                              className="h-full rounded-lg bg-zinc-400 transition-all"
                               style={{ width: `${job.progress}%` }}
                             />
                           </div>
                         ) : (
-                          <div className="hud-loader h-1.5 w-full rounded-sm" />
+                          <div className="hud-loader h-1.5 w-full rounded-lg" />
                         ))}
                       {job?.status === "error" && (
                         <p className="text-[10px] text-red-300 truncate">{job.detail}</p>
@@ -820,7 +820,7 @@ export default function SetupWizard() {
           )}
         </div>
 
-        <p className="text-center text-[10px] text-cyan-800 uppercase tracking-wider">
+        <p className="text-center text-[10px] text-zinc-600 uppercase tracking-wider">
           Everything here can be changed later in Settings.
         </p>
       </div>

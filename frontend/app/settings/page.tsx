@@ -271,19 +271,19 @@ const TABS: { id: string; label: string; sections: string[] }[] = [
 ];
 
 const INPUT_CLASS =
-  "w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-3 py-2 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 placeholder-cyan-800 transition-all";
+  "field-calm w-full px-3 py-2 text-sm";
 
 const BUTTON_CLASS =
-  "bg-cyan-500/20 hover:bg-cyan-400/30 disabled:opacity-40 border border-cyan-300/60 rounded-sm px-4 py-2 text-xs font-medium text-cyan-100 uppercase tracking-[0.2em] transition-colors cursor-pointer";
+  "button-primary px-4 py-2 text-xs font-medium cursor-pointer";
 
 function Pill({ ok, label }: { ok: boolean; label: string }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 text-[10px] uppercase tracking-wider ${
-        ok ? "border-cyan-400/50 text-cyan-300" : "border-gray-700 text-gray-500"
+      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] uppercase tracking-wider ${
+        ok ? "border-zinc-600 text-zinc-300" : "border-zinc-700 text-zinc-500"
       }`}
     >
-      <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-cyan-400" : "bg-gray-600"}`} />
+      <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-accent" : "bg-zinc-600"}`} />
       {label}
     </span>
   );
@@ -789,15 +789,15 @@ export default function SettingsPage() {
     const provider = String(edited.llm_provider ?? config?.llm_provider?.value ?? "claude");
     const fields = section.fields.filter((f) => !f.providers || f.providers.includes(provider));
     return (
-      <section key={section.title} className="holo-panel holo-brackets p-5 space-y-3">
-        <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// {section.title}</h2>
+      <section key={section.title} className="surface-card p-5 space-y-3">
+        <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// {section.title}</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map((f) => {
             const cfg = config?.[f.name];
             const restart = cfg?.restart_required;
             return (
               <label key={f.name} className="block space-y-1">
-                <span className="text-[10px] text-cyan-700 uppercase tracking-wider">
+                <span className="text-[10px] text-zinc-500 uppercase tracking-wider">
                   {f.label}
                   {restart && <span className="text-amber-400/80"> · restart</span>}
                 </span>
@@ -808,7 +808,7 @@ export default function SettingsPage() {
                     className={INPUT_CLASS}
                   >
                     {f.options!.map((o) => (
-                      <option key={o} value={o} className="bg-slate-900">
+                      <option key={o} value={o} className="bg-zinc-900">
                         {o}
                       </option>
                     ))}
@@ -819,7 +819,7 @@ export default function SettingsPage() {
                       type="checkbox"
                       checked={Boolean(fieldValue(f))}
                       onChange={(e) => setEdited((prev) => ({ ...prev, [f.name]: e.target.checked }))}
-                      className="h-4 w-4 accent-cyan-400"
+                      className="h-4 w-4 accent-accent"
                     />
                   </span>
                 ) : (
@@ -852,7 +852,7 @@ export default function SettingsPage() {
               <span className="text-xs text-red-300">{jobs.spotify_oauth.detail}</span>
             )}
             {jobs.spotify_oauth?.status === "done" && (
-              <span className="text-xs text-cyan-300">connected</span>
+              <span className="text-xs text-zinc-300">connected</span>
             )}
           </div>
         )}
@@ -868,13 +868,13 @@ export default function SettingsPage() {
   if (!token) return null;
 
   return (
-    <main className="min-h-screen font-hudmono text-gray-100">
+    <main className="min-h-screen text-zinc-100">
       <div className="mx-auto max-w-3xl px-4 py-6 pb-28 space-y-4">
-        <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3">
-          <span className="font-orbitron holo-chroma text-base tracking-widest text-cyan-400">
-            JARVIS <span className="text-cyan-700">// SETTINGS</span>
+        <header className="surface-card flex items-center justify-between px-4 py-3">
+          <span className="text-base tracking-widest text-zinc-200">
+            JARVIS <span className="text-zinc-500">// SETTINGS</span>
             {health && (
-              <span className="ml-3 text-[10px] tracking-normal text-gray-600 normal-case">
+              <span className="ml-3 text-[10px] tracking-normal text-zinc-600 normal-case">
                 {health.version === "dev"
                   ? "dev build"
                   : `v${health.version}${health.build_date ? ` · ${health.build_date}` : ""}`}
@@ -885,7 +885,7 @@ export default function SettingsPage() {
                 href={health.update.url || undefined}
                 target="_blank"
                 rel="noreferrer"
-                className="ml-3 text-[10px] tracking-normal text-cyan-300 normal-case underline hover:text-cyan-200"
+                className="ml-3 text-[10px] tracking-normal text-zinc-300 normal-case underline hover:text-zinc-100"
               >
                 update available: v{health.update.latest} →
               </a>
@@ -893,34 +893,34 @@ export default function SettingsPage() {
           </span>
           <Link
             href="/"
-            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide"
+            className="text-xs text-zinc-500 hover:text-zinc-200 transition-colors uppercase tracking-wide"
           >
             back to chat
           </Link>
         </header>
 
         {restartFields.length > 0 && (
-          <div className="holo-panel-amber holo-brackets holo-brackets-amber px-4 py-3 text-xs text-amber-200">
-            <span className="uppercase tracking-[0.2em] glow-text-amber">Restart required</span>
+          <div className="rounded-xl border border-amber-700/40 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">
+            <span className="uppercase tracking-[0.2em] ">Restart required</span>
             <span className="text-amber-200/80"> — quit Jarvis from its tray icon and open it again for these to take effect: {restartFields.join(", ")}</span>
           </div>
         )}
 
         {error && (
-          <div className="holo-panel-amber holo-brackets holo-brackets-amber px-4 py-3 text-xs text-red-300">
+          <div className="rounded-xl border border-amber-700/40 bg-amber-950/20 px-4 py-3 text-xs text-red-300">
             {error}
           </div>
         )}
 
-        <nav className="holo-panel holo-brackets flex flex-wrap gap-1 p-1.5">
+        <nav className="surface-card flex flex-wrap gap-1 p-1.5">
           {TABS.map((t) => (
             <button
               key={t.id}
               onClick={() => setActiveTab(t.id)}
-              className={`px-3 py-2 text-[11px] uppercase tracking-[0.2em] rounded-sm transition-colors cursor-pointer ${
+              className={`px-3 py-2 text-[11px] uppercase tracking-[0.2em] rounded-lg transition-colors cursor-pointer ${
                 activeTab === t.id
-                  ? "bg-cyan-500/20 border border-cyan-300/60 text-cyan-100"
-                  : "border border-transparent text-gray-500 hover:text-cyan-300"
+                  ? "border border-zinc-100 bg-zinc-100 text-zinc-900"
+                  : "border border-transparent text-zinc-500 hover:text-zinc-200"
               }`}
             >
               {t.label}
@@ -936,24 +936,24 @@ export default function SettingsPage() {
             this manages what exists. */}
         {activeTab === "memory" && (
           <>
-            <section className="holo-panel holo-brackets p-5 space-y-3">
-              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Facts</h2>
-              <p className="text-[10px] text-cyan-700">
+            <section className="surface-card p-5 space-y-3">
+              <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Facts</h2>
+              <p className="text-[10px] text-zinc-500">
                 What Jarvis has saved about you. To add one, just tell Jarvis in chat
                 (&quot;remember that ...&quot;).
               </p>
               {!memoryData ? (
-                <div className="hud-loader h-1.5 w-full rounded-sm" />
+                <div className="hud-loader h-1.5 w-full rounded-lg" />
               ) : Object.keys(memoryData.facts).length === 0 ? (
-                <p className="text-[10px] text-cyan-800">Nothing saved yet — ask Jarvis to remember something.</p>
+                <p className="text-[10px] text-zinc-600">Nothing saved yet — ask Jarvis to remember something.</p>
               ) : (
                 <div className="space-y-2">
                   {Object.entries(memoryData.facts).map(([key, value]) => (
                     <div
                       key={key}
-                      className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                      className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
                     >
-                      <span className="text-xs text-cyan-100 min-w-0 flex-1">
+                      <span className="text-xs text-zinc-100 min-w-0 flex-1">
                         {key}
                         {editingFactKey === key ? (
                           <input
@@ -963,7 +963,7 @@ export default function SettingsPage() {
                             autoFocus
                           />
                         ) : (
-                          <span className="text-[10px] text-cyan-800 block truncate">{value}</span>
+                          <span className="text-[10px] text-zinc-600 block truncate">{value}</span>
                         )}
                       </span>
                       <span className="flex items-center gap-2 shrink-0">
@@ -996,14 +996,14 @@ export default function SettingsPage() {
               )}
             </section>
 
-            <section className="holo-panel holo-brackets p-5 space-y-3">
-              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Conversation summary</h2>
-              <p className="text-[10px] text-cyan-700">
+            <section className="surface-card p-5 space-y-3">
+              <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Conversation summary</h2>
+              <p className="text-[10px] text-zinc-500">
                 Jarvis maintains this automatically as chats age out of the recent window. Edits
                 stay until it next folds in new conversation.
               </p>
               {!memoryData ? (
-                <div className="hud-loader h-1.5 w-full rounded-sm" />
+                <div className="hud-loader h-1.5 w-full rounded-lg" />
               ) : (
                 <>
                   <textarea
@@ -1024,22 +1024,22 @@ export default function SettingsPage() {
               )}
             </section>
 
-            <section className="holo-panel holo-brackets p-5 space-y-3">
-              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Notes</h2>
+            <section className="surface-card p-5 space-y-3">
+              <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Notes</h2>
               {!memoryData ? (
-                <div className="hud-loader h-1.5 w-full rounded-sm" />
+                <div className="hud-loader h-1.5 w-full rounded-lg" />
               ) : memoryData.notes.length === 0 ? (
-                <p className="text-[10px] text-cyan-800">No notes yet — ask Jarvis to take one.</p>
+                <p className="text-[10px] text-zinc-600">No notes yet — ask Jarvis to take one.</p>
               ) : (
                 <div className="space-y-2">
                   {memoryData.notes.map((n) => (
-                    <div key={n.id} className="border border-cyan-900/40 rounded-sm">
+                    <div key={n.id} className="border border-line rounded-lg">
                       <button
                         onClick={() => handleOpenNote(n.title)}
-                        className="w-full text-left px-3 py-2.5 text-xs text-cyan-100 cursor-pointer hover:text-cyan-300 transition-colors"
+                        className="w-full text-left px-3 py-2.5 text-xs text-zinc-100 cursor-pointer hover:text-zinc-200 transition-colors"
                       >
                         {n.title}
-                        <span className="float-right text-cyan-800">{openNote?.title === n.title ? "−" : "+"}</span>
+                        <span className="float-right text-zinc-600">{openNote?.title === n.title ? "−" : "+"}</span>
                       </button>
                       {openNote?.title === n.title && (
                         <div className="px-3 pb-3 space-y-2">
@@ -1065,23 +1065,23 @@ export default function SettingsPage() {
               )}
             </section>
 
-            <section className="holo-panel holo-brackets p-5 space-y-3">
-              <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Contacts</h2>
+            <section className="surface-card p-5 space-y-3">
+              <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Contacts</h2>
               {!memoryData ? (
-                <div className="hud-loader h-1.5 w-full rounded-sm" />
+                <div className="hud-loader h-1.5 w-full rounded-lg" />
               ) : memoryData.contacts.length === 0 ? (
-                <p className="text-[10px] text-cyan-800">No contacts yet — tell Jarvis about someone.</p>
+                <p className="text-[10px] text-zinc-600">No contacts yet — tell Jarvis about someone.</p>
               ) : (
                 <div className="space-y-2">
                   {memoryData.contacts.map((c) => (
-                    <div key={c.id} className="border border-cyan-900/40 rounded-sm">
+                    <div key={c.id} className="border border-line rounded-lg">
                       <button
                         onClick={() => handleOpenContact(c.name)}
-                        className="w-full text-left px-3 py-2.5 text-xs text-cyan-100 cursor-pointer hover:text-cyan-300 transition-colors"
+                        className="w-full text-left px-3 py-2.5 text-xs text-zinc-100 cursor-pointer hover:text-zinc-200 transition-colors"
                       >
                         {c.name}
-                        {c.relationship && <span className="text-[10px] text-cyan-800 ml-2">{c.relationship}</span>}
-                        <span className="float-right text-cyan-800">{openContact?.name === c.name ? "−" : "+"}</span>
+                        {c.relationship && <span className="text-[10px] text-zinc-600 ml-2">{c.relationship}</span>}
+                        <span className="float-right text-zinc-600">{openContact?.name === c.name ? "−" : "+"}</span>
                       </button>
                       {openContact?.name === c.name && (
                         <div className="px-3 pb-3 space-y-2">
@@ -1131,8 +1131,8 @@ export default function SettingsPage() {
 
         {/* Integration status */}
         {activeTab === "system" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// System status</h2>
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// System status</h2>
           {status ? (
             <div className="flex flex-wrap gap-2">
               <Pill ok={status.llm.credentials} label={`LLM · ${status.llm.provider}`} />
@@ -1149,17 +1149,17 @@ export default function SettingsPage() {
               <Pill ok={status.playwright.chromium} label="Browser" />
             </div>
           ) : (
-            <div className="hud-loader h-1.5 w-full rounded-sm" />
+            <div className="hud-loader h-1.5 w-full rounded-lg" />
           )}
         </section>
         )}
 
         {/* Security */}
         {activeTab === "security" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Security</h2>
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Security</h2>
           {status?.needs_onboarding && (
-            <p className="text-xs text-amber-300 glow-text-amber">
+            <p className="text-xs text-amber-300 ">
               Default credentials are still active — set a real password.
             </p>
           )}
@@ -1180,23 +1180,23 @@ export default function SettingsPage() {
                 className={INPUT_CLASS}
               />
             </div>
-            {secureNote && <p className="text-xs text-cyan-300">{secureNote}</p>}
+            {secureNote && <p className="text-xs text-zinc-300">{secureNote}</p>}
             <button type="submit" disabled={securing || !newPassword} className={BUTTON_CLASS}>
               {securing ? "Updating..." : "Update password + JWT secret"}
             </button>
           </form>
 
-          <div className="border-t border-cyan-900/40 pt-3 space-y-2">
+          <div className="border-t border-line pt-3 space-y-2">
             <label className="flex items-start gap-3">
               <input
                 type="checkbox"
                 checked={Boolean(config?.remote_tool_restrictions?.value ?? true)}
                 onChange={(e) => handleToggleRemoteRestrictions(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-cyan-400"
+                className="mt-0.5 h-4 w-4 accent-accent"
               />
-              <span className="text-xs text-cyan-100">
+              <span className="text-xs text-zinc-100">
                 Block host tools from remote connections
-                <span className="block text-[10px] text-cyan-700">
+                <span className="block text-[10px] text-zinc-500">
                   Refuse run_code, run_shell, write_file and open_app when a chat arrives through
                   the public tunnel, even with a valid token.
                 </span>
@@ -1207,11 +1207,11 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={Boolean(config?.taint_tool_restrictions?.value ?? true)}
                 onChange={(e) => handleToggleTaintRestrictions(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-cyan-400"
+                className="mt-0.5 h-4 w-4 accent-accent"
               />
-              <span className="text-xs text-cyan-100">
+              <span className="text-xs text-zinc-100">
                 Guard web fetches after untrusted content
-                <span className="block text-[10px] text-cyan-700">
+                <span className="block text-[10px] text-zinc-500">
                   Once a web page, search result or email has been read in a turn, further
                   web_search / read_page calls ask for approval — blocks prompt-injection
                   data exfiltration.
@@ -1220,9 +1220,9 @@ export default function SettingsPage() {
             </label>
           </div>
 
-          <div className="border-t border-cyan-900/40 pt-3 space-y-2">
+          <div className="border-t border-line pt-3 space-y-2">
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-cyan-700 uppercase tracking-wider">
+              <span className="text-[10px] text-zinc-500 uppercase tracking-wider">
                 Two-factor authentication
               </span>
               <Pill ok={Boolean(status?.twofa.enabled)} label={status?.twofa.enabled ? "on" : "off"} />
@@ -1243,12 +1243,12 @@ export default function SettingsPage() {
               </div>
             ) : twofaSetup ? (
               <div className="space-y-2">
-                <p className="text-[10px] text-cyan-700">
+                <p className="text-[10px] text-zinc-500">
                   Scan this in an authenticator app (or enter the secret manually), then confirm with a code.
                 </p>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={twofaSetup.qr} alt="2FA QR code" className="h-40 w-40 rounded-sm bg-white p-1" />
-                <code className="block break-all text-[11px] text-cyan-200 bg-cyan-950/40 rounded-sm px-2 py-1.5">
+                <img src={twofaSetup.qr} alt="2FA QR code" className="h-40 w-40 rounded-lg bg-white p-1" />
+                <code className="block break-all text-[11px] text-zinc-300 bg-zinc-900 rounded-lg px-2 py-1.5">
                   {twofaSetup.secret}
                 </code>
                 <div className="flex items-center gap-3">
@@ -1270,15 +1270,15 @@ export default function SettingsPage() {
                 Set up 2FA
               </button>
             )}
-            {twofaNote && <p className="text-xs text-cyan-300">{twofaNote}</p>}
+            {twofaNote && <p className="text-xs text-zinc-300">{twofaNote}</p>}
           </div>
         </section>
         )}
 
         {/* Installers */}
         {activeTab === "system" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Components</h2>
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Components</h2>
           <div className="space-y-2">
             {INSTALLERS.map((inst) => {
               const job = jobs[inst.name];
@@ -1286,13 +1286,13 @@ export default function SettingsPage() {
               const running = job?.status === "running";
               const blocked = inst.needsOllama && status ? !status.ollama.reachable : false;
               return (
-                <div key={inst.name} className="border border-cyan-900/40 rounded-sm px-3 py-2.5 space-y-1.5">
+                <div key={inst.name} className="border border-line rounded-lg px-3 py-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs text-cyan-100">{inst.label}</span>
+                    <span className="text-xs text-zinc-100">{inst.label}</span>
                     {installed && !running ? (
-                      <span className="text-[10px] text-cyan-400 uppercase tracking-wider">✓ installed</span>
+                      <span className="text-[10px] text-zinc-200 uppercase tracking-wider">✓ installed</span>
                     ) : running ? (
-                      <span className="text-[10px] text-cyan-300 uppercase tracking-wider">
+                      <span className="text-[10px] text-zinc-300 uppercase tracking-wider">
                         {job.progress != null ? `${job.progress}%` : "working..."}
                       </span>
                     ) : (
@@ -1308,17 +1308,17 @@ export default function SettingsPage() {
                   </div>
                   {running &&
                     (job.progress != null ? (
-                      <div className="h-1.5 w-full rounded-sm bg-cyan-950/60">
+                      <div className="h-1.5 w-full rounded-lg bg-zinc-900">
                         <div
-                          className="h-full rounded-sm bg-cyan-400/80 shadow-[0_0_8px_rgba(56,189,248,0.5)] transition-all"
+                          className="h-full rounded-lg bg-zinc-400 transition-all"
                           style={{ width: `${job.progress}%` }}
                         />
                       </div>
                     ) : (
-                      <div className="hud-loader h-1.5 w-full rounded-sm" />
+                      <div className="hud-loader h-1.5 w-full rounded-lg" />
                     ))}
                   {running && job.detail && (
-                    <p className="text-[10px] text-cyan-700 truncate">{job.detail}</p>
+                    <p className="text-[10px] text-zinc-500 truncate">{job.detail}</p>
                   )}
                   {job?.status === "error" && (
                     <p className="text-[10px] text-red-300 truncate">{job.detail}</p>
@@ -1332,11 +1332,11 @@ export default function SettingsPage() {
 
         {/* Voice satellites (Milestone F) */}
         {activeTab === "voice" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Satellites</h2>
-          <p className="text-[10px] text-cyan-700">
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Satellites</h2>
+          <p className="text-[10px] text-zinc-500">
             Mint a token for a voice satellite (a Raspberry Pi running the client in{" "}
-            <span className="text-cyan-500">satellite/</span>). Paste it into that device&apos;s
+            <span className="text-zinc-400">satellite/</span>). Paste it into that device&apos;s
             config as JARVIS_DEVICE_TOKEN. The token is shown once.
           </p>
           <div className="flex items-center gap-3">
@@ -1356,27 +1356,27 @@ export default function SettingsPage() {
             </button>
           </div>
           {mintedToken && (
-            <div className="border border-cyan-400/50 rounded-sm p-3 space-y-1.5">
-              <p className="text-[10px] text-cyan-400 uppercase tracking-wider">
+            <div className="border border-zinc-600 rounded-lg p-3 space-y-1.5">
+              <p className="text-[10px] text-zinc-200 uppercase tracking-wider">
                 Token for {mintedToken.name} — copy it now, it won&apos;t be shown again
               </p>
-              <code className="block break-all text-[11px] text-cyan-200 bg-cyan-950/40 rounded-sm px-2 py-1.5">
+              <code className="block break-all text-[11px] text-zinc-300 bg-zinc-900 rounded-lg px-2 py-1.5">
                 {mintedToken.token}
               </code>
             </div>
           )}
           <div className="space-y-2">
             {devices.length === 0 ? (
-              <p className="text-[10px] text-cyan-800">No satellites yet.</p>
+              <p className="text-[10px] text-zinc-600">No satellites yet.</p>
             ) : (
               devices.map((d) => (
                 <div
                   key={d.id}
-                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
                 >
-                  <span className="text-xs text-cyan-100">
+                  <span className="text-xs text-zinc-100">
                     {d.name}
-                    <span className="text-[10px] text-cyan-800"> · {d.created_at}</span>
+                    <span className="text-[10px] text-zinc-600"> · {d.created_at}</span>
                   </span>
                   <button onClick={() => handleRevokeDevice(d.id)} className={BUTTON_CLASS}>
                     Revoke
@@ -1390,17 +1390,17 @@ export default function SettingsPage() {
 
         {/* Setup health (Milestone AC) */}
         {activeTab === "system" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Setup health</h2>
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Setup health</h2>
           {/* Plain-words "is Jarvis OK?" + a one-click dump to report problems */}
-          <div className="flex items-center justify-between gap-3 rounded-sm border border-cyan-900/40 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5">
             <span className="text-xs">
               {!status ? (
-                <span className="text-cyan-700">Checking status…</span>
+                <span className="text-zinc-500">Checking status…</span>
               ) : (status.llm.provider === "ollama"
                   ? status.ollama.reachable && status.ollama.chat_model_pulled
                   : status.llm.credentials) ? (
-                <span className="text-cyan-300">✓ Jarvis is ready.</span>
+                <span className="text-zinc-300">✓ Jarvis is ready.</span>
               ) : (
                 <span className="text-amber-300">⚠ No AI brain set up yet — configure one in the LLM section above.</span>
               )}
@@ -1409,7 +1409,7 @@ export default function SettingsPage() {
               {copied ? "Copied!" : "Copy diagnostics"}
             </button>
           </div>
-          <p className="text-[10px] text-cyan-700">
+          <p className="text-[10px] text-zinc-500">
             Each Test makes one real call to the integration and reports the actual error.
             “Copy diagnostics” grabs version + recent logs to paste when reporting a problem.
           </p>
@@ -1420,20 +1420,20 @@ export default function SettingsPage() {
               return (
                 <div
                   key={row.name}
-                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
                 >
-                  <span className="text-xs text-cyan-100 min-w-0">
+                  <span className="text-xs text-zinc-100 min-w-0">
                     {row.label}
                     <span className="text-[10px] block">
-                      <span className={configured ? "text-cyan-500" : "text-cyan-800"}>
+                      <span className={configured ? "text-zinc-400" : "text-zinc-600"}>
                         {configured ? "configured" : "not configured"}
                       </span>
                       {t && t !== "running" && (
-                        <span className={t.ok ? " text-cyan-300" : " text-red-300"}>
+                        <span className={t.ok ? " text-zinc-300" : " text-red-300"}>
                           {" · "}{t.ok ? "✓" : "✗"} {t.detail}
                         </span>
                       )}
-                      {t === "running" && <span className="text-cyan-300"> · testing…</span>}
+                      {t === "running" && <span className="text-zinc-300"> · testing…</span>}
                     </span>
                   </span>
                   <button
@@ -1455,24 +1455,24 @@ export default function SettingsPage() {
 
         {/* Recurring scheduled tasks (Milestone Z) */}
         {activeTab === "automation" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Scheduled tasks</h2>
-          <p className="text-[10px] text-cyan-700">
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Scheduled tasks</h2>
+          <p className="text-[10px] text-zinc-500">
             Recurring background tasks. Create them in chat (&quot;every Friday, summarize my
             week&apos;s spending&quot;) — pause or delete them here.
           </p>
           <div className="space-y-2">
             {schedules.length === 0 ? (
-              <p className="text-[10px] text-cyan-800">No schedules yet.</p>
+              <p className="text-[10px] text-zinc-600">No schedules yet.</p>
             ) : (
               schedules.map((s) => (
                 <div
                   key={s.id}
-                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
                 >
-                  <span className="text-xs text-cyan-100 min-w-0">
+                  <span className="text-xs text-zinc-100 min-w-0">
                     {s.prompt}
-                    <span className="text-[10px] text-cyan-800 block">
+                    <span className="text-[10px] text-zinc-600 block">
                       {s.schedule} · next {s.next_run_at}
                       {!s.enabled && " · paused"}
                     </span>
@@ -1497,13 +1497,13 @@ export default function SettingsPage() {
 
         {/* Webhook ingress (Milestone AL) */}
         {activeTab === "automation" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
-          <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Webhooks</h2>
-          <p className="text-[10px] text-cyan-700">
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Webhooks</h2>
+          <p className="text-[10px] text-zinc-500">
             Let an external system (a Home Assistant automation, a GitHub webhook, an IFTTT/Tasker
             call) trigger Jarvis. Each hook is a prompt run in a contained loop — no gated tools, the
-            payload treated as untrusted. POST to <span className="text-cyan-500">/hooks/&lt;name&gt;</span>{" "}
-            with the token as a Bearer header. Use <span className="text-cyan-500">{"{payload}"}</span> in
+            payload treated as untrusted. POST to <span className="text-zinc-400">/hooks/&lt;name&gt;</span>{" "}
+            with the token as a Bearer header. Use <span className="text-zinc-400">{"{payload}"}</span> in
             the template to place the request body. The token is shown once.
           </p>
           <div className="space-y-2">
@@ -1530,30 +1530,30 @@ export default function SettingsPage() {
             </button>
           </div>
           {mintedWebhook && (
-            <div className="border border-cyan-400/50 rounded-sm p-3 space-y-1.5">
-              <p className="text-[10px] text-cyan-400 uppercase tracking-wider">
+            <div className="border border-zinc-600 rounded-lg p-3 space-y-1.5">
+              <p className="text-[10px] text-zinc-200 uppercase tracking-wider">
                 Token for {mintedWebhook.name} — copy it now, it won&apos;t be shown again
               </p>
-              <code className="block break-all text-[11px] text-cyan-200 bg-cyan-950/40 rounded-sm px-2 py-1.5">
+              <code className="block break-all text-[11px] text-zinc-300 bg-zinc-900 rounded-lg px-2 py-1.5">
                 {mintedWebhook.token}
               </code>
-              <p className="text-[10px] text-cyan-700">
-                POST to <span className="text-cyan-500">{mintedWebhook.url}</span>
+              <p className="text-[10px] text-zinc-500">
+                POST to <span className="text-zinc-400">{mintedWebhook.url}</span>
               </p>
             </div>
           )}
           <div className="space-y-2">
             {webhooks.length === 0 ? (
-              <p className="text-[10px] text-cyan-800">No webhooks yet.</p>
+              <p className="text-[10px] text-zinc-600">No webhooks yet.</p>
             ) : (
               webhooks.map((w) => (
                 <div
                   key={w.id}
-                  className="flex items-center justify-between gap-3 border border-cyan-900/40 rounded-sm px-3 py-2.5"
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
                 >
-                  <span className="text-xs text-cyan-100 min-w-0">
+                  <span className="text-xs text-zinc-100 min-w-0">
                     /hooks/{w.name}
-                    <span className="text-[10px] text-cyan-800 block truncate">
+                    <span className="text-[10px] text-zinc-600 block truncate">
                       {w.prompt_template}
                       {!w.enabled && " · paused"}
                     </span>
@@ -1578,30 +1578,30 @@ export default function SettingsPage() {
 
         {/* Security log (Milestone J) */}
         {activeTab === "security" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
+        <section className="surface-card p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Security log</h2>
+            <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Security log</h2>
             <button
               onClick={() => token && getAuditLog(token).then(setAudit).catch(() => {})}
-              className="text-[10px] text-cyan-700 hover:text-cyan-300 uppercase tracking-wider transition-colors cursor-pointer"
+              className="text-[10px] text-zinc-500 hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
             >
               refresh
             </button>
           </div>
-          <p className="text-[10px] text-cyan-700">Recent tool calls — most recent first.</p>
+          <p className="text-[10px] text-zinc-500">Recent tool calls — most recent first.</p>
           <div className="space-y-1">
             {audit.length === 0 ? (
-              <p className="text-[10px] text-cyan-800">No tool calls recorded yet.</p>
+              <p className="text-[10px] text-zinc-600">No tool calls recorded yet.</p>
             ) : (
               audit.map((a) => (
                 <div
                   key={a.id}
-                  className="flex items-center gap-2 border border-cyan-900/40 rounded-sm px-3 py-2 text-[11px]"
+                  className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-[11px]"
                 >
                   <span
                     className={`uppercase tracking-wider ${
                       a.status === "ran"
-                        ? "text-cyan-400"
+                        ? "text-zinc-200"
                         : a.status === "denied"
                           ? "text-amber-300"
                           : "text-red-300"
@@ -1609,10 +1609,10 @@ export default function SettingsPage() {
                   >
                     {a.status}
                   </span>
-                  <span className="text-cyan-100">{a.tool}</span>
-                  <span className="text-cyan-800">· {a.origin}</span>
-                  {a.detail && <span className="text-cyan-700 truncate">— {a.detail}</span>}
-                  <span className="ml-auto shrink-0 text-cyan-900">{a.created_at}</span>
+                  <span className="text-zinc-100">{a.tool}</span>
+                  <span className="text-zinc-600">· {a.origin}</span>
+                  {a.detail && <span className="text-zinc-500 truncate">— {a.detail}</span>}
+                  <span className="ml-auto shrink-0 text-zinc-700">{a.created_at}</span>
                 </div>
               ))
             )}
@@ -1622,39 +1622,39 @@ export default function SettingsPage() {
 
         {/* LLM metrics (Milestone AO) */}
         {activeTab === "system" && (
-        <section className="holo-panel holo-brackets p-5 space-y-3">
+        <section className="surface-card p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// LLM metrics</h2>
+            <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// LLM metrics</h2>
             <button
               onClick={() => token && getLlmMetrics(token).then(setLlmMetrics).catch(() => {})}
-              className="text-[10px] text-cyan-700 hover:text-cyan-300 uppercase tracking-wider transition-colors cursor-pointer"
+              className="text-[10px] text-zinc-500 hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
             >
               refresh
             </button>
           </div>
-          <p className="text-[10px] text-cyan-700">
+          <p className="text-[10px] text-zinc-500">
             Latency and token usage per completion — last {llmMetrics?.window_hours ?? 24}h aggregates,
             then recent calls.
           </p>
           {!llmMetrics || llmMetrics.recent.length === 0 ? (
-            <p className="text-[10px] text-cyan-800">No completions recorded yet.</p>
+            <p className="text-[10px] text-zinc-600">No completions recorded yet.</p>
           ) : (
             <div className="space-y-3">
-              <div className="text-[10px] text-cyan-700">
+              <div className="text-[10px] text-zinc-500">
                 Tokens (24h): {llmMetrics.tokens.prompt.toLocaleString()} prompt +{" "}
                 {llmMetrics.tokens.completion.toLocaleString()} completion ={" "}
-                <span className="text-cyan-300">{llmMetrics.tokens.total.toLocaleString()}</span>
+                <span className="text-zinc-300">{llmMetrics.tokens.total.toLocaleString()}</span>
               </div>
               <div className="space-y-1">
                 {Object.entries(llmMetrics.contexts).map(([ctx, s]) => (
                   <div
                     key={ctx}
-                    className="flex items-center gap-2 border border-cyan-900/40 rounded-sm px-3 py-2 text-[11px]"
+                    className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-[11px]"
                   >
-                    <span className="text-cyan-100 uppercase tracking-wider">{ctx}</span>
-                    <span className="text-cyan-800">· {s.calls} calls</span>
-                    <span className="text-cyan-700">avg {s.avg_latency_ms}ms</span>
-                    <span className="text-cyan-700">p95 {s.p95_latency_ms}ms</span>
+                    <span className="text-zinc-100 uppercase tracking-wider">{ctx}</span>
+                    <span className="text-zinc-600">· {s.calls} calls</span>
+                    <span className="text-zinc-500">avg {s.avg_latency_ms}ms</span>
+                    <span className="text-zinc-500">p95 {s.p95_latency_ms}ms</span>
                     {s.retries > 0 && <span className="text-amber-300">{s.retries} retried</span>}
                   </div>
                 ))}
@@ -1663,17 +1663,17 @@ export default function SettingsPage() {
                 {llmMetrics.recent.slice(0, 12).map((r) => (
                   <div
                     key={r.id}
-                    className="flex items-center gap-2 border border-cyan-900/40 rounded-sm px-3 py-2 text-[11px]"
+                    className="flex items-center gap-2 border border-line rounded-lg px-3 py-2 text-[11px]"
                   >
-                    <span className="text-cyan-100 uppercase tracking-wider">{r.context}</span>
-                    <span className="text-cyan-700">{r.latency_ms}ms</span>
+                    <span className="text-zinc-100 uppercase tracking-wider">{r.context}</span>
+                    <span className="text-zinc-500">{r.latency_ms}ms</span>
                     {r.prompt_tokens != null && (
-                      <span className="text-cyan-800">
+                      <span className="text-zinc-600">
                         {r.prompt_tokens}+{r.completion_tokens ?? 0} tok
                       </span>
                     )}
                     {r.retried > 0 && <span className="text-amber-300">retried</span>}
-                    <span className="ml-auto shrink-0 text-cyan-900">{r.created_at}</span>
+                    <span className="ml-auto shrink-0 text-zinc-700">{r.created_at}</span>
                   </div>
                 ))}
               </div>
@@ -1684,15 +1684,15 @@ export default function SettingsPage() {
       </div>
 
       {pendingCount > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-cyan-900/50 bg-slate-950/90 backdrop-blur">
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-zinc-950/95 backdrop-blur">
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-            <span className="text-xs text-cyan-300">
+            <span className="text-xs text-zinc-300">
               {pendingCount} unsaved change{pendingCount > 1 ? "s" : ""}
             </span>
             <span className="flex items-center gap-3">
               <button
                 onClick={() => setEdited({})}
-                className="text-[10px] text-gray-500 hover:text-cyan-300 uppercase tracking-wider transition-colors cursor-pointer"
+                className="text-[10px] text-zinc-500 hover:text-zinc-200 uppercase tracking-wider transition-colors cursor-pointer"
               >
                 Discard
               </button>

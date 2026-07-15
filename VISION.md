@@ -1859,6 +1859,58 @@ existing dependencies.
 backend pytest suite, frontend `tsc --noEmit`, vitest, production build, and a
 desktop/mobile live checklist. Mark AY done only after that checklist passes.
 
+## Queued milestones AZ / BA / BB (added 2026-07-15, user request)
+
+Three Codex-app-shell (AX) parity additions, prompted by the Codex desktop
+reference screenshot. Ordered by effort; build AZ first.
+
+### AZ — Scheduled (upcoming) panel
+
+The forward-looking sibling of AY's Activity center. Activity answers "what
+happened"; Scheduled answers "what's coming." One aggregated, authenticated
+`GET /scheduled` returns the three upcoming sources that already exist: unfired
+reminders (one-shot AND conditional, `memory.list_reminders`, ordered by
+`fire_at`), recurring scheduled tasks (`memory.list_schedules`, with
+`next_run_at` + paused state), and active in-process timers (a new read-only
+`tools.timers.active_timers()` over the `_timers` dict — no DB, ephemeral).
+
+A right-drawer **Scheduled** entry in the sidebar (mirror AY's drawer shell:
+focus trap, Escape, mobile full-width sheet, zinc theme) with a count badge of
+upcoming items. Reminders get a Cancel action (new `DELETE /reminders/{id}` →
+existing `memory.cancel_reminder`); recurring tasks reuse the existing
+`/schedules/{id}` pause/resume (PUT) + delete (DELETE); timers render read-only
+with a live 1 Hz countdown (they're seconds-to-minutes and already end
+themselves — no new mutation surface). Refresh on drawer open and, while open,
+on timer/reminder socket events. No new creation UI — creation stays chat-driven
+(the approval-gated `schedule_task`/`create_reminder`/`set_timer` tools), the
+Milestone Z/AV split.
+
+### BA — Conversation history in the sidebar
+
+Codex's "Projects" column = named, resumable threads; Jarvis is effectively
+single-thread today (`GET /chat/history` hydrates only the current transcript).
+Give history a session dimension: a `conversations` row (or a session id on
+existing history rows) with an auto-generated title (reuse the rolling-summary
+machinery — no new model dependency), a "Recent" list in the sidebar, and
+click-to-resume. Largest of the three — it touches the memory data model, so it
+gets its own focused milestone and a migration that backfills existing history
+into one legacy conversation. Deliberately NOT: multi-user, per-thread settings,
+or a separate vector index (AB already covers semantic recall).
+
+### BB — Composer context chips
+
+Codex's composer carries origin/branch/model chips + an "Ask for approval"
+affordance. Surface Jarvis's existing-but-invisible equivalents above the input:
+the active model/provider (`LLM_PROVIDER` + resolved model name), the connection
+origin (local vs. tunnel vs. Telegram), and the approval-gating state. Read-only
+status chips first (small, no new backend beyond exposing current model/origin);
+a click-through to switch model or toggle approval mode is optional polish, not
+required for the milestone.
+
+**Delivery (all three):** roadmap, backend, frontend as separate commits per
+milestone; gate each with backend pytest, `tsc --noEmit`, vitest, production
+build, and a live check. AZ has no data-model change; BA carries a migration.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

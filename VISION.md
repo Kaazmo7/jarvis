@@ -1864,7 +1864,13 @@ desktop/mobile live checklist. Mark AY done only after that checklist passes.
 Three Codex-app-shell (AX) parity additions, prompted by the Codex desktop
 reference screenshot. Ordered by effort; build AZ first.
 
-### AZ — Scheduled (upcoming) panel
+### AZ — Scheduled (upcoming) panel — DONE (2026-07-15)
+
+Delivered across roadmap (`7c581d3`), backend (`9de0773`), and frontend
+(`e1db6c4`) commits. Backend pytest (425 passed, 3 new), `tsc --noEmit`, vitest
+(23), and the production build all green; live-verified against the running
+server — `GET /scheduled` returns the three keys and `DELETE /reminders/{id}`
+404s on a bad id. User signed off on the drawer.
 
 The forward-looking sibling of AY's Activity center. Activity answers "what
 happened"; Scheduled answers "what's coming." One aggregated, authenticated

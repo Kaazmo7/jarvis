@@ -1891,7 +1891,7 @@ on timer/reminder socket events. No new creation UI — creation stays chat-driv
 (the approval-gated `schedule_task`/`create_reminder`/`set_timer` tools), the
 Milestone Z/AV split.
 
-### BA — Conversation history in the sidebar
+### BA — Conversation history in the sidebar — DONE (2026-07-15)
 
 Codex's "Projects" column = named, resumable threads; Jarvis is effectively
 single-thread today (`GET /chat/history` hydrates only the current transcript).
@@ -1902,6 +1902,30 @@ click-to-resume. Largest of the three — it touches the memory data model, so i
 gets its own focused milestone and a migration that backfills existing history
 into one legacy conversation. Deliberately NOT: multi-user, per-thread settings,
 or a separate vector index (AB already covers semantic recall).
+
+Delivered smaller than feared — the message table already carried an (indexed)
+`session_id` and the chat endpoints already accepted one; only the metadata was
+missing. New `sessions` table (id, title, created_at, updated_at):
+`save_message` touch-upserts the row on every write path (web, voice, Telegram,
+device, interrupted streams), so rows materialize on first message — "New chat"
+generates a client-side UUID and abandoning it never leaves an empty entry (no
+POST endpoint at all). Migration seeds `main` — the permanent default thread —
+as **General**; stray pre-BA debug session ids deliberately get no row (a
+backfill-everything draft surfaced ~20 junk entries against the real DB and was
+reverted). `_maybe_title` (agent.py, beside `_maybe_summarize`) names an
+untitled session once after its first exchange via the same LLM path, falling
+back to the truncated first user message; it runs before `_stream_rounds`'
+"done" yield because every consumer acloses the generator on that event.
+`GET /sessions` + `session_id` param on `/chat/history`; sidebar Recent list
+with active highlight, New chat button, localStorage-persisted active thread
+(defaults to main — pre-BA behavior unchanged until used). Known quirk kept:
+socket-pushed messages (voice, reminders) append to whatever transcript is on
+screen while persisting under main. Suite-wide `no_auto_title` conftest no-op
+(same pattern as no_local_voice) keeps queued-fake-response tests honest;
+test_sessions.py opts back in via a `real_title` marker. Backend pytest (438,
+13 new), tsc, vitest (23), production build all green; live-verified on a temp
+port against the real DB — fresh session auto-titled "Pong Response" by the
+local model, resume returns its transcript, /sessions requires auth.
 
 ### BB — Composer context chips
 

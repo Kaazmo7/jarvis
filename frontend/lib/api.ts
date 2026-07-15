@@ -162,14 +162,24 @@ export async function* streamMessage(
   }
 }
 
-// Recent turns of the main session, persisted server-side — the chat page
-// hydrates its transcript from this on load so navigation/refresh doesn't
-// blank the conversation.
+// Recent turns of one session, persisted server-side — the chat page hydrates
+// its transcript from this on load (so navigation/refresh doesn't blank the
+// conversation) and on click-to-resume (Milestone BA).
 export type HistoryMessage = { role: "user" | "assistant"; content: string; created_at: string };
 
-export async function getChatHistory(token: string, limit = 50): Promise<HistoryMessage[]> {
-  const { messages } = await (await getAuthed(`/chat/history?limit=${limit}`, token)).json();
+export async function getChatHistory(token: string, limit = 50, sessionId?: string | null): Promise<HistoryMessage[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (sessionId) params.set("session_id", sessionId);
+  const { messages } = await (await getAuthed(`/chat/history?${params}`, token)).json();
   return messages;
+}
+
+// Milestone BA — the sidebar Recent list: sessions by last activity.
+export type SessionInfo = { id: string; title: string; updated_at: string };
+
+export async function getSessions(token: string): Promise<SessionInfo[]> {
+  const { sessions } = await (await getAuthed("/sessions", token)).json();
+  return sessions;
 }
 
 // Milestone AW — skills for the slash-command popup, alongside the built-ins.

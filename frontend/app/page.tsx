@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, cancelReminder, ChatResponse, DeviceMessage, deleteSchedule, dismissActivity, getActivity, getChatHistory, getHealth, getScheduled, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, updateSchedule, type ActivityResponse, type ScheduledResponse } from "@/lib/api";
+import { apiBase, approveAction, cancelReminder, ChatResponse, DeviceMessage, deleteSchedule, dismissActivity, getActivity, getChatHistory, getHealth, getScheduled, getSessions, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, updateSchedule, type ActivityResponse, type ScheduledResponse, type SessionInfo } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
@@ -125,7 +125,14 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  // Milestone BA — the active thread survives reloads; null falls back to the
+  // backend's default "main" session, so pre-BA behavior is unchanged until
+  // the Recent list is actually used. (Guarded: the static export prerenders
+  // this component once at build time, where localStorage doesn't exist.)
+  const [sessionId, setSessionId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : localStorage.getItem("session")
+  );
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [recording, setRecording] = useState(false);
   const [alwaysListening, setAlwaysListening] = useState(false);
@@ -228,6 +235,43 @@ export default function ChatPage() {
     catch { toast("Failed to refresh scheduled", "error"); }
   }, [token, toast]);
 
+  // Milestone BA — the sidebar Recent list. Refreshed after each completed
+  // turn (a first exchange may have just auto-titled the session) — silent on
+  // failure, it's a nicety not a signal.
+  const refreshSessions = useCallback(async () => {
+    if (!token) return;
+    try { setSessions(await getSessions(token)); }
+    catch { /* list keeps its last state */ }
+  }, [token]);
+
+  useEffect(() => {
+    if (sessionId) localStorage.setItem("session", sessionId);
+  }, [sessionId]);
+
+  // Click-to-resume: swap the active thread and replace the transcript with
+  // its server-side history. Blocked mid-stream — the reply belongs to the
+  // thread it started on.
+  const switchSession = useCallback(async (id: string) => {
+    if (!token || loading) return;
+    setSessionId(id);
+    try {
+      const hist = await getChatHistory(token, 50, id);
+      setMessages(hist.map((m) => ({
+        role: m.role === "user" ? "user" : "jarvis",
+        text: m.content,
+        time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
+      })));
+    } catch { toast("Failed to load conversation", "error"); }
+  }, [token, loading, toast]);
+
+  // New chat: a fresh client-side id. The session row (and its Recent entry)
+  // materializes server-side on the first message, so abandoning it is free.
+  const newChat = useCallback(() => {
+    if (loading) return;
+    setSessionId(crypto.randomUUID());
+    setMessages([]);
+  }, [loading]);
+
   const closeScheduled = useCallback(() => setScheduledOpen(false), []);
   const openScheduled = useCallback(async () => {
     setScheduledOpen(true);
@@ -288,7 +332,8 @@ export default function ChatPage() {
     if (!token) return;
     getActivity(token).then(setActivityState).catch(() => toast("Failed to refresh activity", "error"));
     getScheduled(token).then(setScheduledState).catch(() => {});
-  }, [token, toast]);
+    void refreshSessions();
+  }, [token, toast, refreshSessions]);
 
   // Hydrate the transcript from server-side history so navigating to Settings
   // (or a refresh) doesn't blank the chat. Ref-guarded against StrictMode's
@@ -297,7 +342,7 @@ export default function ChatPage() {
   useEffect(() => {
     if (!token || historyLoadedRef.current) return;
     historyLoadedRef.current = true;
-    getChatHistory(token)
+    getChatHistory(token, 50, sessionId)
       .then((hist) => {
         const restored: Message[] = hist.map((m) => ({
           role: m.role === "user" ? "user" : "jarvis",
@@ -308,7 +353,8 @@ export default function ChatPage() {
         if (restored.length > 0) setMessages((prev) => [...restored, ...prev]);
       })
       .catch(() => {});
-  }, [token]);
+    // sessionId is stable here — set once from localStorage before this runs.
+  }, [token, sessionId]);
 
   // Same "is the brain usable" predicate as the Settings setup-health panel.
   const brainReady =
@@ -497,6 +543,7 @@ export default function ChatPage() {
           imageUrl: res.images?.length ? `data:image/png;base64,${res.images[0]}` : undefined,
         },
       ]);
+      void refreshSessions();
     }
   }
 
@@ -580,6 +627,7 @@ export default function ChatPage() {
       setActiveTool(null);
       setLoading(false);
       inputRef.current?.focus();
+      void refreshSessions();
     }
   }
 
@@ -939,6 +987,10 @@ export default function ChatPage() {
         connected={connected}
         timers={timers}
         queuedMsgs={queuedMsgs}
+        sessions={sessions}
+        activeSessionId={sessionId ?? "main"}
+        onSelectSession={(id) => void switchSession(id)}
+        onNewChat={newChat}
         unreadActivity={activityState.unread_count}
         runningTasks={activityState.running_tasks.length}
         scheduledCount={scheduledState.reminders.length + scheduledState.schedules.length + scheduledState.timers.length}

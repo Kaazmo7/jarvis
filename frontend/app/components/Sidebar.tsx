@@ -4,10 +4,13 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 
 type Timer = { id: number; label: string; endsAt: string };
+type Session = { id: string; title: string; updated_at: string };
 type Props = {
   connected: boolean;
   timers: Timer[];
   queuedMsgs: string[];
+  sessions: Session[];
+  activeSessionId: string;
   unreadActivity: number;
   runningTasks: number;
   scheduledCount: number;
@@ -15,11 +18,19 @@ type Props = {
   onHelp: () => void;
   onActivity: () => void;
   onScheduled: () => void;
+  onSelectSession: (id: string) => void;
+  onNewChat: () => void;
   onReclaimQueued: (index: number) => void;
   onSignOut: () => void;
 };
 
-function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" | "scheduled" }) {
+function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" | "scheduled" | "newchat" }) {
+  if (kind === "newchat") return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+      <path d="M5 17.5 3.5 21l4-1.5A9 9 0 1 0 5 17.5Z" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 9v6M9 12h6" strokeLinecap="round" />
+    </svg>
+  );
   if (kind === "scheduled") return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
       <circle cx="12" cy="12" r="9" />
@@ -46,7 +57,7 @@ function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" | "
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9Z" strokeLinejoin="round" /><path d="M9.5 20h5" strokeLinecap="round" /></svg>;
 }
 
-export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity, runningTasks, scheduledCount, dockedOrb, onHelp, onActivity, onScheduled, onReclaimQueued, onSignOut }: Props) {
+export default function Sidebar({ connected, timers, queuedMsgs, sessions, activeSessionId, unreadActivity, runningTasks, scheduledCount, dockedOrb, onHelp, onActivity, onScheduled, onSelectSession, onNewChat, onReclaimQueued, onSignOut }: Props) {
   const [open, setOpen] = useState(false);
   const content = (
     <aside className="flex h-full w-[240px] flex-col border-r border-line bg-sidebar px-3 py-3 text-zinc-300">
@@ -59,6 +70,9 @@ export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity,
       {dockedOrb && <div className="my-2 flex justify-center">{dockedOrb}</div>}
       <nav className="mt-3 space-y-1 text-sm">
         <Link href="/" className="flex items-center gap-3 rounded-lg bg-zinc-800/80 px-3 py-2 text-zinc-50"><NavIcon kind="chat" /> Chat</Link>
+        <button type="button" onClick={() => { setOpen(false); onNewChat(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+          <NavIcon kind="newchat" /> New chat
+        </button>
         <Link href="/settings" className="flex items-center gap-3 rounded-lg px-3 py-2 text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"><NavIcon kind="settings" /> Settings</Link>
         <button type="button" onClick={() => { setOpen(false); onActivity(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
           <NavIcon kind="activity" /> <span className="flex-1">Activity</span>
@@ -75,6 +89,24 @@ export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity,
       </nav>
 
       <div className="mt-7 min-h-0 flex-1 space-y-6 overflow-y-auto px-1">
+        {sessions.length > 0 && (
+          <section>
+            <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Recent</p>
+            <div className="space-y-0.5">
+              {sessions.map((session) => (
+                <button
+                  key={session.id}
+                  type="button"
+                  onClick={() => { setOpen(false); onSelectSession(session.id); }}
+                  aria-current={session.id === activeSessionId ? "true" : undefined}
+                  className={`block w-full truncate rounded-lg px-3 py-1.5 text-left text-xs ${session.id === activeSessionId ? "bg-zinc-800/80 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"}`}
+                >
+                  {session.title || "New conversation"}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {timers.length > 0 && (
           <section>
             <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Timers</p>

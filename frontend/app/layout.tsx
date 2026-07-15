@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Orbitron, Share_Tech_Mono } from "next/font/google";
+import { Inter, Orbitron, Share_Tech_Mono } from "next/font/google";
 import "./globals.css";
 import SwRegister from "./sw-register";
 
@@ -7,6 +7,11 @@ const orbitron = Orbitron({
   subsets: ["latin"],
   weight: ["500", "700"],
   variable: "--font-display",
+});
+
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
 });
 
 const shareTechMono = Share_Tech_Mono({
@@ -24,12 +29,12 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#02060f",
+  themeColor: "#09090b",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`h-full ${orbitron.variable} ${shareTechMono.variable}`}>
+    <html lang="en" className={`h-full ${inter.variable} ${orbitron.variable} ${shareTechMono.variable}`}>
       <body className="h-full">
         <SwRegister />
         {children}

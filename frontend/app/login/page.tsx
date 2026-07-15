@@ -58,30 +58,28 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-sm space-y-5 px-4 font-hudmono">
-        <div className="boot-in flex justify-center">
-          <div className="holo-projector holo-float mb-9">
-            <div className="orb-glow rounded-full">
-              <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={150} />
-            </div>
+    <main className="flex min-h-screen items-center justify-center bg-app-bg px-4 py-10">
+      <div className="w-full max-w-sm space-y-6">
+        <div className="flex justify-center">
+          <div className="orb-glow rounded-full">
+            <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={104} />
           </div>
         </div>
 
-        <div className="boot-in boot-in-delay-1 text-center">
-          <h1 className="font-orbitron holo-chroma holo-glitch text-3xl tracking-widest text-cyan-400">JARVIS</h1>
-          <p className="text-cyan-700 text-xs mt-1.5 tracking-[0.3em] uppercase">personal AI assistant</p>
+        <div className="text-center">
+          <h1 className="text-2xl font-medium tracking-tight text-zinc-100">Jarvis</h1>
+          <p className="mt-2 text-sm text-zinc-500">Personal AI assistant</p>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="boot-in boot-in-delay-2 holo-panel holo-brackets space-y-3 p-5"
+          className="surface-card space-y-3 p-5 shadow-2xl"
         >
-          <p className="text-[10px] text-cyan-600 uppercase tracking-[0.25em]">// Identity verification</p>
+          <p className="pb-1 text-sm font-medium text-zinc-200">Sign in</p>
           {firstRun && (
-            <p className="text-[11px] text-cyan-300/90 leading-relaxed">
-              First time? The default login (<span className="text-cyan-200">admin</span> /{" "}
-              <span className="text-cyan-200">changeme</span>) is filled in below — just Authenticate,
+            <p className="rounded-lg border border-line bg-zinc-900 p-3 text-xs leading-relaxed text-zinc-400">
+              First time? The default login (<span className="text-zinc-200">admin</span> /{" "}
+              <span className="text-zinc-200">changeme</span>) is filled in below — just continue,
               and you’ll set your own password next.
             </p>
           )}
@@ -90,7 +88,7 @@ export default function LoginPage() {
             placeholder="Username"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
+            className="field-calm w-full px-4 py-3 text-sm"
             required
           />
           <input
@@ -98,7 +96,7 @@ export default function LoginPage() {
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
+            className="field-calm w-full px-4 py-3 text-sm"
             required
           />
           <input
@@ -108,15 +106,15 @@ export default function LoginPage() {
             placeholder="Authenticator code (if enabled)"
             value={totp}
             onChange={(e) => setTotp(e.target.value)}
-            className="w-full bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-3 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 transition-all"
+            className="field-calm w-full px-4 py-3 text-sm"
           />
-          {error && <p className="text-red-400 glow-text-amber text-xs text-center uppercase tracking-wide">{error}</p>}
+          {error && <p className="text-center text-xs text-red-400">{error}</p>}
           <button
             type="submit"
             disabled={loading}
-            className="holo-sweep w-full bg-cyan-500/20 hover:bg-cyan-400/30 disabled:opacity-40 border border-cyan-300/60 shadow-[0_0_16px_rgba(56,189,248,0.25)] rounded-sm py-3 text-sm font-medium text-cyan-100 uppercase tracking-[0.25em] transition-colors cursor-pointer"
+            className="button-primary w-full py-3 text-sm font-medium"
           >
-            {loading ? "Authenticating..." : "Authenticate"}
+            {loading ? "Signing in..." : "Continue"}
           </button>
         </form>
       </div>

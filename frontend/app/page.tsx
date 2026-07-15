@@ -7,6 +7,7 @@ import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, ge
 import { SpeakQueue } from "@/lib/speakQueue";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
+import Sidebar from "@/app/components/Sidebar";
 
 const DEVICE_RECONNECT_MS = 5000;
 const DEFAULT_IMAGE_PROMPT = "What's in this image?";
@@ -92,6 +93,14 @@ function SendIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="w-4 h-4">
       <path d="M4 12 20 4l-7 16-2.5-6.5L4 12Z" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5">
+      <rect x="6" y="6" width="12" height="12" rx="2" />
     </svg>
   );
 }
@@ -802,38 +811,27 @@ export default function ChatPage() {
   if (!token) return null;
 
   return (
-    <div className="flex flex-col h-full text-gray-100 font-hudmono">
-      {/* Header */}
-      <header className="holo-panel holo-brackets flex items-center justify-between px-4 py-3 shrink-0">
-        <span className="font-orbitron holo-chroma holo-glitch text-base tracking-widest text-cyan-400">JARVIS</span>
-        <div className="flex items-center gap-4">
-          <button
-            onClick={() => setShowHelp(true)}
-            title="What can Jarvis do?"
-            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide cursor-pointer"
-          >
-            ? help
-          </button>
-          <Link
-            href="/settings"
-            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors uppercase tracking-wide"
-          >
-            settings
-          </Link>
-          <button
-            onClick={() => { localStorage.removeItem("token"); router.replace("/login"); }}
-            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer uppercase tracking-wide"
-          >
-            sign out
-          </button>
-        </div>
-      </header>
+    <div className="flex h-full bg-app-bg text-zinc-100">
+      <Sidebar
+        connected={connected}
+        timers={timers}
+        queuedMsgs={queuedMsgs}
+        dockedOrb={messages.length > 0 ? (
+          <div className="orb-glow rounded-full">
+            <JarvisOrb state={orbState} analyser={orbAnalyser} size={78} />
+          </div>
+        ) : undefined}
+        onHelp={() => setShowHelp(true)}
+        onReclaimQueued={reclaimQueued}
+        onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+      />
+      <main className="flex min-w-0 flex-1 flex-col">
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (
-        <div className="holo-panel holo-brackets mx-4 mt-2 px-3 py-2 flex items-center justify-between gap-3 shrink-0">
-          <span className="text-xs text-cyan-200">
-            <span className="text-cyan-400 uppercase tracking-wide">⬆ Update available</span>
+        <div className="surface-card mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 px-3 py-2 sm:mx-6">
+          <span className="text-xs text-zinc-300">
+            <span className="text-zinc-100">Update available</span>
             {" — "}Jarvis v{update.latest} is ready to install.
           </span>
           <span className="flex items-center gap-3 shrink-0">
@@ -842,7 +840,7 @@ export default function ChatPage() {
                 href={update.url}
                 target="_blank"
                 rel="noreferrer"
-                className="text-xs text-cyan-300 hover:text-cyan-100 underline uppercase tracking-wide"
+                className="text-xs text-accent hover:text-cyan-200 underline"
               >
                 download
               </a>
@@ -850,7 +848,7 @@ export default function ChatPage() {
             <button
               onClick={() => setUpdateDismissed(true)}
               aria-label="Dismiss update notice"
-              className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer"
+              className="text-xs text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
             >
               ✕
             </button>
@@ -862,7 +860,7 @@ export default function ChatPage() {
           Shown persistently so a user who skipped the Brain step isn't left
           guessing why every message fails. */}
       {setupStatus !== null && !brainReady && (
-        <div className="mx-4 mt-2 px-3 py-1.5 rounded-sm border border-amber-900/50 bg-amber-950/20 text-[11px] text-amber-300/90 flex items-center gap-2 shrink-0">
+        <div className="mx-4 mt-2 flex shrink-0 items-center gap-2 rounded-lg border border-amber-800/40 bg-amber-950/20 px-3 py-2 text-xs text-amber-300/90 sm:mx-6">
           <span>⚠</span> Jarvis has no AI brain yet — nothing will answer until one is set up.
           <Link href="/settings" className="text-amber-200 underline hover:text-amber-100">
             Set one up in Settings
@@ -872,59 +870,53 @@ export default function ChatPage() {
 
       {/* Milestone AC follow-up — calm connection status instead of scary errors */}
       {!connected && (
-        <div className="mx-4 mt-2 px-3 py-1.5 rounded-sm border border-amber-900/50 bg-amber-950/20 text-[11px] text-amber-300/90 flex items-center gap-2 shrink-0">
+        <div className="mx-4 mt-2 flex shrink-0 items-center gap-2 rounded-lg border border-amber-800/40 bg-amber-950/20 px-3 py-2 text-xs text-amber-300/90 sm:mx-6">
           <span className="hud-blink">⟳</span> Connecting to Jarvis…
         </div>
       )}
 
-      {/* Main — hologram centered behind the messages */}
+      {/* Main transcript / welcome workspace */}
       <div className="flex-1 relative overflow-hidden">
-
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-60">
-          <div className="holo-projector holo-float">
-            <div className="rounded-full orb-glow">
-              <JarvisOrb state={orbState} analyser={orbAnalyser} size={380} />
-            </div>
-          </div>
-        </div>
-
-        <div className="relative h-full overflow-y-auto px-4 py-4 space-y-3">
+        <div className="relative h-full overflow-y-auto px-4 py-5 sm:px-8">
           {messages.length === 0 && (
-            <div className="mt-16 flex flex-col items-center gap-4">
-              <p className="text-center text-cyan-800 text-sm uppercase tracking-[0.25em]">
-                Awaiting input, sir.<span className="hud-blink text-cyan-500">▌</span>
-              </p>
-              <div className="flex flex-wrap justify-center gap-2 max-w-md">
-                {SUGGESTIONS.map((s) => (
+            <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center pb-8 pt-12 text-center">
+              <div className="orb-glow mb-7 rounded-full">
+                <JarvisOrb state={orbState} analyser={orbAnalyser} size={150} />
+              </div>
+              <h1 className="text-2xl font-medium tracking-tight text-zinc-100 sm:text-3xl">What should we do, sir?</h1>
+              <p className="mt-2 text-sm text-zinc-500">Choose a place to start, or ask anything below.</p>
+              <div className="mt-8 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+                {SUGGESTIONS.slice(0, 4).map((suggestion) => (
                   <button
-                    key={s}
-                    onClick={() => sendUserMessage(s)}
+                    key={suggestion}
+                    onClick={() => sendUserMessage(suggestion)}
                     disabled={loading || !!pendingApproval}
-                    className="text-[11px] text-cyan-300 bg-cyan-950/40 border border-cyan-900/50 rounded-full px-3 py-1.5 hover:bg-cyan-900/40 hover:text-cyan-100 transition-colors cursor-pointer disabled:opacity-40"
+                    className="surface-card min-h-20 px-4 py-3 text-left text-sm text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white disabled:opacity-40"
                   >
-                    {s}
+                    {suggestion}
                   </button>
                 ))}
               </div>
               <button
                 onClick={() => setShowHelp(true)}
-                className="text-[10px] text-cyan-700 hover:text-cyan-400 underline uppercase tracking-wider cursor-pointer"
+                className="mt-5 text-xs text-zinc-500 underline decoration-zinc-700 underline-offset-4 hover:text-zinc-300"
               >
-                see everything Jarvis can do
+                See everything Jarvis can do
               </button>
             </div>
           )}
+          <div className="mx-auto max-w-3xl space-y-4">
           {messages.map((msg, i) => {
             // Streaming placeholder — don't render an empty holo panel before the first token.
             if (msg.role === "jarvis" && !msg.text && !msg.imageUrl) return null;
             return (
-            <div key={i} className={`msg-in flex items-end gap-1.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-[75%] flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}>
+            <div key={i} className={`msg-in flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+              <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"}`}>
                 <div
-                  className={`rounded-sm px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                  className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
                     msg.role === "user"
-                      ? "bg-cyan-500/15 border border-cyan-400/40 text-cyan-50 shadow-[0_0_12px_rgba(56,189,248,0.1)]"
-                      : "holo-panel holo-brackets text-cyan-50/95"
+                      ? "bg-zinc-100 text-zinc-900"
+                      : "border border-line bg-surface text-zinc-100"
                   }`}
                 >
                   {msg.imageUrl && (
@@ -934,7 +926,7 @@ export default function ChatPage() {
                   {msg.text}
                 </div>
                 <div className="flex items-center gap-2 mt-1 px-1">
-                  <span className="text-[10px] text-cyan-800 uppercase tracking-wider">
+                  <span className="font-hudmono text-[10px] text-zinc-600">
                     {msg.role === "user" ? "You" : "Jarvis"} // {formatTime(msg.time)}
                   </span>
                   {msg.tools && msg.tools.length > 0 && (
@@ -942,7 +934,7 @@ export default function ChatPage() {
                       {msg.tools.map((tool, j) => (
                         <span
                           key={j}
-                          className="text-[10px] text-cyan-500/80 bg-cyan-950/50 border border-cyan-900/40 rounded px-1.5 py-0.5"
+                          className="rounded border border-line bg-zinc-900 px-1.5 py-0.5 font-hudmono text-[10px] text-zinc-500"
                         >
                           ⚙ {tool}
                         </span>
@@ -954,7 +946,7 @@ export default function ChatPage() {
               {msg.role === "jarvis" && (
                 <button
                   onClick={() => handleSpeak(msg.text)}
-                  className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer shrink-0 pb-1.5"
+                  className="shrink-0 pb-1.5 text-xs text-zinc-600 transition-colors hover:text-zinc-300"
                 >
                   play
                 </button>
@@ -964,25 +956,16 @@ export default function ChatPage() {
           })}
           {loading && (
             <div className="msg-in flex justify-start">
-              <div className="holo-panel holo-brackets rounded-sm px-4 py-2.5 flex items-center gap-3">
-                <span className="text-[10px] text-cyan-500 uppercase tracking-[0.25em]">Processing</span>
+              <div className="surface-card flex items-center gap-3 px-4 py-2.5">
+                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">Processing</span>
                 <span className="hud-loader block w-20 h-[3px]" />
-                {abortRef.current && (
-                  <button
-                    onClick={handleStop}
-                    title="Stop the reply (Esc)"
-                    className="text-[10px] text-gray-500 hover:text-amber-300 transition-colors uppercase tracking-wider cursor-pointer"
-                  >
-                    stop · esc
-                  </button>
-                )}
               </div>
             </div>
           )}
           {pendingApproval && (
             <div className="msg-in flex justify-start">
-              <div className="holo-panel-amber holo-brackets holo-brackets-amber hazard-top max-w-[75%] rounded-sm px-4 py-3 text-sm">
-                <p className="text-[10px] text-amber-500 uppercase tracking-[0.25em] mb-1.5">⚠ Authorization required</p>
+              <div className="max-w-[85%] rounded-xl border border-amber-700/40 bg-amber-950/20 px-4 py-3 text-sm sm:max-w-[75%]">
+                <p className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.16em] text-amber-500">⚠ Authorization required</p>
                 <p className="text-amber-200 whitespace-pre-wrap leading-relaxed mb-3">
                   {pendingApproval.description}
                 </p>
@@ -994,14 +977,14 @@ export default function ChatPage() {
                   <button
                     onClick={() => handleApproval(true)}
                     disabled={loading}
-                    className="bg-amber-600/80 hover:bg-amber-500/80 border border-amber-400/50 disabled:opacity-40 rounded-sm px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer uppercase tracking-wide"
+                    className="rounded-lg border border-amber-400/30 bg-amber-600/80 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500/80 disabled:opacity-40"
                   >
                     Approve
                   </button>
                   <button
                     onClick={() => handleApproval(false)}
                     disabled={loading}
-                    className="bg-gray-800/80 hover:bg-gray-700/80 border border-gray-600/50 disabled:opacity-40 rounded-sm px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors cursor-pointer uppercase tracking-wide"
+                    className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-700 disabled:opacity-40"
                   >
                     Deny
                   </button>
@@ -1010,211 +993,126 @@ export default function ChatPage() {
             </div>
           )}
           <div ref={bottomRef} />
+          </div>
         </div>
 
       </div>{/* end main row */}
 
-      {/* Voice console */}
-      <div className="holo-panel holo-brackets mx-4 mb-2 px-3 py-2 flex items-center gap-3 shrink-0">
-        <button
-          type="button"
-          onClick={handleMicClick}
-          disabled={loading || !!pendingApproval}
-          title={recording ? "Stop recording" : "Push to talk"}
-          aria-label={recording ? "Stop recording" : "Push to talk"}
-          className={`rounded-sm border p-2 transition-colors cursor-pointer disabled:opacity-40 ${
-            recording
-              ? "bg-red-600/80 hover:bg-red-500/80 border-red-400/50 text-white"
-              : "bg-cyan-950/40 hover:bg-cyan-900/40 border-cyan-900/50 text-cyan-300"
-          }`}
-        >
-          <MicIcon />
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleAlwaysListening}
-          title={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"}
-          aria-label={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"}
-          className={`rounded-sm border p-2 transition-colors cursor-pointer ${
-            alwaysListening
-              ? "bg-amber-600/80 hover:bg-amber-500/80 border-amber-400/50 text-white"
-              : "bg-cyan-950/40 hover:bg-cyan-900/40 border-cyan-900/50 text-cyan-300"
-          }`}
-        >
-          <EarIcon />
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => setAttachedImage(e.target.files?.[0] ?? null)}
-        />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={loading || !!pendingApproval}
-          title="Attach image"
-          aria-label="Attach image"
-          className="rounded-sm border p-2 transition-colors cursor-pointer disabled:opacity-40 bg-cyan-950/40 hover:bg-cyan-900/40 border-cyan-900/50 text-cyan-300"
-        >
-          <ImageIcon />
-        </button>
-        <div className="flex items-center gap-2 min-w-0">
-          <span className={`w-2 h-2 rounded-full shrink-0 ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
-          <span className="text-xs text-gray-500 truncate">
-            {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Push-to-talk or Always Listen"}
-          </span>
+      <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+        <div className="relative mx-auto max-w-3xl">
+          {attachedImagePreviewUrl && (
+            <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-zinc-900 p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={attachedImagePreviewUrl} alt="Attached preview" className="h-11 w-11 rounded-lg object-cover" />
+              <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{attachedImage?.name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAttachedImage(null);
+                  if (fileInputRef.current) fileInputRef.current.value = "";
+                }}
+                className="rounded-md px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                Remove
+              </button>
+            </div>
+          )}
+
+          {/* Milestone AW — same slash behavior, now floating above the composer. */}
+          {slashOpen && (
+            <div className="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-line bg-zinc-900 p-1 shadow-2xl">
+              {slashMatches.map((command, index) => (
+                <button
+                  key={command.name}
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    completeSlash(command.name);
+                  }}
+                  className={`flex w-full items-baseline gap-2 rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                    index === slashIndex ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/70"
+                  }`}
+                >
+                  <span className="shrink-0 font-medium text-zinc-200">/{command.name}</span>
+                  <span className="truncate text-zinc-500">{command.description}</span>
+                  {command.kind === "skill" && <span className="ml-auto shrink-0 font-hudmono text-[10px] uppercase text-zinc-600">skill</span>}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="rounded-[26px] border border-line bg-surface px-3 pb-2.5 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] focus-within:border-zinc-600">
+            <div className="mb-1 flex items-center gap-1.5 px-2">
+              <span className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
+                {setupStatus?.llm.provider ?? "Brain"} · default
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
+                <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
+                {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => setAttachedImage(e.target.files?.[0] ?? null)} />
+              <button type="button" onClick={() => fileInputRef.current?.click()} disabled={loading || !!pendingApproval} title="Attach image" aria-label="Attach image" className="rounded-full p-2 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40">
+                <ImageIcon />
+              </button>
+              <input
+                ref={inputRef}
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setSlashDismissed(false);
+                }}
+                onKeyDown={handleInputKeyDown}
+                placeholder={recording ? "Listening..." : loading || pendingApproval ? "Type ahead — Enter queues it..." : "Ask Jarvis anything..."}
+                className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600"
+              />
+              <button type="button" onClick={handleMicClick} disabled={loading || !!pendingApproval} title={recording ? "Stop recording" : "Push to talk"} aria-label={recording ? "Stop recording" : "Push to talk"} className={`rounded-full p-2 transition-colors disabled:opacity-40 ${recording ? "bg-red-500/20 text-red-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
+                <MicIcon />
+              </button>
+              <button type="button" onClick={handleToggleAlwaysListening} title={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"} aria-label={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"} className={`rounded-full p-2 transition-colors ${alwaysListening ? "bg-amber-500/15 text-amber-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
+                <EarIcon />
+              </button>
+              <button
+                type={loading && abortRef.current ? "button" : "submit"}
+                onClick={loading && abortRef.current ? handleStop : undefined}
+                disabled={!(loading && abortRef.current) && !input.trim() && !attachedImage}
+                title={loading && abortRef.current ? "Stop the reply (Esc)" : loading || pendingApproval ? "Queue message" : "Send"}
+                aria-label={loading && abortRef.current ? "Stop the reply" : loading || pendingApproval ? "Queue message" : "Send"}
+                className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-900 transition-colors hover:bg-white disabled:bg-zinc-700 disabled:text-zinc-500"
+              >
+                {loading && abortRef.current ? <StopIcon /> : <SendIcon />}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
-
-      {/* Milestone Y — active timer countdown pills */}
-      {timers.length > 0 && (
-        <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 shrink-0">
-          {timers.map((t) => {
-            const remaining = Math.max(
-              0,
-              Math.floor((new Date(t.endsAt).getTime() - Date.now()) / 1000)
-            );
-            const mm = Math.floor(remaining / 60);
-            const ss = String(remaining % 60).padStart(2, "0");
-            return (
-              <span
-                key={t.id}
-                className="inline-flex items-center gap-1.5 rounded-full border border-cyan-700/60 bg-cyan-950/40 px-3 py-1 text-xs text-cyan-200 shadow-[0_0_8px_rgba(56,189,248,0.15)]"
-              >
-                <span className="text-cyan-400">⏱</span>
-                {t.label && <span>{t.label}</span>}
-                <span className="tabular-nums">{mm}:{ss}</span>
-              </span>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Milestone AU — type-ahead queue chips: tap to pull one back into the input */}
-      {queuedMsgs.length > 0 && (
-        <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 shrink-0">
-          <span className="text-[10px] text-cyan-800 uppercase tracking-wider">queued</span>
-          {queuedMsgs.map((q, i) => (
-            <button
-              key={`${i}-${q}`}
-              onClick={() => reclaimQueued(i)}
-              title="Tap to edit — moves it back into the input"
-              className="max-w-[240px] truncate text-[11px] text-cyan-300 bg-cyan-950/40 border border-cyan-900/50 rounded-full px-3 py-1 hover:bg-cyan-900/40 hover:text-cyan-100 transition-colors cursor-pointer"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Attached image preview */}
-      {attachedImagePreviewUrl && (
-        <div className="mx-4 mb-2 flex items-center gap-2 shrink-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={attachedImagePreviewUrl}
-            alt="Attached preview"
-            className="h-12 w-12 rounded-lg object-cover border border-cyan-900/40"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setAttachedImage(null);
-              if (fileInputRef.current) fileInputRef.current.value = "";
-            }}
-            className="text-xs text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer"
-          >
-            remove
-          </button>
-        </div>
-      )}
-
-      {/* Milestone AW — slash-command menu: filtered as you type, ↑/↓ to move,
-          Tab/Enter to complete, Esc to dismiss */}
-      {slashOpen && (
-        <div className="mx-4 mb-2 shrink-0 border border-cyan-900/50 bg-cyan-950/40 rounded-sm overflow-hidden">
-          {slashMatches.map((c, i) => (
-            <button
-              key={c.name}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault(); // keep focus in the input
-                completeSlash(c.name);
-              }}
-              className={`w-full flex items-baseline gap-2 px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-                i === slashIndex ? "bg-cyan-900/50 text-cyan-100" : "text-cyan-300 hover:bg-cyan-900/30"
-              }`}
-            >
-              <span className="font-medium shrink-0">/{c.name}</span>
-              <span className="text-cyan-700 truncate">{c.description}</span>
-              {c.kind === "skill" && (
-                <span className="ml-auto shrink-0 text-[10px] text-cyan-600 uppercase tracking-wider">skill</span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Input */}
-      <form
-        onSubmit={handleSubmit}
-        className="flex gap-2 px-4 py-3 border-t border-cyan-900/30 shrink-0"
-      >
-        <input
-          ref={inputRef}
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value);
-            setSlashDismissed(false);
-          }}
-          onKeyDown={handleInputKeyDown}
-          placeholder={
-            recording
-              ? "Listening..."
-              : loading || pendingApproval
-                ? "Type ahead — Enter queues it..."
-                : "Message Jarvis..."
-          }
-          className="flex-1 bg-cyan-950/25 border border-cyan-900/50 rounded-sm px-4 py-2.5 text-sm text-cyan-100 outline-none focus:border-cyan-400/70 focus:shadow-[0_0_12px_rgba(56,189,248,0.25)] placeholder-cyan-800 disabled:opacity-50 transition-all"
-        />
-        <button
-          type="submit"
-          disabled={!input.trim() && !attachedImage}
-          title={loading || pendingApproval ? "Queue message" : "Send"}
-          aria-label={loading || pendingApproval ? "Queue message" : "Send"}
-          className="bg-cyan-500/20 hover:bg-cyan-400/30 border border-cyan-300/60 shadow-[0_0_14px_rgba(56,189,248,0.25)] disabled:opacity-40 rounded-sm px-4 py-2.5 text-cyan-100 transition-colors cursor-pointer"
-        >
-          <SendIcon />
-        </button>
-      </form>
 
       {/* "What can Jarvis do?" panel — capability discovery for new users */}
       {showHelp && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onClick={() => setShowHelp(false)}
         >
           <div
-            className="holo-panel holo-brackets max-w-lg w-full max-h-[80vh] overflow-y-auto p-5 space-y-4"
+            className="surface-card max-h-[80vh] w-full max-w-lg space-y-4 overflow-y-auto p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-orbitron text-cyan-400 tracking-widest text-sm">WHAT JARVIS CAN DO</h2>
+              <h2 className="text-base font-medium text-zinc-100">What Jarvis can do</h2>
               <button
                 onClick={() => setShowHelp(false)}
                 aria-label="Close"
-                className="text-gray-500 hover:text-cyan-300 transition-colors cursor-pointer"
+                className="text-zinc-500 transition-colors hover:text-zinc-200"
               >
                 ✕
               </button>
             </div>
-            <p className="text-xs text-cyan-700">Tap an example to try it — or just talk to Jarvis naturally.</p>
+            <p className="text-xs text-zinc-500">Tap an example to try it — or just talk to Jarvis naturally.</p>
             <div className="space-y-3">
               {HELP_CATEGORIES.map((cat) => (
                 <div key={cat.title} className="space-y-1.5">
-                  <p className="text-[10px] text-cyan-500 uppercase tracking-wider">
+                  <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                     {cat.title}
                     {cat.configured && setupStatus !== null && !cat.configured(setupStatus) && (
                       <Link href="/settings" className="ml-2 normal-case text-amber-400/80 hover:text-amber-300 underline">
@@ -1228,7 +1126,7 @@ export default function ChatPage() {
                         key={ex}
                         onClick={() => { setShowHelp(false); sendUserMessage(ex); }}
                         disabled={loading || !!pendingApproval}
-                        className="text-[11px] text-cyan-200 bg-cyan-950/40 border border-cyan-900/50 rounded-sm px-2 py-1 hover:bg-cyan-900/40 transition-colors cursor-pointer disabled:opacity-40"
+                        className="rounded-lg border border-line bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-40"
                       >
                         {ex}
                       </button>
@@ -1237,13 +1135,14 @@ export default function ChatPage() {
                 </div>
               ))}
             </div>
-            <p className="text-[10px] text-cyan-800">
+            <p className="text-[10px] leading-relaxed text-zinc-600">
               Also: voice (say “hey jarvis” once voice is set up), image questions (attach a photo), and more in Settings.
               For anything that changes your computer or sends something, Jarvis asks for your approval first.
             </p>
           </div>
         </div>
       )}
+      </main>
     </div>
   );
 }

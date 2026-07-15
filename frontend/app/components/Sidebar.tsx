@@ -1,0 +1,113 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import Link from "next/link";
+
+type Timer = { id: number; label: string; endsAt: string };
+type Props = {
+  connected: boolean;
+  timers: Timer[];
+  queuedMsgs: string[];
+  dockedOrb?: ReactNode;
+  onHelp: () => void;
+  onReclaimQueued: (index: number) => void;
+  onSignOut: () => void;
+};
+
+function NavIcon({ kind }: { kind: "chat" | "settings" | "help" }) {
+  if (kind === "chat") return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+      <path d="M5 17.5 3.5 21l4-1.5A9 9 0 1 0 5 17.5Z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+  if (kind === "settings") return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.5 1a8 8 0 0 0-1.7-1L14.3 3h-4.6l-.4 3.1a8 8 0 0 0-1.7 1l-2.5-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.5-1a8 8 0 0 0 1.7 1l.4 3.1h4.6l.4-3.1a8 8 0 0 0 1.7-1l2.5 1 2-3.4-2-1.5a7 7 0 0 0 .1-1Z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.8 9a2.3 2.3 0 1 1 3.6 1.9c-.9.6-1.4 1-1.4 2.1M12 17h.01" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export default function Sidebar({ connected, timers, queuedMsgs, dockedOrb, onHelp, onReclaimQueued, onSignOut }: Props) {
+  const [open, setOpen] = useState(false);
+  const content = (
+    <aside className="flex h-full w-[240px] flex-col border-r border-line bg-sidebar px-3 py-3 text-zinc-300">
+      <div className="flex h-10 items-center justify-between px-2">
+        <span className="font-orbitron text-sm font-semibold tracking-[0.18em] text-zinc-100">JARVIS</span>
+        <button type="button" onClick={() => setOpen(false)} aria-label="Close navigation" className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 sm:hidden">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" /></svg>
+        </button>
+      </div>
+      {dockedOrb && <div className="my-2 flex justify-center">{dockedOrb}</div>}
+      <nav className="mt-3 space-y-1 text-sm">
+        <Link href="/" className="flex items-center gap-3 rounded-lg bg-zinc-800/80 px-3 py-2 text-zinc-50"><NavIcon kind="chat" /> Chat</Link>
+        <Link href="/settings" className="flex items-center gap-3 rounded-lg px-3 py-2 text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"><NavIcon kind="settings" /> Settings</Link>
+        <button type="button" onClick={() => { setOpen(false); onHelp(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+          <NavIcon kind="help" /> What can Jarvis do?
+        </button>
+      </nav>
+
+      <div className="mt-7 min-h-0 flex-1 space-y-6 overflow-y-auto px-1">
+        {timers.length > 0 && (
+          <section>
+            <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Timers</p>
+            <div className="space-y-1.5">
+              {timers.map((timer) => {
+                const remaining = Math.max(0, Math.floor((new Date(timer.endsAt).getTime() - Date.now()) / 1000));
+                const mm = Math.floor(remaining / 60);
+                const ss = String(remaining % 60).padStart(2, "0");
+                return (
+                  <div key={timer.id} className="rounded-lg border border-line bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
+                    <div className="truncate text-zinc-500">{timer.label || "Timer"}</div>
+                    <div className="mt-0.5 font-hudmono tabular-nums text-zinc-200">{mm}:{ss}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        {queuedMsgs.length > 0 && (
+          <section>
+            <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Queued</p>
+            <div className="space-y-1.5">
+              {queuedMsgs.map((message, index) => (
+                <button key={`${index}-${message}`} type="button" onClick={() => onReclaimQueued(index)} title="Tap to edit — moves it back into the input" className="block w-full truncate rounded-lg border border-line bg-zinc-900 px-3 py-2 text-left text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
+                  {message}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      <div className="mt-3 border-t border-line pt-3">
+        <div className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-500">
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`} />
+          {connected ? "Connected" : "Connecting"}
+        </div>
+        <button type="button" onClick={onSignOut} className="w-full rounded-lg px-3 py-2 text-left text-xs text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-200">Sign out</button>
+      </div>
+    </aside>
+  );
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} aria-label="Open navigation" className="fixed left-3 top-3 z-30 rounded-lg border border-line bg-zinc-900 p-2 text-zinc-300 shadow-lg sm:hidden">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-5 w-5"><path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" /></svg>
+      </button>
+      <div className="hidden h-full shrink-0 sm:block">{content}</div>
+      {open && (
+        <div className="fixed inset-0 z-40 sm:hidden">
+          <button type="button" aria-label="Close navigation" onClick={() => setOpen(false)} className="absolute inset-0 bg-black/65" />
+          <div className="relative h-full w-[240px] shadow-2xl">{content}</div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -912,6 +912,41 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
     await memory.export_memory_md(session_id)
 
 
+_TITLE_MAX_CHARS = 60
+
+
+async def _maybe_title(session_id: str, settings: Settings) -> None:
+    """Milestone BA — name an untitled session once it has its first exchange.
+    Runs at most once per session (a non-empty title short-circuits forever);
+    'main' is seeded 'General' at init so only user-created threads get named.
+    An LLM failure falls back to the first user message, truncated."""
+    if await memory.get_session_title(session_id) != "":
+        return
+    history = await memory.get_history(session_id, limit=4)
+    if len(history) < 2:
+        return
+    transcript = "\n".join(f"{m['role']}: {str(m['content'])[:300]}" for m in history)
+    prompt = (
+        "Give this conversation a short title — 3 to 6 words, no quotes, no trailing "
+        "punctuation. Reply with only the title itself.\n\n" + transcript
+    )
+    kwargs: dict = {"model": _resolve_model(settings), "messages": [{"role": "user", "content": prompt}]}
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    try:
+        response = await llm.acomplete(kwargs, "chat")
+        title = (response.choices[0].message.content or "").strip().strip('"')
+    except Exception:
+        title = ""
+    if not title:
+        first_user = next((m["content"] for m in history if m["role"] == "user"), "")
+        title = str(first_user).strip()
+    if title:
+        await memory.set_session_title(session_id, title[:_TITLE_MAX_CHARS])
+
+
 async def _build_system_prompt(session_id: str, include_tools: bool = True) -> str:
     facts = await memory.get_facts()
     summary = await memory.get_summary(session_id)
@@ -1032,6 +1067,9 @@ async def _stream_rounds(state: _ChatState):
 
         if not saw_tool_calls:
             await memory.save_message(state.session_id, "assistant", full_text)
+            # Before the "done" yield — consumers return on it and aclose the
+            # generator, so anything after would never run. One-shot per session.
+            await _maybe_title(state.session_id, get_settings())
             yield {"type": "done", "session_id": state.session_id, "tools_used": state.tools_used, "images": state.images}
             return
 

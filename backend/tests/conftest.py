@@ -178,6 +178,23 @@ def no_backup_loop(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_auto_title(request, monkeypatch):
+    """Milestone BA — _maybe_title runs once per fresh session at the end of its
+    first exchange, which would consume queued fake_acompletion responses and
+    skew call-count assertions all over the suite. No-op it everywhere except
+    tests marked real_title (test_sessions.py exercises the real thing)."""
+    if "real_title" in request.keywords:
+        yield
+        return
+
+    async def _noop(*args, **kwargs):
+        return
+
+    monkeypatch.setattr(agent, "_maybe_title", _noop)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def clear_pending():
     agent._PENDING.clear()
     agent._SCREEN_WATCH = None

@@ -604,9 +604,20 @@ async def approve(
 async def chat_history(
     username: Annotated[str, Depends(get_current_user)],
     limit: int = 50,
+    session_id: str | None = None,
 ):
-    """Recent turns of the main session — the UI hydrates its transcript on load."""
-    return {"messages": await memory.get_history_with_times(DEFAULT_SESSION_ID, limit)}
+    """Recent turns of one session (default main) — the UI hydrates its transcript
+    on load and on click-to-resume (Milestone BA)."""
+    return {"messages": await memory.get_history_with_times(session_id or DEFAULT_SESSION_ID, limit)}
+
+
+@app.get("/sessions")
+async def sessions_list(
+    username: Annotated[str, Depends(get_current_user)],
+    limit: int = 20,
+):
+    """Milestone BA — the sidebar Recent list: sessions by last activity."""
+    return {"sessions": await memory.list_sessions(limit)}
 
 
 @app.get("/skills")

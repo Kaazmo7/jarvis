@@ -242,6 +242,15 @@ async def init_db() -> None:
                 updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (kind, ref)
             );
+            -- Milestone BA — session metadata for the sidebar Recent list.
+            -- Rows materialize on first message (save_message upserts), so an
+            -- abandoned "New chat" never leaves an empty entry.
+            CREATE TABLE IF NOT EXISTS sessions (
+                id          TEXT PRIMARY KEY,
+                title       TEXT NOT NULL DEFAULT '',
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -255,6 +264,12 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE task_results ADD COLUMN status TEXT NOT NULL DEFAULT 'success'"
             )
+        # Milestone BA migration — all pre-BA history lives on in exactly one
+        # listed conversation: "main" (the permanent home for web-default, voice,
+        # Telegram, and device traffic), seeded as General. Other pre-BA session
+        # ids (debug leftovers) deliberately get no row — they'd clutter the
+        # Recent list; save_message materializes one if they're ever written to.
+        await db.execute("INSERT OR IGNORE INTO sessions (id, title) VALUES ('main', 'General')")
         await db.commit()
 
 
@@ -314,6 +329,38 @@ async def save_message(session_id: str, role: str, content: str) -> None:
             "INSERT INTO conversations (session_id, role, content) VALUES (?, ?, ?)",
             (session_id, role, content),
         )
+        # Milestone BA — every write path (chat, voice, Telegram, interrupted
+        # streams) keeps the session row current for the Recent list.
+        await db.execute(
+            "INSERT INTO sessions (id) VALUES (?) "
+            "ON CONFLICT(id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP",
+            (session_id,),
+        )
+        await db.commit()
+
+
+async def list_sessions(limit: int = 20) -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, title, updated_at FROM sessions ORDER BY updated_at DESC, id LIMIT ?",
+            (limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"]} for r in rows]
+
+
+async def get_session_title(session_id: str) -> str | None:
+    """Title of a session — '' if untitled, None if the row doesn't exist yet."""
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute("SELECT title FROM sessions WHERE id = ?", (session_id,)) as cursor:
+            row = await cursor.fetchone()
+    return row[0] if row else None
+
+
+async def set_session_title(session_id: str, title: str) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, session_id))
         await db.commit()
 
 

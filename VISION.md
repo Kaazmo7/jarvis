@@ -1821,6 +1821,38 @@ width; welcome cards send; a streamed reply shows tool badges + stop; the
 approval card, slash menu, timers, and queued chips all render in their new
 homes; login/settings/setup match the theme; PWA theme color updated.
 
+## Queued milestone AY (added 2026-07-15, user request)
+
+### AY — Activity and Status Center
+
+Add a persistent, global activity inbox for this single-user Jarvis instance so
+current work, background tasks, completed reminders/briefings/timers, and
+failures remain visible after a toast or socket event disappears.
+
+**Backend:** add a capped `activity_items` SQLite table (newest 200) with full
+body text, severity, unique source keys, read state, and permanent dismissal;
+authenticated list/read-all/delete routes; task-result success/warning/error
+status; idempotent activity creation for reminders, briefings, autonomous task
+results (including timeout/failure/restart interruption), and completed timers.
+Live events gain `activity_created`, durable `task_started`, and interactive
+`tool_start`; the existing `tool` event remains the completion signal. Running
+tasks are status-only — no cancellation API and no autonomous plan internals.
+
+**Frontend:** add Activity to the sidebar with unread/running badges and a
+focus-managed right drawer (full-width mobile sheet). It shows current chat
+state, elapsed background tasks, expandable persistent results, read-all-on-open,
+and per-item dismissal. Refresh on auth, relevant socket events, reconnect, and
+open; show compact in-flight tool status while retaining historical tool badges.
+Add accessible toasts for settings saves, clipboard actions, memory mutations,
+recovery, and failures, while keeping inline errors. Desktop notifications become
+an explicit drawer action rather than an automatic permission prompt. Preserve
+the zinc AX theme, reduced-motion behavior, keyboard/focus accessibility, and
+existing dependencies.
+
+**Delivery:** roadmap, backend, and frontend are separate commits. Gate with the
+backend pytest suite, frontend `tsc --noEmit`, vitest, production build, and a
+desktop/mobile live checklist. Mark AY done only after that checklist passes.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

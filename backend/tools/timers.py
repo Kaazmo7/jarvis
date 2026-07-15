@@ -85,6 +85,15 @@ async def cancel_timer(timer_id: int) -> str:
     return f"Timer {info['id']}{named} cancelled."
 
 
+def active_timers() -> list[dict]:
+    """Milestone AZ — active timers for the Scheduled panel (read-only). No DB;
+    a snapshot of the in-process dict, soonest-ending first."""
+    return sorted(
+        [{"id": i["id"], "label": i["label"], "ends_at": i["ends_at"]} for i in _timers.values()],
+        key=lambda t: t["ends_at"],
+    )
+
+
 async def list_timers() -> str:
     if not _timers:
         return "No active timers."

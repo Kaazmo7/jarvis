@@ -35,6 +35,7 @@ import update_check
 import version
 import voice
 import webhooks
+from tools import timers as timers_tool
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import decode_token, get_current_user, router as auth_router
@@ -634,6 +635,27 @@ async def activity_delete(
 ):
     if not await memory.delete_activity_item(item_id):
         raise HTTPException(status_code=404, detail="activity item not found")
+    return {"deleted": True}
+
+
+@app.get("/scheduled")
+async def scheduled_list(username: Annotated[str, Depends(get_current_user)]):
+    """Milestone AZ — forward-looking view: upcoming reminders, recurring tasks,
+    and active timers. Recurring tasks are managed via the /schedules routes;
+    reminders via DELETE /reminders below; timers are read-only here."""
+    return {
+        "reminders": await memory.list_reminders(),
+        "schedules": await memory.list_schedules(),
+        "timers": timers_tool.active_timers(),
+    }
+
+
+@app.delete("/reminders/{reminder_id}")
+async def reminder_cancel(
+    reminder_id: int, username: Annotated[str, Depends(get_current_user)]
+):
+    if not await memory.cancel_reminder(reminder_id):
+        raise HTTPException(status_code=404, detail="reminder not found")
     return {"deleted": True}
 
 

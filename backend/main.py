@@ -26,6 +26,7 @@ import local_voice
 import memory
 import schedules
 import secrets_store
+import skills
 import sleep_memory
 import telegram
 import update_check
@@ -584,6 +585,12 @@ async def chat_history(
 ):
     """Recent turns of the main session — the UI hydrates its transcript on load."""
     return {"messages": await memory.get_history_with_times(DEFAULT_SESSION_ID, limit)}
+
+
+@app.get("/skills")
+async def skills_list(username: Annotated[str, Depends(get_current_user)]):
+    """Milestone AW — the HUD slash-command popup lists skills alongside built-ins."""
+    return {"skills": [{"name": n, "description": d} for n, d in skills.read_all()]}
 
 
 @app.get("/audit")

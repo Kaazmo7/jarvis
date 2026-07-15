@@ -47,7 +47,7 @@ def _describe(text: str) -> str:
     return ""
 
 
-def _read_all() -> list[tuple[str, str]]:
+def read_all() -> list[tuple[str, str]]:
     """(name, description) for every skill on disk, sorted by name. Missing dir
     → empty; skills are optional and nothing breaks when none exist."""
     if not SKILLS_DIR.is_dir():
@@ -63,13 +63,41 @@ def _read_all() -> list[tuple[str, str]]:
 
 
 def has_skills() -> bool:
-    return bool(_read_all())
+    return bool(read_all())
+
+
+def expand_slash(message: str) -> str | None:
+    """Milestone AW — '/<skill> args' → the LLM-facing text with the skill body
+    injected directly (skipping the read_skill tool round), or None when the
+    message isn't a slash invocation of an existing skill. The caller keeps the
+    original slash text for history — only what the model sees is expanded."""
+    if not message.startswith("/"):
+        return None
+    head, _, args = message[1:].partition(" ")
+    slug = _slug(head)
+    if not slug:
+        return None
+    path = SKILLS_DIR / f"{slug}.md"
+    if not path.is_file():
+        return None
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    prompt = (
+        f"The user invoked the saved skill '{slug}' with a slash command. "
+        f"Follow its procedure now:\n\n{content}"
+    )
+    args = args.strip()
+    if args:
+        prompt += f"\n\nUser's input for this skill: {args}"
+    return prompt
 
 
 def skills_prompt_section() -> str:
     """The system-prompt block listing available skills, or "" if none. Names +
     descriptions only — the model calls read_skill to load a skill's steps."""
-    skills = _read_all()
+    skills = read_all()
     if not skills:
         return ""
     lines = "\n".join(f"- {name}: {desc}" if desc else f"- {name}" for name, desc in skills)
@@ -84,7 +112,7 @@ def skills_prompt_section() -> str:
 
 
 async def list_skills() -> str:
-    skills = _read_all()
+    skills = read_all()
     if not skills:
         return "No skills saved yet."
     return "\n".join(f"{name}: {desc}" if desc else name for name, desc in skills)

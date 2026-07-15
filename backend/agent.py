@@ -1123,6 +1123,9 @@ async def stream_chat(
         history = await memory.get_history(session_id)
         saved_text = message + _IMAGE_MARKER if image_b64 else message
         await memory.save_message(session_id, "user", saved_text)
+        # Milestone AW — '/<skill> args' injects the skill body into the
+        # LLM-facing text (no read_skill round); history keeps the slash text.
+        message = skills.expand_slash(message) or message
         await _maybe_summarize(session_id, settings)
         system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
 

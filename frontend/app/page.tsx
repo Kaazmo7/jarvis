@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, HealthInfo, JarvisEvent, SetupStatus, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, JarvisEvent, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { SpeakQueue } from "@/lib/speakQueue";
+import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
 
 const DEVICE_RECONNECT_MS = 5000;
@@ -135,6 +136,12 @@ export default function ChatPage() {
   // Milestone AU — aborts the in-flight stream (the stop button). Only set for
   // streaming text turns; image sends aren't stoppable.
   const abortRef = useRef<AbortController | null>(null);
+  // Milestone AW — slash commands: skills for the popup (fetched on first "/"),
+  // the highlighted row, and whether Esc dismissed the menu for this input.
+  const [slashSkills, setSlashSkills] = useState<SkillInfo[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const slashFetchedRef = useRef(false);
 
   useEffect(() => {
     if (timers.length === 0) return;
@@ -481,15 +488,76 @@ export default function ChatPage() {
     if (loading || pendingApproval || queuedMsgs.length === 0) return;
     const next = queuedMsgs[0];
     setQueuedMsgs((q) => q.slice(1));
+    // A queued built-in (Milestone AW) runs locally instead of being sent.
+    if (runBuiltin(next)) return;
     sendUserMessage(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, pendingApproval, queuedMsgs]);
+
+  // Milestone AW — slash-command menu, derived from the input. Esc dismisses
+  // it (slashDismissed resets on the next keystroke); the skills list loads
+  // once, the first time a "/" opens the menu.
+  const slashQ = slashDismissed ? null : slashQuery(input);
+  const slashMatches = slashQ !== null ? filterCommands(mergeCommands(slashSkills), slashQ) : [];
+  const slashOpen = slashMatches.length > 0;
+  useEffect(() => {
+    if (slashQ === null || slashFetchedRef.current || !token) return;
+    slashFetchedRef.current = true;
+    getSkills(token).then(setSlashSkills).catch(() => {});
+  }, [slashQ, token]);
+  useEffect(() => setSlashIndex(0), [slashQ]);
+
+  function completeSlash(name: string) {
+    setInput(completeCommand(name));
+    inputRef.current?.focus();
+  }
+
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (!slashOpen) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setSlashIndex((i) => (i + 1) % slashMatches.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+    } else if (e.key === "Tab" || e.key === "Enter") {
+      // Enter completes while the menu is open; the send is the next Enter
+      // (completion adds a space, which closes the menu).
+      e.preventDefault();
+      completeSlash(slashMatches[slashIndex].name);
+    } else if (e.key === "Escape") {
+      // Close the menu only — stopPropagation keeps the global Esc handler
+      // (stream interrupt) from firing while the menu is open.
+      e.preventDefault();
+      e.stopPropagation();
+      setSlashDismissed(true);
+    }
+  }
+
+  // Milestone AW — built-ins run locally, never reaching the backend. Returns
+  // true when the text was a built-in (callers skip the normal send).
+  function runBuiltin(text: string): boolean {
+    const builtin = matchBuiltin(text);
+    if (!builtin) return false;
+    if (builtin === "clear") {
+      setMessages([]);
+    } else if (builtin === "settings") {
+      router.push("/settings");
+    } else if (builtin === "help") {
+      setMessages((prev) => [
+        ...prev,
+        { role: "jarvis", text: helpText(mergeCommands(slashSkills)), time: Date.now() },
+      ]);
+    }
+    return true;
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
     if (!token) return;
-    // Busy → queue instead of dropping the keystroke (Milestone AU).
+    // Busy → queue instead of dropping the keystroke (Milestone AU). Built-ins
+    // queue too — the drain runs them once the turn finishes.
     if (loading || pendingApproval) {
       if (text) {
         setQueuedMsgs((q) => [...q, text]);
@@ -500,6 +568,7 @@ export default function ChatPage() {
     if (!text && !attachedImage) return;
 
     setInput("");
+    if (runBuiltin(text)) return;
     if (attachedImage) {
       await sendUserMessageWithImage(text || DEFAULT_IMAGE_PROMPT, attachedImage);
     } else {
@@ -1062,6 +1131,32 @@ export default function ChatPage() {
         </div>
       )}
 
+      {/* Milestone AW — slash-command menu: filtered as you type, ↑/↓ to move,
+          Tab/Enter to complete, Esc to dismiss */}
+      {slashOpen && (
+        <div className="mx-4 mb-2 shrink-0 border border-cyan-900/50 bg-cyan-950/40 rounded-sm overflow-hidden">
+          {slashMatches.map((c, i) => (
+            <button
+              key={c.name}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault(); // keep focus in the input
+                completeSlash(c.name);
+              }}
+              className={`w-full flex items-baseline gap-2 px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                i === slashIndex ? "bg-cyan-900/50 text-cyan-100" : "text-cyan-300 hover:bg-cyan-900/30"
+              }`}
+            >
+              <span className="font-medium shrink-0">/{c.name}</span>
+              <span className="text-cyan-700 truncate">{c.description}</span>
+              {c.kind === "skill" && (
+                <span className="ml-auto shrink-0 text-[10px] text-cyan-600 uppercase tracking-wider">skill</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Input */}
       <form
         onSubmit={handleSubmit}
@@ -1070,7 +1165,11 @@ export default function ChatPage() {
         <input
           ref={inputRef}
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setSlashDismissed(false);
+          }}
+          onKeyDown={handleInputKeyDown}
           placeholder={
             recording
               ? "Listening..."

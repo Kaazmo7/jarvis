@@ -1736,6 +1736,23 @@ completion, built-in-over-skill precedence).
 produces a reply that followed the skill's steps, with the original slash
 text in history.
 
+**Done (2026-07-15)** — built as specced, one addition beyond the spec: a
+queued built-in (typed while a turn streams) runs locally when the AU drain
+reaches it, instead of being sent to the model. Backend: `skills.expand_slash`
++ a one-line hook in `stream_chat` (after the history save, so `saved_text`
+keeps the slash text) + `GET /skills` (`skills._read_all` made public as
+`read_all`). Frontend: `lib/slashCommands.ts` (11 vitest tests) + popup/
+dispatch in `page.tsx`. Full suite **406 passed** (+6 in
+`tests/test_skills.py`). Live-verified against the dev backend + qwen3:8b: a
+seeded `/slash-verify hello world` turn replied with the skill-prescribed
+sentinel with `tools_used: []` — proof the body was injected without a
+read_skill round — and history kept the slash text; the popup was driven
+headless (Playwright, throwaway-cred instance on :8001): filter, Enter/Tab
+completion, Esc dismissal (input preserved, no stream abort), local `/help`
+bubble, `/clear`, and the mid-sentence-slash non-trigger all pass.
+Write-ups: docs/tools.md "Slash invocation", docs/frontend.md
+"Slash commands".
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

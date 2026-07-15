@@ -171,6 +171,14 @@ export async function getChatHistory(token: string, limit = 50): Promise<History
   return messages;
 }
 
+// Milestone AW — skills for the slash-command popup, alongside the built-ins.
+export type SkillInfo = { name: string; description: string };
+
+export async function getSkills(token: string): Promise<SkillInfo[]> {
+  const { skills } = await (await getAuthed("/skills", token)).json();
+  return skills;
+}
+
 // Typed deliverables pushed by the backend — since Milestone B they arrive
 // over the /device WebSocket (which replaced the /events socket).
 export type JarvisEvent =

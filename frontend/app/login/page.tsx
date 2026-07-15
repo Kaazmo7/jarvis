@@ -43,8 +43,15 @@ export default function LoginPage() {
         .then((s) => s.needs_onboarding)
         .catch(() => false);
       router.replace(needsOnboarding ? "/setup" : "/");
-    } catch {
-      setError("Invalid username or password");
+    } catch (err) {
+      // login() throws "Login failed" only when the server answered and said
+      // no — anything else means the request never reached Jarvis (backend
+      // down or still starting), which isn't the user's password's fault.
+      setError(
+        err instanceof Error && err.message === "Login failed"
+          ? "Invalid username or password"
+          : "Can't reach Jarvis — it may be off or still starting. Try again in a moment."
+      );
     } finally {
       setLoading(false);
     }

@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, dismissActivity, getActivity, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, type ActivityResponse } from "@/lib/api";
+import { apiBase, approveAction, cancelReminder, ChatResponse, DeviceMessage, deleteSchedule, dismissActivity, getActivity, getChatHistory, getHealth, getScheduled, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, updateSchedule, type ActivityResponse, type ScheduledResponse } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
 import ActivityCenter from "@/app/components/ActivityCenter";
+import ScheduledCenter from "@/app/components/ScheduledCenter";
 import { useToast } from "@/app/components/ToastProvider";
 
 const DEVICE_RECONNECT_MS = 5000;
@@ -141,6 +142,8 @@ export default function ChatPage() {
   const [connected, setConnected] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [activityState, setActivityState] = useState<ActivityResponse>({ items: [], running_tasks: [], unread_count: 0 });
+  const [scheduledOpen, setScheduledOpen] = useState(false);
+  const [scheduledState, setScheduledState] = useState<ScheduledResponse>({ reminders: [], schedules: [], timers: [] });
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -219,6 +222,44 @@ export default function ChatPage() {
     } catch { toast("Failed to dismiss activity", "error"); }
   }, [token, toast]);
 
+  const refreshScheduled = useCallback(async () => {
+    if (!token) return;
+    try { setScheduledState(await getScheduled(token)); }
+    catch { toast("Failed to refresh scheduled", "error"); }
+  }, [token, toast]);
+
+  const closeScheduled = useCallback(() => setScheduledOpen(false), []);
+  const openScheduled = useCallback(async () => {
+    setScheduledOpen(true);
+    await refreshScheduled();
+  }, [refreshScheduled]);
+
+  const handleCancelReminder = useCallback(async (id: number) => {
+    if (!token) return;
+    try {
+      await cancelReminder(id, token);
+      setScheduledState((state) => ({ ...state, reminders: state.reminders.filter((r) => r.id !== id) }));
+      toast("Reminder cancelled", "success");
+    } catch { toast("Failed to cancel reminder", "error"); }
+  }, [token, toast]);
+
+  const handleToggleSchedule = useCallback(async (id: number, enabled: boolean) => {
+    if (!token) return;
+    try {
+      await updateSchedule(id, enabled, token);
+      setScheduledState((state) => ({ ...state, schedules: state.schedules.map((s) => s.id === id ? { ...s, enabled } : s) }));
+    } catch { toast("Failed to update schedule", "error"); }
+  }, [token, toast]);
+
+  const handleDeleteSchedule = useCallback(async (id: number) => {
+    if (!token) return;
+    try {
+      await deleteSchedule(id, token);
+      setScheduledState((state) => ({ ...state, schedules: state.schedules.filter((s) => s.id !== id) }));
+      toast("Recurring task deleted", "success");
+    } catch { toast("Failed to delete schedule", "error"); }
+  }, [token, toast]);
+
   const enableNotifications = useCallback(async () => {
     if (typeof Notification === "undefined") { toast("Desktop notifications are not supported here", "error"); return; }
     try {
@@ -246,6 +287,7 @@ export default function ChatPage() {
   useEffect(() => {
     if (!token) return;
     getActivity(token).then(setActivityState).catch(() => toast("Failed to refresh activity", "error"));
+    getScheduled(token).then(setScheduledState).catch(() => {});
   }, [token, toast]);
 
   // Hydrate the transcript from server-side history so navigating to Settings
@@ -306,6 +348,7 @@ export default function ChatPage() {
         setActivityState((state) => addRunningTask(state, event.task));
       } else if (event.type === "reminder") {
         notify("Jarvis", event.message);
+        void refreshScheduled();
         setMessages((prev) => [...prev, { role: "jarvis", text: event.message, time: Date.now() }]);
       } else if (event.type === "briefing") {
         notify("Jarvis — Daily Briefing", event.content.slice(0, 120));
@@ -318,15 +361,18 @@ export default function ChatPage() {
           { role: "jarvis", text: `Task complete: ${event.goal}\n\n${event.content}`, time: Date.now() },
         ]);
       } else if (event.type === "timer_set") {
+        void refreshScheduled();
         setTimers((prev) => [
           ...prev.filter((t) => t.id !== event.id),
           { id: event.id, label: event.label, endsAt: event.ends_at },
         ]);
       } else if (event.type === "timer_done") {
         notify("Jarvis — Timer", event.message);
+        void refreshScheduled();
         setTimers((prev) => prev.filter((t) => t.id !== event.id));
         setMessages((prev) => [...prev, { role: "jarvis", text: event.message, time: Date.now() }]);
       } else if (event.type === "timer_cancelled") {
+        void refreshScheduled();
         setTimers((prev) => prev.filter((t) => t.id !== event.id));
       }
     }
@@ -402,6 +448,7 @@ export default function ChatPage() {
       ws.onopen = () => {
         setConnected(true);
         void refreshActivity();
+        void refreshScheduled();
         if (connectedOnceRef.current) toast("Connection restored", "success");
         connectedOnceRef.current = true;
         ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
@@ -433,7 +480,7 @@ export default function ChatPage() {
       deviceWsRef.current = null;
       ws?.close();
     };
-  }, [token, refreshActivity, toast]);
+  }, [token, refreshActivity, refreshScheduled, toast]);
 
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);
@@ -894,6 +941,7 @@ export default function ChatPage() {
         queuedMsgs={queuedMsgs}
         unreadActivity={activityState.unread_count}
         runningTasks={activityState.running_tasks.length}
+        scheduledCount={scheduledState.reminders.length + scheduledState.schedules.length + scheduledState.timers.length}
         dockedOrb={messages.length > 0 ? (
           <div className="orb-glow rounded-full">
             <JarvisOrb state={orbState} analyser={orbAnalyser} size={78} />
@@ -901,6 +949,7 @@ export default function ChatPage() {
         ) : undefined}
         onHelp={() => setShowHelp(true)}
         onActivity={openActivity}
+        onScheduled={openScheduled}
         onReclaimQueued={reclaimQueued}
         onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
       />
@@ -912,6 +961,16 @@ export default function ChatPage() {
         onClose={closeActivity}
         onDismiss={handleDismissActivity}
         onEnableNotifications={enableNotifications}
+      />
+      <ScheduledCenter
+        open={scheduledOpen}
+        reminders={scheduledState.reminders}
+        schedules={scheduledState.schedules}
+        timers={scheduledState.timers}
+        onClose={closeScheduled}
+        onCancelReminder={handleCancelReminder}
+        onToggleSchedule={handleToggleSchedule}
+        onDeleteSchedule={handleDeleteSchedule}
       />
       <main className="flex min-w-0 flex-1 flex-col">
 

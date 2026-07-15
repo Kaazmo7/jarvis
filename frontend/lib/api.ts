@@ -517,6 +517,30 @@ export async function deleteSchedule(id: number, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete schedule");
 }
 
+// Milestone AZ — Scheduled (upcoming) panel: reminders + recurring tasks +
+// active timers. Recurring tasks reuse the /schedules routes above; reminders
+// cancel here; timers are read-only.
+export type UpcomingReminder = { id: number; message: string; fire_at: string; condition: string };
+export type UpcomingTimer = { id: number; label: string; ends_at: string };
+
+export type ScheduledResponse = {
+  reminders: UpcomingReminder[];
+  schedules: ScheduledTask[];
+  timers: UpcomingTimer[];
+};
+
+export async function getScheduled(token: string): Promise<ScheduledResponse> {
+  return (await getAuthed("/scheduled", token)).json();
+}
+
+export async function cancelReminder(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/reminders/${id}`, {
+    method: "DELETE", headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to cancel reminder");
+}
+
 // Milestone AV — memory viewer/editor (Settings Memory tab). Creation stays
 // chat-driven; these manage what exists.
 export type MemoryNoteRef = { id: number; title: string };

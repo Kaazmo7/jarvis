@@ -10,14 +10,22 @@ type Props = {
   queuedMsgs: string[];
   unreadActivity: number;
   runningTasks: number;
+  scheduledCount: number;
   dockedOrb?: ReactNode;
   onHelp: () => void;
   onActivity: () => void;
+  onScheduled: () => void;
   onReclaimQueued: (index: number) => void;
   onSignOut: () => void;
 };
 
-function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" }) {
+function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" | "scheduled" }) {
+  if (kind === "scheduled") return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
   if (kind === "chat") return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
       <path d="M5 17.5 3.5 21l4-1.5A9 9 0 1 0 5 17.5Z" strokeLinecap="round" strokeLinejoin="round" />
@@ -38,7 +46,7 @@ function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" }) 
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9Z" strokeLinejoin="round" /><path d="M9.5 20h5" strokeLinecap="round" /></svg>;
 }
 
-export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity, runningTasks, dockedOrb, onHelp, onActivity, onReclaimQueued, onSignOut }: Props) {
+export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity, runningTasks, scheduledCount, dockedOrb, onHelp, onActivity, onScheduled, onReclaimQueued, onSignOut }: Props) {
   const [open, setOpen] = useState(false);
   const content = (
     <aside className="flex h-full w-[240px] flex-col border-r border-line bg-sidebar px-3 py-3 text-zinc-300">
@@ -56,6 +64,10 @@ export default function Sidebar({ connected, timers, queuedMsgs, unreadActivity,
           <NavIcon kind="activity" /> <span className="flex-1">Activity</span>
           {runningTasks > 0 && <span className="rounded-full bg-cyan-950 px-1.5 py-0.5 text-[10px] text-cyan-300" aria-label={`${runningTasks} running tasks`}>{runningTasks}</span>}
           {unreadActivity > 0 && <span className="min-w-5 rounded-full bg-zinc-100 px-1.5 py-0.5 text-center text-[10px] text-zinc-900" aria-label={`${unreadActivity} unread activity items`}>{unreadActivity > 99 ? "99+" : unreadActivity}</span>}
+        </button>
+        <button type="button" onClick={() => { setOpen(false); onScheduled(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+          <NavIcon kind="scheduled" /> <span className="flex-1">Scheduled</span>
+          {scheduledCount > 0 && <span className="min-w-5 rounded-full bg-zinc-800 px-1.5 py-0.5 text-center text-[10px] text-zinc-300" aria-label={`${scheduledCount} scheduled items`}>{scheduledCount > 99 ? "99+" : scheduledCount}</span>}
         </button>
         <button type="button" onClick={() => { setOpen(false); onHelp(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
           <NavIcon kind="help" /> What can Jarvis do?

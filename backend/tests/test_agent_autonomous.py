@@ -36,6 +36,7 @@ async def test_autonomous_task_runs_tools_and_stores_report(fake_acompletion, mo
     assert len(due) == 1
     assert due[0]["goal"] == "find AI news"
     assert due[0]["content"] == "Done: found the headline, sir."
+    assert due[0]["status"] == "success"
     # Marks delivered on read — a second poll returns nothing.
     assert await memory.get_due_task_results() == []
 
@@ -87,3 +88,20 @@ async def test_autonomous_task_timeout_stores_result(monkeypatch, isolated_db):
     due = await memory.get_due_task_results()
     assert len(due) == 1
     assert "time limit" in due[0]["content"]
+    assert due[0]["status"] == "warning"
+    assert (await memory.list_activity_items())[0]["severity"] == "warning"
+
+
+async def test_autonomous_task_failure_records_error_activity(monkeypatch):
+    async def fail(*args, **kwargs):
+        raise RuntimeError("reactor offline")
+
+    monkeypatch.setattr(agent, "_autonomous_task_loop", fail)
+    await agent._run_autonomous_task("repair reactor")
+
+    due = await memory.get_due_task_results()
+    assert due[0]["status"] == "error"
+    assert "reactor offline" in due[0]["content"]
+    item = (await memory.list_activity_items())[0]
+    assert item["severity"] == "error"
+    assert "repair reactor" in item["title"]

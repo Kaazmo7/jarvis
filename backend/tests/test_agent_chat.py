@@ -25,6 +25,18 @@ async def test_chat_runs_a_non_gated_tool_then_replies(fake_acompletion):
     assert len(fake_acompletion.calls) == 2
 
 
+async def test_stream_emits_tool_start_before_tool_completion(fake_acompletion):
+    fake_acompletion.responses.append(
+        make_tool_call_response("list_reminders", {}, call_id="call_order")
+    )
+    fake_acompletion.responses.append(make_text_response("Nothing scheduled."))
+
+    seen = [event async for event in agent.stream_chat("check reminders", "stream-order")]
+    kinds = [event["type"] for event in seen]
+    assert kinds.index("tool_start") < kinds.index("tool") < kinds.index("done")
+    assert seen[kinds.index("tool_start")]["name"] == "list_reminders"
+
+
 async def test_chat_round_exhaustion_fails_clean(fake_acompletion):
     # All 6 rounds keep returning tool calls so the loop never produces text.
     for i in range(6):

@@ -143,9 +143,24 @@ async def init_db() -> None:
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 goal        TEXT NOT NULL,
                 content     TEXT NOT NULL,
+                status      TEXT NOT NULL DEFAULT 'success',
                 delivered   BOOLEAN NOT NULL DEFAULT 0,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            -- Milestone AY persistent activity inbox.
+            CREATE TABLE IF NOT EXISTS activity_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                severity TEXT NOT NULL DEFAULT 'info',
+                source_key TEXT NOT NULL UNIQUE,
+                read_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_activity_created
+                ON activity_items(created_at DESC, id DESC);
 
             CREATE TABLE IF NOT EXISTS device_tokens (
                 id          TEXT PRIMARY KEY,   -- jti; presence = valid, delete = revoke
@@ -234,6 +249,12 @@ async def init_db() -> None:
             columns = [row[1] for row in await cursor.fetchall()]
         if "condition" not in columns:
             await db.execute("ALTER TABLE reminders ADD COLUMN condition TEXT NOT NULL DEFAULT ''")
+        async with db.execute("PRAGMA table_info(task_results)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "status" not in columns:
+            await db.execute(
+                "ALTER TABLE task_results ADD COLUMN status TEXT NOT NULL DEFAULT 'success'"
+            )
         await db.commit()
 
 
@@ -647,10 +668,13 @@ async def get_due_briefings() -> list[dict]:
     return due
 
 
-async def create_task_result(goal: str, content: str) -> int:
+async def create_task_result(goal: str, content: str, status: str = "success") -> int:
+    if status not in {"success", "warning", "error"}:
+        raise ValueError("task result status must be success, warning, or error")
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute(
-            "INSERT INTO task_results (goal, content) VALUES (?, ?)", (goal, content)
+            "INSERT INTO task_results (goal, content, status) VALUES (?, ?, ?)",
+            (goal, content, status),
         )
         await db.commit()
         return cursor.lastrowid
@@ -662,11 +686,12 @@ async def get_due_task_results() -> list[dict]:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, goal, content, created_at FROM task_results WHERE delivered = 0"
+            "SELECT id, goal, content, status, created_at FROM task_results WHERE delivered = 0"
         ) as cursor:
             rows = await cursor.fetchall()
         due = [
-            {"id": r["id"], "goal": r["goal"], "content": r["content"], "created_at": r["created_at"]}
+            {"id": r["id"], "goal": r["goal"], "content": r["content"],
+             "status": r["status"], "created_at": r["created_at"]}
             for r in rows
         ]
         if due:
@@ -675,6 +700,81 @@ async def get_due_task_results() -> list[dict]:
             await db.execute(f"UPDATE task_results SET delivered = 1 WHERE id IN ({placeholders})", ids)
             await db.commit()
     return due
+
+
+def _activity_dict(row) -> dict:
+    return {
+        "id": row["id"], "kind": row["kind"], "title": row["title"],
+        "body": row["body"], "severity": row["severity"],
+        "source_key": row["source_key"], "read_at": row["read_at"],
+        "created_at": row["created_at"],
+    }
+
+
+async def create_activity_item(
+    kind: str, title: str, body: str, severity: str, source_key: str
+) -> tuple[dict, bool]:
+    """Insert once, returning (item, created), and retain the newest 200."""
+    if severity not in {"info", "success", "warning", "error"}:
+        raise ValueError("invalid activity severity")
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "INSERT OR IGNORE INTO activity_items "
+            "(kind, title, body, severity, source_key) VALUES (?, ?, ?, ?, ?)",
+            (kind, title, body, severity, source_key),
+        )
+        created = cursor.rowcount > 0
+        await db.execute(
+            "DELETE FROM activity_items WHERE id NOT IN "
+            "(SELECT id FROM activity_items ORDER BY created_at DESC, id DESC LIMIT 200)"
+        )
+        async with db.execute(
+            "SELECT id, kind, title, body, severity, source_key, read_at, created_at "
+            "FROM activity_items WHERE source_key = ?", (source_key,),
+        ) as rows:
+            row = await rows.fetchone()
+        await db.commit()
+    if row is None:
+        raise RuntimeError("activity item fell outside retention")
+    return _activity_dict(row), created
+
+
+async def list_activity_items(limit: int = 200) -> list[dict]:
+    limit = max(1, min(int(limit), 200))
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, kind, title, body, severity, source_key, read_at, created_at "
+            "FROM activity_items ORDER BY created_at DESC, id DESC LIMIT ?", (limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [_activity_dict(row) for row in rows]
+
+
+async def unread_activity_count() -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        async with db.execute(
+            "SELECT COUNT(*) FROM activity_items WHERE read_at IS NULL"
+        ) as cursor:
+            row = await cursor.fetchone()
+    return int(row[0])
+
+
+async def read_all_activity() -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "UPDATE activity_items SET read_at = CURRENT_TIMESTAMP WHERE read_at IS NULL"
+        )
+        await db.commit()
+        return cursor.rowcount
+
+
+async def delete_activity_item(item_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM activity_items WHERE id = ?", (item_id,))
+        await db.commit()
+        return cursor.rowcount > 0
 
 
 async def create_webhook(name: str, token_hash: str, prompt_template: str) -> int:

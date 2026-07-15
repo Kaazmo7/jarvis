@@ -12,6 +12,7 @@ import asyncio
 import itertools
 from datetime import datetime, timedelta
 
+import activity
 import events
 
 _timers: dict[int, dict] = {}
@@ -42,6 +43,10 @@ async def _fire(timer_id: int, duration_seconds: int) -> None:
         return  # cancelled in the same tick
     label = info["label"]
     message = f"Timer done{': ' + label if label else ''}"
+    await activity.record(
+        "timer", "Timer completed", message, "success",
+        f"timer:{timer_id}:{info['ends_at']}",
+    )
     await events.publish(
         {"type": "timer_done", "id": timer_id, "label": label, "message": message}
     )

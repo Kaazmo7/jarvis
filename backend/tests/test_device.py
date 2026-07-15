@@ -41,6 +41,14 @@ def _device(client, capabilities):
         yield ws
 
 
+def _receive_type(ws, expected):
+    """AY may precede a legacy deliverable with its persisted inbox event."""
+    while True:
+        event = ws.receive_json()
+        if event["type"] == expected:
+            return event
+
+
 # Deliberately untested: the "text while busy" error path. Controlling
 # in-flight chat timing through TestClient's portal thread is fragile; the
 # guard is two lines and the frame-drop design exercises the same busy flag.
@@ -86,7 +94,7 @@ def test_device_delivers_briefing_backlog_once():
     with TestClient(main.app) as client:
         asyncio.run(memory.create_briefing("Good morning, sir."))
         with _device(client, ["display"]) as ws:
-            event = ws.receive_json()
+            event = _receive_type(ws, "briefing")
     assert event["type"] == "briefing"
     assert event["content"] == "Good morning, sir."
     assert asyncio.run(memory.get_due_briefings()) == []
@@ -97,7 +105,7 @@ def test_device_delivers_due_reminder():
     with TestClient(main.app) as client:
         asyncio.run(memory.create_reminder("Stand up, sir.", past))
         with _device(client, ["display"]) as ws:
-            event = ws.receive_json()
+            event = _receive_type(ws, "reminder")
     assert event["type"] == "reminder"
     assert event["message"] == "Stand up, sir."
     assert asyncio.run(memory.get_due_reminders()) == []
@@ -107,7 +115,7 @@ def test_device_delivers_task_result():
     with TestClient(main.app) as client:
         asyncio.run(memory.create_task_result("research arc reactors", "Done. Three designs found."))
         with _device(client, ["display"]) as ws:
-            event = ws.receive_json()
+            event = _receive_type(ws, "task_result")
     assert event["type"] == "task_result"
     assert event["goal"] == "research arc reactors"
     assert asyncio.run(memory.get_due_task_results()) == []

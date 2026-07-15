@@ -20,12 +20,19 @@ async def test_launch_task_inserts_running_row(isolated_db, monkeypatch):
         await asyncio.Event().wait()
 
     monkeypatch.setattr(agent, "_run_autonomous_task", never_finish)
+    published = []
+
+    async def capture(event):
+        published.append(event)
+
+    monkeypatch.setattr(agent.events, "publish", capture)
     await agent.launch_task("research arc reactors", origin="chat")
 
     rows = await memory.get_running_tasks()
     assert len(rows) == 1
     assert rows[0]["goal"] == "research arc reactors"
     assert rows[0]["origin"] == "chat"
+    assert published == [{"type": "task_started", "task": rows[0]}]
 
 
 async def test_schedule_launched_row_carries_origin_schedule(isolated_db, monkeypatch):
@@ -76,6 +83,8 @@ async def test_startup_sweep_reports_orphan_as_interrupted(isolated_db):
     assert len(due) == 1
     assert due[0]["goal"] == "build the suit"
     assert "interrupted" in due[0]["content"]
+    assert due[0]["status"] == "warning"
+    assert (await memory.list_activity_items())[0]["severity"] == "warning"
 
 
 async def test_startup_sweep_noop_without_orphans(isolated_db):

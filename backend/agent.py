@@ -9,6 +9,7 @@ from datetime import datetime
 
 import events
 import llm
+import activity
 import memory
 import skills
 from config import Settings, get_settings
@@ -590,15 +591,21 @@ async def _run_autonomous_task(goal: str, running_id: int | None = None) -> None
     the result is durably written; only a leftover row (process died mid-run)
     survives to the startup sweep."""
     settings = get_settings()
+    outcome = "success"
     try:
         report = await asyncio.wait_for(
             _autonomous_task_loop(goal, settings), timeout=settings.task_timeout_seconds
         )
     except asyncio.TimeoutError:
+        outcome = "warning"
         report = f"The task hit its {settings.task_timeout_seconds}s time limit before finishing."
     except Exception as e:
+        outcome = "error"
         report = f"The task failed: {llm.friendly_error(e)}"
-    await memory.create_task_result(goal, report)
+    result_id = await memory.create_task_result(goal, report, outcome)
+    await activity.record_task_result({
+        "id": result_id, "goal": goal, "content": report, "status": outcome,
+    })
     # DELETE only after the result row exists — a crash in this window
     # double-reports (sweep + result) rather than losing the run (fail-loud).
     if running_id is not None:
@@ -612,6 +619,8 @@ async def launch_task(goal: str, origin: str = "chat") -> None:
     the run in running_tasks BEFORE scheduling it, so a backend restart mid-run
     surfaces as an "interrupted" task_result instead of vanishing silently."""
     running_id = await memory.create_running_task(goal, origin)
+    row = next(r for r in await memory.get_running_tasks() if r["id"] == running_id)
+    await events.publish({"type": "task_started", "task": row})
     task = asyncio.create_task(_run_autonomous_task(goal, running_id))
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
@@ -1079,6 +1088,7 @@ async def _stream_rounds(state: _ChatState):
                 }
                 return
 
+            yield {"type": "tool_start", "name": name}
             result = await _run_tool(name, args)
             state.tools_used.append(name)
             _append_tool_result(state, tc, name, result)

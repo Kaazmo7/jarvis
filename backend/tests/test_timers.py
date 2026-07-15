@@ -4,6 +4,7 @@ import asyncio
 import pytest
 
 import events
+import memory
 from tools import timers
 
 
@@ -39,6 +40,9 @@ async def test_set_timer_publishes_and_fires():
     assert len(done) == 1
     assert done[0]["message"] == "Timer done: tea"
     assert timers._timers == {}
+    activity_items = await memory.list_activity_items()
+    assert activity_items[0]["kind"] == "timer"
+    assert activity_items[0]["severity"] == "success"
 
 
 async def test_cancel_timer_stops_the_fire():

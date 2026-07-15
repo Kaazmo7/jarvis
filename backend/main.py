@@ -18,6 +18,7 @@ from slowapi.errors import RateLimitExceeded
 
 import json
 
+import activity
 import agent
 import device
 import llm
@@ -107,7 +108,11 @@ async def _briefing_loop() -> None:
             while result.approval is not None:
                 result = await agent.resolve_approval(result.approval.id, approved=False)
             if result.reply:
-                await memory.create_briefing(result.reply)
+                briefing_id = await memory.create_briefing(result.reply)
+                await activity.record(
+                    "briefing", "Morning briefing", result.reply, "info",
+                    f"briefing:{briefing_id}",
+                )
                 events.notify()
         except asyncio.CancelledError:
             return
@@ -149,10 +154,16 @@ async def _push_due_events() -> None:
     """Drain undelivered deliverables and publish them as typed events. Only
     call with a subscriber connected — the get_due_* calls mark rows delivered."""
     for r in await memory.get_due_reminders():
+        await activity.record(
+            "reminder", "Reminder", r["message"], "info", f"reminder:{r['id']}"
+        )
         await events.publish({"type": "reminder", **r})
     for r in await memory.get_due_conditional_reminders():
         if await agent.evaluate_condition(r["condition"]):
             await memory.mark_reminder_delivered(r["id"])
+            await activity.record(
+                "reminder", "Reminder", r["message"], "info", f"reminder:{r['id']}"
+            )
             await events.publish(
                 {"type": "reminder", "id": r["id"], "message": r["message"], "fire_at": r["fire_at"]}
             )
@@ -160,8 +171,12 @@ async def _push_due_events() -> None:
             next_check = (datetime.now() + timedelta(seconds=_CONDITION_RECHECK_SECONDS)).isoformat()
             await memory.requeue_reminder(r["id"], next_check)
     for b in await memory.get_due_briefings():
+        await activity.record(
+            "briefing", "Morning briefing", b["content"], "info", f"briefing:{b['id']}"
+        )
         await events.publish({"type": "briefing", **b})
     for t in await memory.get_due_task_results():
+        await activity.record_task_result(t)
         await events.publish({"type": "task_result", **t})
 
 
@@ -192,9 +207,14 @@ async def _sweep_interrupted_tasks() -> None:
     idempotent, so the user re-runs it from the interruption message if wanted."""
     orphans = await memory.get_running_tasks()
     for row in orphans:
-        await memory.create_task_result(
-            row["goal"], "interrupted by a backend restart before it could finish"
+        result_id = await memory.create_task_result(
+            row["goal"], "interrupted by a backend restart before it could finish", "warning"
         )
+        await activity.record_task_result({
+            "id": result_id, "goal": row["goal"],
+            "content": "interrupted by a backend restart before it could finish",
+            "status": "warning",
+        })
         await memory.delete_running_task(row["id"])
     if orphans:
         events.notify()
@@ -592,6 +612,29 @@ async def chat_history(
 async def skills_list(username: Annotated[str, Depends(get_current_user)]):
     """Milestone AW — the HUD slash-command popup lists skills alongside built-ins."""
     return {"skills": [{"name": n, "description": d} for n, d in skills.read_all()]}
+
+
+@app.get("/activity")
+async def activity_list(username: Annotated[str, Depends(get_current_user)]):
+    return {
+        "items": await memory.list_activity_items(),
+        "running_tasks": await memory.get_running_tasks(),
+        "unread_count": await memory.unread_activity_count(),
+    }
+
+
+@app.post("/activity/read-all")
+async def activity_read_all(username: Annotated[str, Depends(get_current_user)]):
+    return {"updated": await memory.read_all_activity()}
+
+
+@app.delete("/activity/{item_id}")
+async def activity_delete(
+    item_id: int, username: Annotated[str, Depends(get_current_user)]
+):
+    if not await memory.delete_activity_item(item_id):
+        raise HTTPException(status_code=404, detail="activity item not found")
+    return {"deleted": True}
 
 
 @app.get("/audit")

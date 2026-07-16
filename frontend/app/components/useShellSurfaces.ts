@@ -4,11 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import {
   cancelReminder,
   deleteSchedule,
+  deleteSession,
   dismissActivity,
   getActivity,
   getScheduled,
   getSessions,
   readAllActivity,
+  renameSession,
+  searchSessions,
   updateSchedule,
   type ActivityResponse,
   type ScheduledResponse,
@@ -21,7 +24,7 @@ import { useToast } from "@/app/components/ToastProvider";
 // Settings can render the same shell. The chat page still owns everything
 // live (device socket, timers, queue) and feeds events through the returned
 // setters/refreshers.
-export function useShellSurfaces(token: string | null) {
+export function useShellSurfaces(token: string | null, onSessionDeleted?: (id: string) => void) {
   const { toast } = useToast();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activityOpen, setActivityOpen] = useState(false);
@@ -71,6 +74,38 @@ export function useShellSurfaces(token: string | null) {
     if (!token) return;
     try { setSessions(await getSessions(token)); }
     catch { /* list keeps its last state */ }
+  }, [token]);
+
+  // Milestone BE — conversation management. Rename is optimistic (revert via
+  // refresh on failure); delete removes the row immediately but defers the
+  // server DELETE past the undo toast's 6s window — Undo just cancels it.
+  const handleRenameSession = useCallback(async (id: string, title: string) => {
+    const trimmed = title.trim();
+    if (!token || !trimmed) return;
+    setSessions((current) => current.map((s) => (s.id === id ? { ...s, title: trimmed } : s)));
+    try { await renameSession(id, trimmed, token); }
+    catch { toast("Failed to rename conversation", "error"); void refreshSessions(); }
+  }, [token, toast, refreshSessions]);
+
+  const handleDeleteSession = useCallback((id: string) => {
+    if (!token) return;
+    setSessions((current) => current.filter((s) => s.id !== id));
+    onSessionDeleted?.(id);
+    const timeout = window.setTimeout(() => {
+      deleteSession(id, token).catch(() => {
+        toast("Failed to delete conversation", "error");
+        void refreshSessions();
+      });
+    }, 6500);
+    toast("Conversation deleted", "info", {
+      label: "Undo",
+      onClick: () => { window.clearTimeout(timeout); void refreshSessions(); },
+    });
+  }, [token, toast, refreshSessions, onSessionDeleted]);
+
+  const handleSearchSessions = useCallback(async (query: string): Promise<SessionInfo[]> => {
+    if (!token) return [];
+    return searchSessions(query, token);
   }, [token]);
 
   const closeScheduled = useCallback(() => setScheduledOpen(false), []);
@@ -123,6 +158,9 @@ export function useShellSurfaces(token: string | null) {
   return {
     sessions,
     refreshSessions,
+    handleRenameSession,
+    handleDeleteSession,
+    handleSearchSessions,
     activityOpen,
     activityState,
     setActivityState,

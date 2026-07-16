@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Overlay from "@/app/components/Overlay";
+import { groupSessions } from "@/lib/sessions";
 
 type Timer = { id: number; label: string; endsAt: string };
 type Session = { id: string; title: string; updated_at: string };
@@ -22,6 +23,9 @@ type Props = {
   onScheduled: () => void;
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
+  onRenameSession: (id: string, title: string) => void;
+  onDeleteSession: (id: string) => void;
+  onSearchSessions: (query: string) => Promise<Session[]>;
   onReclaimQueued: (index: number) => void;
   onSignOut: () => void;
 };
@@ -59,8 +63,35 @@ function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" | "
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9Z" strokeLinejoin="round" /><path d="M9.5 20h5" strokeLinecap="round" /></svg>;
 }
 
-export default function Sidebar({ connected, timers, queuedMsgs, sessions, activeSessionId, unreadActivity, runningTasks, scheduledCount, dockedOrb, onHelp, onActivity, onScheduled, onSelectSession, onNewChat, onReclaimQueued, onSignOut }: Props) {
+export default function Sidebar({ connected, timers, queuedMsgs, sessions, activeSessionId, unreadActivity, runningTasks, scheduledCount, dockedOrb, onHelp, onActivity, onScheduled, onSelectSession, onNewChat, onRenameSession, onDeleteSession, onSearchSessions, onReclaimQueued, onSignOut }: Props) {
   const [open, setOpen] = useState(false);
+  // Milestone BE — conversation management: search, inline rename, delete.
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Session[] | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingValue, setEditingValue] = useState("");
+  const cancelEditRef = useRef(false);
+  const [confirmDelete, setConfirmDelete] = useState<Session | null>(null);
+
+  // Debounced server-backed search — covers all sessions, not just the
+  // 20-row Recent list. Clearing the query restores the grouped list
+  // (updateQuery resets results so the effect never sets state directly).
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    if (!value.trim()) setResults(null);
+  };
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    let stale = false;
+    const timeout = window.setTimeout(async () => {
+      try {
+        const found = await onSearchSessions(trimmed);
+        if (!stale) setResults(found);
+      } catch { if (!stale) setResults([]); }
+    }, 300);
+    return () => { stale = true; window.clearTimeout(timeout); };
+  }, [query, onSearchSessions]);
   // Milestone BD — route-driven active styling (the Chat entry was previously
   // hardcoded active, even on Settings).
   const pathname = usePathname();
@@ -74,6 +105,73 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
     const interval = setInterval(() => tick((value) => value + 1), 1000);
     return () => clearInterval(interval);
   }, [timers.length]);
+  const renderSession = (session: Session) => {
+    const displayTitle = session.title || "New conversation";
+    if (editingId === session.id) {
+      return (
+        <input
+          key={session.id}
+          autoFocus
+          value={editingValue}
+          placeholder="New conversation"
+          aria-label="Conversation title"
+          onChange={(event) => setEditingValue(event.target.value)}
+          onKeyDown={(event) => {
+            // Esc cancels the rename only — never the chat page's global
+            // Esc stream-interrupt (nor the mobile drawer) underneath.
+            event.stopPropagation();
+            if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+            else if (event.key === "Escape") { cancelEditRef.current = true; event.currentTarget.blur(); }
+          }}
+          onBlur={() => {
+            const next = editingValue.trim();
+            if (!cancelEditRef.current && next && next !== session.title) {
+              onRenameSession(session.id, next);
+              setResults((current) => current && current.map((s) => (s.id === session.id ? { ...s, title: next } : s)));
+            }
+            cancelEditRef.current = false;
+            setEditingId(null);
+          }}
+          className="w-full min-h-11 rounded-lg border border-line bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-600 sm:min-h-0"
+        />
+      );
+    }
+    return (
+      <div key={session.id} className="group flex items-center">
+        <button
+          type="button"
+          onClick={() => { setOpen(false); onSelectSession(session.id); }}
+          aria-current={session.id === activeSessionId ? "true" : undefined}
+          className={`min-w-0 flex-1 truncate rounded-lg px-3 py-1.5 text-left text-xs content-center min-h-11 sm:min-h-0 ${session.id === activeSessionId ? "bg-zinc-800/80 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"}`}
+        >
+          {displayTitle}
+        </button>
+        <div className="flex shrink-0 items-center sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+          <button
+            type="button"
+            aria-label={`Rename ${displayTitle}`}
+            title="Rename"
+            onClick={() => { cancelEditRef.current = false; setEditingValue(session.title); setEditingId(session.id); }}
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5"><path d="M16.5 4.5 19.5 7.5 8 19l-4 1 1-4L16.5 4.5Z" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          {session.id !== "main" && (
+            <button
+              type="button"
+              aria-label={`Delete ${displayTitle}`}
+              title="Delete"
+              onClick={() => { setOpen(false); setConfirmDelete(session); }}
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-red-300 sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5"><path d="M4 7h16M9 7V5h6v2M6.5 7 7.5 20h9L17.5 7M10 11v5M14 11v5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const content = (
     <aside className="flex h-full w-[240px] flex-col border-r border-line bg-sidebar px-3 py-3 text-zinc-300">
       <div className="flex h-10 items-center justify-between px-2">
@@ -104,22 +202,47 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
       </nav>
 
       <div className="mt-7 min-h-0 flex-1 space-y-6 overflow-y-auto px-1">
-        {sessions.length > 0 && (
+        {(sessions.length > 0 || query !== "") && (
           <section>
-            <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Recent</p>
-            <div className="space-y-0.5">
-              {sessions.map((session) => (
+            <div className="relative mb-3">
+              <input
+                value={query}
+                onChange={(event) => updateQuery(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); updateQuery(""); } }}
+                placeholder="Search conversations"
+                aria-label="Search conversations"
+                className="w-full min-h-11 rounded-lg border border-line bg-zinc-900 px-3 py-1.5 pr-8 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-zinc-600 sm:min-h-0"
+              />
+              {query && (
                 <button
-                  key={session.id}
                   type="button"
-                  onClick={() => { setOpen(false); onSelectSession(session.id); }}
-                  aria-current={session.id === activeSessionId ? "true" : undefined}
-                  className={`block min-h-11 w-full truncate rounded-lg px-3 py-1.5 text-left text-xs content-center sm:min-h-0 ${session.id === activeSessionId ? "bg-zinc-800/80 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"}`}
+                  aria-label="Clear search"
+                  onClick={() => updateQuery("")}
+                  className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
                 >
-                  {session.title || "New conversation"}
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5"><path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" /></svg>
                 </button>
-              ))}
+              )}
             </div>
+            {query.trim() ? (
+              <div>
+                <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Results</p>
+                {results === null ? (
+                  <p className="px-3 text-xs text-zinc-600">Searching…</p>
+                ) : results.length === 0 ? (
+                  <p className="px-3 text-xs text-zinc-600">No matches</p>
+                ) : (
+                  <div className="space-y-0.5">{results.map(renderSession)}</div>
+                )}
+              </div>
+            ) : (
+              groupSessions(sessions).map((group) => (
+                <div key={group.label} className="mb-4 last:mb-0">
+                  <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">{group.label}</p>
+                  <div className="space-y-0.5">{group.sessions.map(renderSession)}</div>
+                </div>
+              ))
+            )}
           </section>
         )}
         {timers.length > 0 && (
@@ -181,6 +304,39 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
         panelClassName="relative h-full w-[240px] shadow-2xl"
       >
         {content}
+      </Overlay>
+      <Overlay
+        open={confirmDelete !== null}
+        onClose={() => setConfirmDelete(null)}
+        label="Delete conversation"
+        backdropLabel="Cancel deleting conversation"
+        className="flex items-center justify-center p-4"
+        panelClassName="w-full max-w-sm rounded-2xl border border-line bg-zinc-950 p-5 shadow-2xl"
+      >
+        <p className="text-sm text-zinc-100">Delete &ldquo;{confirmDelete?.title || "New conversation"}&rdquo;?</p>
+        <p className="mt-1.5 text-xs text-zinc-500">This permanently deletes the conversation and its history.</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setConfirmDelete(null)}
+            className="min-h-11 rounded-lg border border-line px-4 py-2 text-xs text-zinc-300 hover:bg-zinc-800 sm:min-h-0"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const session = confirmDelete;
+              setConfirmDelete(null);
+              if (!session) return;
+              onDeleteSession(session.id);
+              setResults((current) => current && current.filter((s) => s.id !== session.id));
+            }}
+            className="min-h-11 rounded-lg bg-red-900/80 px-4 py-2 text-xs font-medium text-red-100 hover:bg-red-800 sm:min-h-0"
+          >
+            Delete
+          </button>
+        </div>
       </Overlay>
     </>
   );

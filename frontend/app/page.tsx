@@ -138,14 +138,22 @@ export default function ChatPage() {
   const [updateDismissed, setUpdateDismissed] = useState(false);
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
+  // Milestone BE — deleting the active thread leaves it for a fresh session
+  // right away; if the delete is undone the conversation is still in Recent.
+  const handleSessionDeleted = useCallback((id: string) => {
+    if (id !== sessionId) return;
+    setSessionId(crypto.randomUUID());
+    setMessages([]);
+  }, [sessionId]);
   // Milestone BD — sidebar status surfaces (sessions/activity/scheduled) and
   // their drawers live in the shared shell hook so Settings renders them too.
   const {
     sessions, refreshSessions,
+    handleRenameSession, handleDeleteSession, handleSearchSessions,
     activityOpen, activityState, setActivityState, openActivity, closeActivity, refreshActivity, handleDismissActivity,
     scheduledOpen, scheduledState, openScheduled, closeScheduled, refreshScheduled,
     handleCancelReminder, handleToggleSchedule, handleDeleteSchedule, enableNotifications,
-  } = useShellSurfaces(token);
+  } = useShellSurfaces(token, handleSessionDeleted);
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -957,6 +965,9 @@ export default function ChatPage() {
         activeSessionId={sessionId ?? "main"}
         onSelectSession={(id) => void switchSession(id)}
         onNewChat={newChat}
+        onRenameSession={handleRenameSession}
+        onDeleteSession={handleDeleteSession}
+        onSearchSessions={handleSearchSessions}
         unreadActivity={activityState.unread_count}
         runningTasks={activityState.running_tasks.length}
         scheduledCount={scheduledState.reminders.length + scheduledState.schedules.length + scheduledState.timers.length}

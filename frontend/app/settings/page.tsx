@@ -343,7 +343,11 @@ export default function SettingsPage() {
   const [memoryBusy, setMemoryBusy] = useState(false);
   // Milestone BD — Settings renders the real app shell instead of a
   // standalone page: the shared sidebar surfaces plus the help modal.
-  const shell = useShellSurfaces(token);
+  // Milestone BE — deleting the remembered thread falls back to main on the
+  // next visit to Chat.
+  const shell = useShellSurfaces(token, (id) => {
+    if (localStorage.getItem("session") === id) localStorage.removeItem("session");
+  });
   const [helpOpen, setHelpOpen] = useState(false);
   // The active thread, for Recent highlighting. (Guarded: the static export
   // prerenders this component once at build time, without localStorage.)
@@ -914,6 +918,9 @@ export default function SettingsPage() {
         activeSessionId={activeSessionId}
         onSelectSession={(id) => { localStorage.setItem("session", id); router.push("/"); }}
         onNewChat={() => { localStorage.setItem("session", crypto.randomUUID()); router.push("/"); }}
+        onRenameSession={shell.handleRenameSession}
+        onDeleteSession={shell.handleDeleteSession}
+        onSearchSessions={shell.handleSearchSessions}
         unreadActivity={shell.activityState.unread_count}
         runningTasks={shell.activityState.running_tasks.length}
         scheduledCount={shell.scheduledState.reminders.length + shell.scheduledState.schedules.length + shell.scheduledState.timers.length}

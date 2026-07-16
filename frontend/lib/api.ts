@@ -182,6 +182,32 @@ export async function getSessions(token: string): Promise<SessionInfo[]> {
   return sessions;
 }
 
+// Milestone BE — conversation management: search, rename, delete.
+export async function searchSessions(query: string, token: string): Promise<SessionInfo[]> {
+  const params = new URLSearchParams({ q: query });
+  const { sessions } = await (await getAuthed(`/sessions?${params}`, token)).json();
+  return sessions;
+}
+
+export async function renameSession(id: string, title: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/sessions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to rename conversation");
+}
+
+export async function deleteSession(id: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete conversation");
+}
+
 // Milestone AW — skills for the slash-command popup, alongside the built-ins.
 export type SkillInfo = { name: string; description: string };
 

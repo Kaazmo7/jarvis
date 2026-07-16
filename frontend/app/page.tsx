@@ -1241,9 +1241,34 @@ export default function ChatPage() {
           )}
 
           <form onSubmit={handleSubmit} className="rounded-[26px] border border-line bg-surface px-3 pb-2.5 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] focus-within:border-zinc-600">
-            <div className="mb-1 flex items-center gap-1.5 px-2">
-              <span className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
-                {setupStatus?.llm.provider ?? "Brain"} · default
+            <div className="mb-1 flex flex-wrap items-center gap-1.5 px-2">
+              <span
+                className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                title="Active provider and resolved LiteLLM model"
+              >
+                Model · {setupStatus ? `${setupStatus.llm.provider} / ${setupStatus.llm.model}` : "Loading"}
+              </span>
+              <span
+                className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                title={
+                  setupStatus?.connection.remote_restrictions
+                    ? "Connected through the public tunnel; remote-restricted tools are blocked"
+                    : "Connection origin for this browser"
+                }
+              >
+                Origin · {setupStatus
+                  ? setupStatus.connection.origin.charAt(0).toUpperCase() + setupStatus.connection.origin.slice(1)
+                  : "Checking"}
+              </span>
+              <span
+                className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                title={
+                  setupStatus?.connection.remote_restrictions
+                    ? "Approval gates are active; remote-restricted tools remain blocked"
+                    : "Host-mutating actions pause for your approval"
+                }
+              >
+                Approvals · {setupStatus ? (setupStatus.approvals.enabled ? "On" : "Off") : "Checking"}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
                 <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />

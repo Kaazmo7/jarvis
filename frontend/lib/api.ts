@@ -259,7 +259,12 @@ export type DeviceMessage =
 
 export type SetupStatus = {
   needs_onboarding: boolean;
-  llm: { provider: string; credentials: boolean };
+  llm: { provider: string; model: string; credentials: boolean };
+  connection: {
+    origin: "local" | "tunnel" | "telegram";
+    remote_restrictions: boolean;
+  };
+  approvals: { enabled: boolean };
   ollama: { reachable: boolean; chat_model_pulled: boolean; vision_model_pulled: boolean };
   email: { configured: boolean };
   github: { configured: boolean };

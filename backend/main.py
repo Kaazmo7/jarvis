@@ -532,16 +532,13 @@ async def chat_image(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=llm.friendly_error(e))
 
 
-async def _hud_chat_stream(message: str, session_id: str, remote: bool):
-    """Milestone AU — the /chat/stream event source. Tracks what the client
-    actually saw so an abandoned stream (stop button, closed tab) leaves history
-    matching the screen: the partial reply is saved with the same
+async def _hud_chat_stream(stream, session_id: str):
+    """Milestone AU — the /chat/stream event source (Milestone BG: also serves
+    /chat/retry and /chat/edit, which build their own agent stream). Tracks what
+    the client actually saw so an abandoned stream (stop button, closed tab)
+    leaves history matching the screen: the partial reply is saved with the same
     "[interrupted]" marker the voice barge-in path uses. The finally acloses
-    stream_chat so its turn lock releases now, not at GC time."""
-    stream = agent.stream_chat(
-        message, session_id, remote=remote,
-        origin=("remote" if remote else "local"),
-    )
+    the stream so its turn lock releases now, not at GC time."""
     shown: list[str] = []
     settled = False
     try:
@@ -581,7 +578,100 @@ async def chat_stream(
 ):
     session_id = body.session_id or DEFAULT_SESSION_ID
     remote = came_via_tunnel(request.headers)
-    return EventSourceResponse(_hud_chat_stream(body.message, session_id, remote))
+    stream = agent.stream_chat(
+        body.message, session_id, remote=remote, origin=("remote" if remote else "local")
+    )
+    return EventSourceResponse(_hud_chat_stream(stream, session_id))
+
+
+class RetryRequest(BaseModel):
+    message_id: int
+
+
+class EditRequest(BaseModel):
+    message_id: int
+    message: str
+
+
+class BranchRequest(BaseModel):
+    message_id: int
+
+
+@app.post("/chat/retry")
+@limiter.limit("30/minute")
+async def chat_retry(
+    request: Request,
+    body: RetryRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BG — regenerate a reply as a sibling branch. message_id may be
+    the assistant message to redo (its parent user message becomes the anchor)
+    or the user message itself; the original reply is preserved off-path."""
+    msg = await memory.get_message(body.message_id)
+    if msg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such message")
+    if msg["role"] == "user":
+        anchor = msg
+    else:
+        anchor = await memory.get_message(msg["parent_id"]) if msg["parent_id"] else None
+        if anchor is None or anchor["role"] != "user":
+            # A proactive push (reminder, briefing) has no user turn to redo.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only replies to a user message can be retried",
+            )
+    remote = came_via_tunnel(request.headers)
+    stream = agent.stream_retry(
+        anchor["id"], msg["session_id"], remote=remote,
+        origin=("remote" if remote else "local"),
+    )
+    return EventSourceResponse(_hud_chat_stream(stream, msg["session_id"]))
+
+
+@app.post("/chat/edit")
+@limiter.limit("30/minute")
+async def chat_edit(
+    request: Request,
+    body: EditRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BG — edit-and-resend: the new text becomes a sibling of the
+    edited user message (same parent), and a fresh reply is generated. The
+    original message and its replies survive as a branch."""
+    text = body.message.strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty")
+    old = await memory.get_message(body.message_id)
+    if old is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such message")
+    if old["role"] != "user":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only user messages can be edited"
+        )
+    remote = came_via_tunnel(request.headers)
+    stream = agent.stream_chat(
+        text, old["session_id"], remote=remote,
+        origin=("remote" if remote else "local"), parent_id=old["parent_id"],
+    )
+    return EventSourceResponse(_hud_chat_stream(stream, old["session_id"]))
+
+
+@app.post("/chat/branch")
+async def chat_branch(
+    body: BranchRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BG — switch the transcript to the branch containing message_id
+    (descending to that branch's newest tip) and return the new active path."""
+    msg = await memory.get_message(body.message_id)
+    if msg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such message")
+    leaf = await memory.resolve_branch_leaf(msg["id"])
+    await memory.set_active_leaf(msg["session_id"], leaf)
+    return {
+        "session_id": msg["session_id"],
+        "messages": await memory.get_history_with_times(msg["session_id"]),
+    }
 
 
 @app.post("/chat/approve", response_model=ChatResponse)

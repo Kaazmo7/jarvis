@@ -87,7 +87,7 @@ async def test_pending_approval_does_not_hold_the_lock(fake_acompletion):
 async def test_cancelled_stream_saves_partial_and_releases_lock(fake_acompletion):
     fake_acompletion.responses.append(make_text_response("The full reply, sir."))
 
-    stream = main._hud_chat_stream("hi", "test-session", False)
+    stream = main._hud_chat_stream(agent.stream_chat("hi", "test-session"), "test-session")
     first = await stream.__anext__()  # first token chunk reached the client
     assert '"type": "token"' in first["data"]
     await stream.aclose()  # the client stopped / the tab closed
@@ -107,7 +107,7 @@ async def test_cancelled_stream_saves_partial_and_releases_lock(fake_acompletion
 async def test_settled_stream_close_saves_no_interrupted_row(fake_acompletion):
     fake_acompletion.responses.append(make_text_response("Done reply."))
 
-    stream = main._hud_chat_stream("hi", "test-session", False)
+    stream = main._hud_chat_stream(agent.stream_chat("hi", "test-session"), "test-session")
     async for wrapped in stream:
         if '"type": "done"' in wrapped["data"]:
             break  # stop exactly after the terminal event, before exhaustion

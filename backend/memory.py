@@ -62,11 +62,17 @@ async def backup_db(backup_dir: Path, keep: int) -> Path:
 async def init_db() -> None:
     async with aiosqlite.connect(_db_path()) as db:
         await db.executescript("""
+            -- Milestone BG — parent_id is explicit message lineage: each message
+            -- points at the message it follows (NULL = conversation root). A
+            -- retry/edit attaches a sibling under the same parent instead of
+            -- overwriting; the visible transcript is the parent chain from the
+            -- session's active_leaf_id, ordered by id (parents are always older).
             CREATE TABLE IF NOT EXISTS conversations (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id  TEXT NOT NULL,
                 role        TEXT NOT NULL,
                 content     TEXT NOT NULL,
+                parent_id   INTEGER,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS idx_session ON conversations(session_id);
@@ -246,10 +252,11 @@ async def init_db() -> None:
             -- Rows materialize on first message (save_message upserts), so an
             -- abandoned "New chat" never leaves an empty entry.
             CREATE TABLE IF NOT EXISTS sessions (
-                id          TEXT PRIMARY KEY,
-                title       TEXT NOT NULL DEFAULT '',
-                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                id             TEXT PRIMARY KEY,
+                title          TEXT NOT NULL DEFAULT '',
+                active_leaf_id INTEGER,   -- Milestone BG — tip of the active branch
+                created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
         # Phase 35 migration — reminders tables created before the condition
@@ -264,6 +271,34 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE task_results ADD COLUMN status TEXT NOT NULL DEFAULT 'success'"
             )
+        # Milestone BG migration — pre-BG history is linear, so each message's
+        # parent is simply the previous row in its session; every existing
+        # transcript becomes a single chain and behavior is unchanged until a
+        # retry/edit actually forks it.
+        async with db.execute("PRAGMA table_info(conversations)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "parent_id" not in columns:
+            await db.execute("ALTER TABLE conversations ADD COLUMN parent_id INTEGER")
+            await db.execute(
+                "UPDATE conversations SET parent_id = ("
+                "    SELECT MAX(c2.id) FROM conversations c2"
+                "    WHERE c2.session_id = conversations.session_id AND c2.id < conversations.id"
+                ")"
+            )
+        # After the column exists either way — an old DB's executescript above
+        # couldn't have created this index (no such column yet).
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_conversations_parent ON conversations(parent_id)"
+        )
+        async with db.execute("PRAGMA table_info(sessions)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "active_leaf_id" not in columns:
+            await db.execute("ALTER TABLE sessions ADD COLUMN active_leaf_id INTEGER")
+            await db.execute(
+                "UPDATE sessions SET active_leaf_id = ("
+                "    SELECT MAX(id) FROM conversations WHERE session_id = sessions.id"
+                ")"
+            )
         # Milestone BA migration — all pre-BA history lives on in exactly one
         # listed conversation: "main" (the permanent home for web-default, voice,
         # Telegram, and device traffic), seeded as General. Other pre-BA session
@@ -273,46 +308,148 @@ async def init_db() -> None:
         await db.commit()
 
 
+# Milestone BG — history is the ACTIVE PATH: the parent chain from the
+# session's active leaf back to the root, ordered by id ascending (a parent is
+# always older than its children, so id order along the path is turn order).
+# Messages on abandoned branches stay in the table but leave the transcript.
+
+async def _active_leaf(db, session_id: str) -> int | None:
+    """The session's branch tip. Falls back to the newest message for sessions
+    that predate the sessions table (pre-BA debug ids have no row)."""
+    async with db.execute(
+        "SELECT COALESCE((SELECT active_leaf_id FROM sessions WHERE id = ?),"
+        " (SELECT MAX(id) FROM conversations WHERE session_id = ?))",
+        (session_id, session_id),
+    ) as cursor:
+        row = await cursor.fetchone()
+    return row[0]
+
+
+async def _get_path(db, leaf_id: int, limit: int) -> list:
+    """Last `limit` messages of the parent chain ending at leaf_id, oldest first."""
+    async with db.execute(
+        """
+        WITH RECURSIVE path(id, parent_id, role, content, created_at) AS (
+            SELECT id, parent_id, role, content, created_at
+            FROM conversations WHERE id = ?
+            UNION ALL
+            SELECT c.id, c.parent_id, c.role, c.content, c.created_at
+            FROM conversations c JOIN path p ON c.id = p.parent_id
+        )
+        SELECT id, parent_id, role, content, created_at FROM (
+            SELECT * FROM path ORDER BY id DESC LIMIT ?
+        ) ORDER BY id ASC
+        """,
+        (leaf_id, limit),
+    ) as cursor:
+        return await cursor.fetchall()
+
+
 async def get_history(session_id: str, limit: int = 20) -> list[dict]:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute(
-            """
-            SELECT role, content FROM (
-                SELECT role, content, id FROM conversations
-                WHERE session_id = ?
-                ORDER BY id DESC LIMIT ?
-            ) ORDER BY id ASC
-            """,
-            (session_id, limit),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        leaf = await _active_leaf(db, session_id)
+        if leaf is None:
+            return []
+        rows = await _get_path(db, leaf, limit)
     return [{"role": r["role"], "content": r["content"]} for r in rows]
 
 
 async def get_history_with_times(session_id: str, limit: int = 50) -> list[dict]:
-    """Like get_history but with created_at — for the UI transcript, never the LLM
-    (extra keys in an LLM messages list would break completions)."""
+    """Like get_history but with id/created_at/siblings — for the UI transcript,
+    never the LLM (extra keys in an LLM messages list would break completions).
+    `siblings` lists every message id sharing this message's parent (self
+    included, id order) — >1 means the UI shows branch controls."""
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute(
-            """
-            SELECT role, content, created_at FROM (
-                SELECT role, content, created_at, id FROM conversations
-                WHERE session_id = ?
-                ORDER BY id DESC LIMIT ?
-            ) ORDER BY id ASC
-            """,
-            (session_id, limit),
-        ) as cursor:
-            rows = await cursor.fetchall()
+        leaf = await _active_leaf(db, session_id)
+        if leaf is None:
+            return []
+        rows = await _get_path(db, leaf, limit)
+        siblings: dict[int | None, list[int]] = {}
+        parents = {r["parent_id"] for r in rows}
+        non_null = sorted(p for p in parents if p is not None)
+        if non_null:
+            placeholders = ",".join("?" * len(non_null))
+            async with db.execute(
+                f"SELECT id, parent_id FROM conversations WHERE parent_id IN ({placeholders}) ORDER BY id",
+                non_null,
+            ) as cursor:
+                for sib in await cursor.fetchall():
+                    siblings.setdefault(sib["parent_id"], []).append(sib["id"])
+        if None in parents:
+            async with db.execute(
+                "SELECT id FROM conversations WHERE parent_id IS NULL AND session_id = ? ORDER BY id",
+                (session_id,),
+            ) as cursor:
+                siblings[None] = [sib["id"] for sib in await cursor.fetchall()]
     return [
-        {"role": r["role"], "content": r["content"], "created_at": r["created_at"]}
+        {
+            "id": r["id"], "role": r["role"], "content": r["content"],
+            "created_at": r["created_at"], "siblings": siblings.get(r["parent_id"], [r["id"]]),
+        }
         for r in rows
     ]
 
 
+async def get_history_path(anchor_id: int, limit: int = 20) -> list[dict]:
+    """LLM-shaped history for the path ENDING at anchor_id (inclusive) — the
+    context a retry/edit turn regenerates from, regardless of the active leaf."""
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        rows = await _get_path(db, anchor_id, limit)
+    return [{"role": r["role"], "content": r["content"]} for r in rows]
+
+
+async def get_message(message_id: int) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, session_id, role, content, parent_id FROM conversations WHERE id = ?",
+            (message_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "id": row["id"], "session_id": row["session_id"], "role": row["role"],
+        "content": row["content"], "parent_id": row["parent_id"],
+    }
+
+
+async def set_active_leaf(session_id: str, message_id: int | None) -> None:
+    """Point the session at another branch tip (retry anchoring, branch switch).
+    Upserts so pre-BA sessions without a row still get anchored; deliberately
+    does not touch updated_at — navigation isn't new activity."""
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            "INSERT INTO sessions (id, active_leaf_id) VALUES (?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id",
+            (session_id, message_id),
+        )
+        await db.commit()
+
+
+async def resolve_branch_leaf(message_id: int) -> int:
+    """The tip reached by descending from message_id, taking the newest child at
+    each step — where a branch switch lands the transcript."""
+    async with aiosqlite.connect(_db_path()) as db:
+        current = message_id
+        while True:
+            async with db.execute(
+                "SELECT MAX(id) FROM conversations WHERE parent_id = ?", (current,)
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row[0] is None:
+                return current
+            current = row[0]
+
+
 async def get_messages_since(session_id: str, after_id: int) -> list[dict]:
+    """Raw table order, branches included — deliberately NOT path-aware. Its two
+    consumers (the rolling summarizer, sleep-memory extraction) are cursor-based
+    lossy digests; folding abandoned-branch content in is harmless, while a
+    path-aware cursor would skip or double-count messages on branch switches."""
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
@@ -323,20 +460,34 @@ async def get_messages_since(session_id: str, after_id: int) -> list[dict]:
     return [{"id": r["id"], "role": r["role"], "content": r["content"]} for r in rows]
 
 
-async def save_message(session_id: str, role: str, content: str) -> None:
+_UNSET = object()  # sentinel: save_message's parent_id default (None means root)
+
+
+async def save_message(
+    session_id: str, role: str, content: str, parent_id: int | None = _UNSET
+) -> int:
+    """Append a message and return its id. By default it chains onto the active
+    leaf (linear conversation); an explicit parent_id attaches it elsewhere
+    (Milestone BG retry/edit fork points; None starts a new root). Either way
+    the new message becomes the active leaf — writing IS switching to that branch."""
     async with aiosqlite.connect(_db_path()) as db:
-        await db.execute(
-            "INSERT INTO conversations (session_id, role, content) VALUES (?, ?, ?)",
-            (session_id, role, content),
+        if parent_id is _UNSET:
+            parent_id = await _active_leaf(db, session_id)
+        cursor = await db.execute(
+            "INSERT INTO conversations (session_id, role, content, parent_id) VALUES (?, ?, ?, ?)",
+            (session_id, role, content, parent_id),
         )
+        message_id = cursor.lastrowid
         # Milestone BA — every write path (chat, voice, Telegram, interrupted
         # streams) keeps the session row current for the Recent list.
         await db.execute(
-            "INSERT INTO sessions (id) VALUES (?) "
-            "ON CONFLICT(id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP",
-            (session_id,),
+            "INSERT INTO sessions (id, active_leaf_id) VALUES (?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET "
+            "updated_at = CURRENT_TIMESTAMP, active_leaf_id = excluded.active_leaf_id",
+            (session_id, message_id),
         )
         await db.commit()
+        return message_id
 
 
 async def list_sessions(limit: int = 20) -> list[dict]:

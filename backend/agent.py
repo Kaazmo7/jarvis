@@ -1149,15 +1149,73 @@ async def _stream_rounds(state: _ChatState):
     }
 
 
+async def _turn_events(
+    message: str,
+    session_id: str,
+    history: list[dict],
+    image_b64: str | None,
+    remote: bool,
+    origin: str,
+):
+    """Shared tail of a chat turn — prompt/kwargs assembly plus the round loop.
+    Callers hold _TURN_LOCK and have already anchored the session's active leaf
+    (saved the user message, or set_active_leaf for a retry), so the assistant
+    reply's default save chains onto the right parent."""
+    settings = get_settings()
+    # Milestone AW — '/<skill> args' injects the skill body into the
+    # LLM-facing text (no read_skill round); history keeps the slash text.
+    message = skills.expand_slash(message) or message
+    await _maybe_summarize(session_id, settings)
+    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
+
+    if image_b64:
+        user_content = [
+            {"type": "text", "text": message},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+        ]
+    else:
+        user_content = message
+
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
+
+    kwargs: dict = {
+        "model": _resolve_model(settings, has_image=image_b64 is not None),
+        "messages": messages,
+    }
+    # Local models combine vision + tool-calling unreliably — observed hallucinating
+    # irrelevant tool calls instead of ever describing the image. Image-attached
+    # turns are vision-only for now; revisit once a stronger model makes this
+    # combination reliable (same reasoning _maybe_summarize already applies).
+    if not image_b64:
+        kwargs["tools"] = _select_tools(_gate_text(message, history))
+        kwargs["tool_choice"] = "auto"
+    if settings.llm_provider == "ollama":
+        kwargs["api_base"] = settings.ollama_base_url
+        kwargs["think"] = False
+        kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+
+    state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
+    async for event in _stream_rounds(state):
+        yield event
+
+
+_UNSET = object()  # stream_chat's parent_id default — "chain onto the active leaf"
+
+
 async def stream_chat(
     message: str,
     session_id: str,
     image_b64: str | None = None,
     remote: bool = False,
     origin: str = "local",
+    parent_id: int | None = _UNSET,
 ):
     """Yields SSE-style event dicts (see _stream_rounds for the shapes). chat()
     is a consumer of this — it accumulates the events into one ChatResult.
+
+    Milestone BG — an explicit parent_id forks the conversation there
+    (edit-and-resend attaches the new user message under the edited message's
+    parent; None starts a new root); the default chains onto the active leaf.
 
     Milestone AU — the whole body (user-message save included, so history can't
     interleave) runs under _TURN_LOCK. The lock is held from the first __anext__
@@ -1166,45 +1224,33 @@ async def stream_chat(
     which releases the lock deterministically instead of waiting on GC."""
     async with _TURN_LOCK:
         touch_activity()
-        settings = get_settings()
-
-        history = await memory.get_history(session_id)
         saved_text = message + _IMAGE_MARKER if image_b64 else message
-        await memory.save_message(session_id, "user", saved_text)
-        # Milestone AW — '/<skill> args' injects the skill body into the
-        # LLM-facing text (no read_skill round); history keeps the slash text.
-        message = skills.expand_slash(message) or message
-        await _maybe_summarize(session_id, settings)
-        system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
-
-        if image_b64:
-            user_content = [
-                {"type": "text", "text": message},
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
-            ]
+        if parent_id is _UNSET:
+            history = await memory.get_history(session_id)
+            await memory.save_message(session_id, "user", saved_text)
         else:
-            user_content = message
+            history = await memory.get_history_path(parent_id) if parent_id is not None else []
+            await memory.save_message(session_id, "user", saved_text, parent_id=parent_id)
+        async for event in _turn_events(message, session_id, history, image_b64, remote, origin):
+            yield event
 
-        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
 
-        kwargs: dict = {
-            "model": _resolve_model(settings, has_image=image_b64 is not None),
-            "messages": messages,
-        }
-        # Local models combine vision + tool-calling unreliably — observed hallucinating
-        # irrelevant tool calls instead of ever describing the image. Image-attached
-        # turns are vision-only for now; revisit once a stronger model makes this
-        # combination reliable (same reasoning _maybe_summarize already applies).
-        if not image_b64:
-            kwargs["tools"] = _select_tools(_gate_text(message, history))
-            kwargs["tool_choice"] = "auto"
-        if settings.llm_provider == "ollama":
-            kwargs["api_base"] = settings.ollama_base_url
-            kwargs["think"] = False
-            kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
-
-        state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
-        async for event in _stream_rounds(state):
+async def stream_retry(
+    anchor_id: int,
+    session_id: str,
+    remote: bool = False,
+    origin: str = "local",
+):
+    """Milestone BG — regenerate the reply to an existing user message
+    (anchor_id). No new user message is saved; anchoring the active leaf at the
+    anchor makes the fresh reply save as a sibling of the original, which lives
+    on as an abandoned branch."""
+    async with _TURN_LOCK:
+        touch_activity()
+        path = await memory.get_history_path(anchor_id, limit=_KEEP_RAW + 1)
+        history, message = path[:-1], str(path[-1]["content"])
+        await memory.set_active_leaf(session_id, anchor_id)
+        async for event in _turn_events(message, session_id, history, None, remote, origin):
             yield event
 
 

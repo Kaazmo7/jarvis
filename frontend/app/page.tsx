@@ -6,9 +6,11 @@ import { useRouter } from "next/navigation";
 import { apiBase, approveAction, cancelReminder, ChatResponse, DeviceMessage, deleteSchedule, dismissActivity, getActivity, getChatHistory, getHealth, getScheduled, getSessions, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, updateSchedule, type ActivityResponse, type ScheduledResponse, type SessionInfo } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
+import { firstImage, shouldSubmitComposer } from "@/lib/composer";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
+import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
 import { useToast } from "@/app/components/ToastProvider";
@@ -138,6 +140,7 @@ export default function ChatPage() {
   const [alwaysListening, setAlwaysListening] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
+  const [composerDragActive, setComposerDragActive] = useState(false);
   const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
   // Milestone Y — active countdown timers (from timer_set/timer_done/timer_cancelled events)
   const [timers, setTimers] = useState<{ id: number; label: string; endsAt: string }[]>([]);
@@ -187,8 +190,9 @@ export default function ChatPage() {
   }, [attachedImagePreviewUrl]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerDragDepthRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const deviceWsRef = useRef<WebSocket | null>(null);
@@ -199,6 +203,15 @@ export default function ChatPage() {
   const alwaysListeningRef = useRef(false);
   const connectedOnceRef = useRef(false);
   const router = useRouter();
+
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    const height = Math.min(textarea.scrollHeight, 144);
+    textarea.style.height = `${height}px`;
+    textarea.style.overflowY = textarea.scrollHeight > 144 ? "auto" : "hidden";
+  }, [input]);
 
   const refreshActivity = useCallback(async () => {
     if (!token) return;
@@ -689,26 +702,83 @@ export default function ChatPage() {
     inputRef.current?.focus();
   }
 
-  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (!slashOpen) return;
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setSlashIndex((i) => (i + 1) % slashMatches.length);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
-    } else if (e.key === "Tab" || e.key === "Enter") {
-      // Enter completes while the menu is open; the send is the next Enter
-      // (completion adds a space, which closes the menu).
-      e.preventDefault();
-      completeSlash(slashMatches[slashIndex].name);
-    } else if (e.key === "Escape") {
-      // Close the menu only — stopPropagation keeps the global Esc handler
-      // (stream interrupt) from firing while the menu is open.
-      e.preventDefault();
-      e.stopPropagation();
-      setSlashDismissed(true);
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashMatches.length);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+      } else if (e.key === "Tab" || e.key === "Enter") {
+        // Enter completes while the menu is open; the send is the next Enter
+        // (completion adds a space, which closes the menu).
+        e.preventDefault();
+        completeSlash(slashMatches[slashIndex].name);
+      } else if (e.key === "Escape") {
+        // Close the menu only — stopPropagation keeps the global Esc handler
+        // (stream interrupt) from firing while the menu is open.
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashDismissed(true);
+      }
+      return;
     }
+    if (shouldSubmitComposer({
+      key: e.key,
+      shiftKey: e.shiftKey,
+      isComposing: e.nativeEvent.isComposing,
+    })) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function attachImage(file: File | null) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast("Only image attachments are supported", "error");
+      return;
+    }
+    if (loading || pendingApproval) {
+      toast("Wait for the current turn before attaching an image", "info");
+      return;
+    }
+    setAttachedImage(file);
+  }
+
+  function removeAttachedImage() {
+    setAttachedImage(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function handleComposerPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const image = firstImage(e.clipboardData.files);
+    if (!image) return;
+    e.preventDefault();
+    attachImage(image);
+  }
+
+  function handleComposerDragEnter(e: React.DragEvent<HTMLFormElement>) {
+    if (![...e.dataTransfer.items].some((item) => item.kind === "file")) return;
+    e.preventDefault();
+    composerDragDepthRef.current += 1;
+    setComposerDragActive(true);
+  }
+
+  function handleComposerDragLeave(e: React.DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    composerDragDepthRef.current = Math.max(0, composerDragDepthRef.current - 1);
+    if (composerDragDepthRef.current === 0) setComposerDragActive(false);
+  }
+
+  function handleComposerDrop(e: React.DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    composerDragDepthRef.current = 0;
+    setComposerDragActive(false);
+    const image = firstImage(e.dataTransfer.files);
+    if (image) attachImage(image);
+    else if (e.dataTransfer.files.length > 0) toast("Only image attachments are supported", "error");
   }
 
   // Milestone AW — built-ins run locally, never reaching the backend. Returns
@@ -982,7 +1052,7 @@ export default function ChatPage() {
   if (!token) return null;
 
   return (
-    <div className="flex h-full bg-app-bg text-zinc-100">
+    <div className="app-viewport flex bg-app-bg text-zinc-100">
       <Sidebar
         connected={connected}
         timers={timers}
@@ -1112,9 +1182,9 @@ export default function ChatPage() {
             <div key={i} className={`msg-in flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
               <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"}`}>
                 <div
-                  className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                     msg.role === "user"
-                      ? "bg-zinc-100 text-zinc-900"
+                      ? "whitespace-pre-wrap bg-zinc-100 text-zinc-900"
                       : "border border-line bg-surface text-zinc-100"
                   }`}
                 >
@@ -1122,7 +1192,7 @@ export default function ChatPage() {
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={msg.imageUrl} alt="Attached" className="rounded-sm mb-1.5 max-h-48 object-contain" />
                   )}
-                  {msg.text}
+                  {msg.role === "jarvis" ? <MessageContent text={msg.text} /> : msg.text}
                 </div>
                 <div className="flex items-center gap-2 mt-1 px-1">
                   <span className="font-hudmono text-[10px] text-zinc-600">
@@ -1143,12 +1213,20 @@ export default function ChatPage() {
                 </div>
               </div>
               {msg.role === "jarvis" && (
-                <button
-                  onClick={() => handleSpeak(msg.text)}
-                  className="shrink-0 pb-1.5 text-xs text-zinc-600 transition-colors hover:text-zinc-300"
-                >
-                  play
-                </button>
+                <div className="flex shrink-0 flex-col gap-1 pb-1.5 text-xs">
+                  <CopyButton
+                    text={msg.text}
+                    label="Copy reply"
+                    className="text-zinc-600 transition-colors hover:text-zinc-300"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSpeak(msg.text)}
+                    className="text-zinc-600 transition-colors hover:text-zinc-300"
+                  >
+                    Play
+                  </button>
+                </div>
               )}
             </div>
             );
@@ -1197,7 +1275,7 @@ export default function ChatPage() {
 
       </div>{/* end main row */}
 
-      <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+      <div className="composer-safe shrink-0 pt-2">
         <div className="relative mx-auto max-w-3xl">
           {attachedImagePreviewUrl && (
             <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-zinc-900 p-2">
@@ -1206,10 +1284,7 @@ export default function ChatPage() {
               <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{attachedImage?.name}</span>
               <button
                 type="button"
-                onClick={() => {
-                  setAttachedImage(null);
-                  if (fileInputRef.current) fileInputRef.current.value = "";
-                }}
+                onClick={removeAttachedImage}
                 className="rounded-md px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
               >
                 Remove
@@ -1240,16 +1315,23 @@ export default function ChatPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="rounded-[26px] border border-line bg-surface px-3 pb-2.5 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] focus-within:border-zinc-600">
-            <div className="mb-1 flex flex-wrap items-center gap-1.5 px-2">
+          <form
+            onSubmit={handleSubmit}
+            onDragEnter={handleComposerDragEnter}
+            onDragOver={(e) => e.preventDefault()}
+            onDragLeave={handleComposerDragLeave}
+            onDrop={handleComposerDrop}
+            className={`rounded-[26px] border bg-surface px-3 pb-2.5 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] transition-colors focus-within:border-zinc-600 ${composerDragActive ? "border-cyan-500 bg-cyan-950/20" : "border-line"}`}
+          >
+            <div className="context-strip mb-1 flex items-center gap-1.5 overflow-x-auto px-2 sm:flex-wrap sm:overflow-visible">
               <span
-                className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
                 title="Active provider and resolved LiteLLM model"
               >
                 Model · {setupStatus ? `${setupStatus.llm.provider} / ${setupStatus.llm.model}` : "Loading"}
               </span>
               <span
-                className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
                 title={
                   setupStatus?.connection.remote_restrictions
                     ? "Connected through the public tunnel; remote-restricted tools are blocked"
@@ -1261,7 +1343,7 @@ export default function ChatPage() {
                   : "Checking"}
               </span>
               <span
-                className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
                 title={
                   setupStatus?.connection.remote_restrictions
                     ? "Approval gates are active; remote-restricted tools remain blocked"
@@ -1270,26 +1352,29 @@ export default function ChatPage() {
               >
                 Approvals · {setupStatus ? (setupStatus.approvals.enabled ? "On" : "Off") : "Checking"}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
                 <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
                 {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
               </span>
             </div>
-            <div className="flex items-center gap-1">
-              <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => setAttachedImage(e.target.files?.[0] ?? null)} />
+            <div className="flex items-end gap-1">
+              <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => attachImage(e.target.files?.[0] ?? null)} />
               <button type="button" onClick={() => fileInputRef.current?.click()} disabled={loading || !!pendingApproval} title="Attach image" aria-label="Attach image" className="rounded-full p-2 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40">
                 <ImageIcon />
               </button>
-              <input
+              <textarea
                 ref={inputRef}
+                rows={1}
                 value={input}
                 onChange={(e) => {
                   setInput(e.target.value);
                   setSlashDismissed(false);
                 }}
                 onKeyDown={handleInputKeyDown}
+                onPaste={handleComposerPaste}
                 placeholder={recording ? "Listening..." : loading || pendingApproval ? "Type ahead — Enter queues it..." : "Ask Jarvis anything..."}
-                className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600"
+                aria-label="Message Jarvis"
+                className="max-h-36 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-5 text-zinc-100 outline-none placeholder:text-zinc-600"
               />
               <button type="button" onClick={handleMicClick} disabled={loading || !!pendingApproval} title={recording ? "Stop recording" : "Push to talk"} aria-label={recording ? "Stop recording" : "Push to talk"} className={`rounded-full p-2 transition-colors disabled:opacity-40 ${recording ? "bg-red-500/20 text-red-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
                 <MicIcon />

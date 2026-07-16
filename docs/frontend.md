@@ -89,3 +89,38 @@ On narrow screens the context chips stay on one horizontally scrollable,
 scrollbar-free row. `.app-viewport` uses `100dvh` (with `100vh` fallback),
 and `.composer-safe` applies left/right/bottom safe-area insets so installed
 PWAs and mobile keyboards do not cover the input.
+
+## Unified shell and accessibility (VISION.md Milestone BD)
+
+Settings renders inside the same app shell as chat instead of a standalone
+page. `app/components/useShellSurfaces.ts` holds the sidebar's status
+surfaces — the Recent session list, Activity and Scheduled state, their
+drawers, and every handler — moved verbatim out of `page.tsx`; the chat page
+still owns everything live (device socket, timers, type-ahead queue) and
+feeds events through the hook's setters. On Settings, Recent-click and New
+chat write the `session` localStorage key and navigate to `/`; the sidebar's
+connection dot reflects the page's existing `/health` fetch; sidebar timers
+derive from the scheduled snapshot; the unsaved-changes bar offsets past the
+sidebar on ≥sm and the content column adds mobile top clearance for the
+hamburger.
+
+`app/components/Overlay.tsx` is the one accessible dialog/drawer primitive.
+The Activity and Scheduled drawers, the mobile sidebar, and the
+capability-help modal (extracted to `HelpModal.tsx` — chat passes `onTry`
+for tap-to-try; Settings omits it and examples render as text) all get:
+a named `role="dialog"` panel, initial focus, a Tab trap, Escape to close,
+focus returned to the opener, and body scroll lock. The trap decision is
+pure logic in `lib/overlay.ts` (`trapTabTarget` + `FOCUSABLE_SELECTOR`),
+vitest-tested in `lib/overlay.test.ts`. Overlay's Escape handler calls
+`stopPropagation`, so closing any surface never triggers the chat page's
+global Esc stream-interrupt — the precedence rule the slash menu
+established. (Previously the drawers let Esc fall through to the interrupt.)
+
+Sidebar nav highlighting is `usePathname`-driven with `aria-current="page"`
+(the Chat entry was hardcoded active before), and the 1 Hz timer re-render
+tick moved from `page.tsx` into Sidebar. Both shell pages start with a
+skip-to-main link (`.skip-link`, visually offscreen until focused,
+targeting `main#main`), `globals.css` adds a global `:focus-visible`
+outline (`.field-calm` keeps its own treatment), and interactive sidebar /
+drawer / help-modal controls meet 44px touch minimums — Recent and queued
+rows only below `sm`, keeping desktop density.

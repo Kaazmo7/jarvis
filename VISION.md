@@ -2007,7 +2007,21 @@ Gate: backend pytest, `tsc --noEmit`, vitest, production build, and a live
 desktop/mobile check covering Markdown, copy, multiline send, paste/drop, slash
 commands, image preview, chip overflow, and phone safe areas.
 
-### BD — Unified shell and accessibility
+### BD — Unified shell and accessibility — DONE (2026-07-16)
+
+Delivered in frontend commit `930620d`. Settings renders inside the real app
+shell (sidebar, drawers, help modal) via the new `useShellSurfaces` hook; a
+shared `Overlay` primitive gives every modal surface named-dialog semantics,
+initial focus, a Tab trap (pure `lib/overlay.ts`, vitest-covered), Escape,
+focus return, and body scroll lock; nav highlighting is `usePathname`-driven;
+skip-to-main links, a global `:focus-visible` outline, and 44px touch targets
+round it out. Backend pytest (439), `tsc --noEmit`, vitest (35, 7 new), lint
+on touched files (only pre-existing findings remain), and the production
+build all green. A 52-point headless Playwright pass on a temporary
+localhost server verified desktop and mobile-viewport behavior end to end
+(route transitions, drawer/dialog contracts, keyboard-only flows, touch
+sizes, BC composer markers); an interactive visual smoke on a real
+phone/desktop browser remains for the user.
 
 Carry the app shell into Settings instead of swapping to a standalone page;
 preserve the active route and the sidebar's status surfaces. Extract one shared

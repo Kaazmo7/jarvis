@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, cancelReminder, ChatResponse, DeviceMessage, deleteSchedule, dismissActivity, getActivity, getChatHistory, getHealth, getScheduled, getSessions, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, updateSchedule, type ActivityResponse, type ScheduledResponse, type SessionInfo } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, JarvisEvent, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { firstImage, shouldSubmitComposer } from "@/lib/composer";
@@ -13,6 +13,8 @@ import Sidebar from "@/app/components/Sidebar";
 import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
+import HelpModal from "@/app/components/HelpModal";
+import { useShellSurfaces } from "@/app/components/useShellSurfaces";
 import { useToast } from "@/app/components/ToastProvider";
 
 const DEVICE_RECONNECT_MS = 5000;
@@ -32,18 +34,6 @@ const SUGGESTIONS = [
   "Add 'try Jarvis voice' to my tasks",
   "Set a 5 minute timer",
   "Search the web for today's news",
-];
-
-// The "?" help panel — capabilities by category with tap-to-try examples.
-// `configured` (when present) marks categories that need an integration set up
-// first, so a newcomer isn't sent into a "Spotify is not configured" dead end.
-const HELP_CATEGORIES: { title: string; examples: string[]; configured?: (s: SetupStatus) => boolean }[] = [
-  { title: "Reminders & timers", examples: ["Remind me to call Mom at 6pm", "Set a 10 minute timer"] },
-  { title: "Tasks & notes", examples: ["Add 'pay rent' to my tasks", "Take a note about the weekend plan"] },
-  { title: "Calendar", examples: ["What's on my calendar today?", "Schedule lunch Friday at noon"], configured: (s) => s.calendar.configured },
-  { title: "Email", examples: ["Summarize my unread emails", "Draft a reply to the last email"], configured: (s) => s.email.configured },
-  { title: "Web & weather", examples: ["What's the weather this weekend?", "Search the web for the news"] },
-  { title: "Music", examples: ["Play some jazz", "Pause the music"], configured: (s) => s.spotify.connected },
 ];
 
 type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
@@ -134,7 +124,6 @@ export default function ChatPage() {
   const [sessionId, setSessionId] = useState<string | null>(() =>
     typeof window === "undefined" ? null : localStorage.getItem("session")
   );
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [recording, setRecording] = useState(false);
   const [alwaysListening, setAlwaysListening] = useState(false);
@@ -144,16 +133,19 @@ export default function ChatPage() {
   const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
   // Milestone Y — active countdown timers (from timer_set/timer_done/timer_cancelled events)
   const [timers, setTimers] = useState<{ id: number; label: string; endsAt: string }[]>([]);
-  const [, setTimerTick] = useState(0); // re-render each second while timers run
   // Milestone AQ — "update available" banner, fed by /health's update object
   const [update, setUpdate] = useState<HealthInfo["update"] | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [activityState, setActivityState] = useState<ActivityResponse>({ items: [], running_tasks: [], unread_count: 0 });
-  const [scheduledOpen, setScheduledOpen] = useState(false);
-  const [scheduledState, setScheduledState] = useState<ScheduledResponse>({ reminders: [], schedules: [], timers: [] });
+  // Milestone BD — sidebar status surfaces (sessions/activity/scheduled) and
+  // their drawers live in the shared shell hook so Settings renders them too.
+  const {
+    sessions, refreshSessions,
+    activityOpen, activityState, setActivityState, openActivity, closeActivity, refreshActivity, handleDismissActivity,
+    scheduledOpen, scheduledState, openScheduled, closeScheduled, refreshScheduled,
+    handleCancelReminder, handleToggleSchedule, handleDeleteSchedule, enableNotifications,
+  } = useShellSurfaces(token);
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -172,12 +164,6 @@ export default function ChatPage() {
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const slashFetchedRef = useRef(false);
-
-  useEffect(() => {
-    if (timers.length === 0) return;
-    const interval = setInterval(() => setTimerTick((t) => t + 1), 1000);
-    return () => clearInterval(interval);
-  }, [timers.length]);
 
   const attachedImagePreviewUrl = useMemo(
     () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
@@ -213,50 +199,6 @@ export default function ChatPage() {
     textarea.style.overflowY = textarea.scrollHeight > 144 ? "auto" : "hidden";
   }, [input]);
 
-  const refreshActivity = useCallback(async () => {
-    if (!token) return;
-    try { setActivityState(await getActivity(token)); }
-    catch { toast("Failed to refresh activity", "error"); }
-  }, [token, toast]);
-
-  const closeActivity = useCallback(() => setActivityOpen(false), []);
-  const openActivity = useCallback(async () => {
-    setActivityOpen(true);
-    if (!token) return;
-    try {
-      const latest = await getActivity(token);
-      setActivityState(latest);
-      await readAllActivity(token);
-      setActivityState((state) => ({
-        ...state, unread_count: 0,
-        items: state.items.map((item) => ({ ...item, read_at: item.read_at ?? new Date().toISOString() })),
-      }));
-    } catch { toast("Failed to open activity", "error"); }
-  }, [token, toast]);
-
-  const handleDismissActivity = useCallback(async (id: number) => {
-    if (!token) return;
-    try {
-      await dismissActivity(id, token);
-      setActivityState((state) => ({ ...state, items: state.items.filter((item) => item.id !== id) }));
-    } catch { toast("Failed to dismiss activity", "error"); }
-  }, [token, toast]);
-
-  const refreshScheduled = useCallback(async () => {
-    if (!token) return;
-    try { setScheduledState(await getScheduled(token)); }
-    catch { toast("Failed to refresh scheduled", "error"); }
-  }, [token, toast]);
-
-  // Milestone BA — the sidebar Recent list. Refreshed after each completed
-  // turn (a first exchange may have just auto-titled the session) — silent on
-  // failure, it's a nicety not a signal.
-  const refreshSessions = useCallback(async () => {
-    if (!token) return;
-    try { setSessions(await getSessions(token)); }
-    catch { /* list keeps its last state */ }
-  }, [token]);
-
   useEffect(() => {
     if (sessionId) localStorage.setItem("session", sessionId);
   }, [sessionId]);
@@ -285,46 +227,6 @@ export default function ChatPage() {
     setMessages([]);
   }, [loading]);
 
-  const closeScheduled = useCallback(() => setScheduledOpen(false), []);
-  const openScheduled = useCallback(async () => {
-    setScheduledOpen(true);
-    await refreshScheduled();
-  }, [refreshScheduled]);
-
-  const handleCancelReminder = useCallback(async (id: number) => {
-    if (!token) return;
-    try {
-      await cancelReminder(id, token);
-      setScheduledState((state) => ({ ...state, reminders: state.reminders.filter((r) => r.id !== id) }));
-      toast("Reminder cancelled", "success");
-    } catch { toast("Failed to cancel reminder", "error"); }
-  }, [token, toast]);
-
-  const handleToggleSchedule = useCallback(async (id: number, enabled: boolean) => {
-    if (!token) return;
-    try {
-      await updateSchedule(id, enabled, token);
-      setScheduledState((state) => ({ ...state, schedules: state.schedules.map((s) => s.id === id ? { ...s, enabled } : s) }));
-    } catch { toast("Failed to update schedule", "error"); }
-  }, [token, toast]);
-
-  const handleDeleteSchedule = useCallback(async (id: number) => {
-    if (!token) return;
-    try {
-      await deleteSchedule(id, token);
-      setScheduledState((state) => ({ ...state, schedules: state.schedules.filter((s) => s.id !== id) }));
-      toast("Recurring task deleted", "success");
-    } catch { toast("Failed to delete schedule", "error"); }
-  }, [token, toast]);
-
-  const enableNotifications = useCallback(async () => {
-    if (typeof Notification === "undefined") { toast("Desktop notifications are not supported here", "error"); return; }
-    try {
-      const permission = await Notification.requestPermission();
-      toast(permission === "granted" ? "Desktop notifications enabled" : "Desktop notifications were not enabled", permission === "granted" ? "success" : "info");
-    } catch { toast("Could not enable desktop notifications", "error"); }
-  }, [toast]);
-
   useEffect(() => {
     const t = localStorage.getItem("token");
     if (!t) { router.replace("/login"); return; }
@@ -340,13 +242,6 @@ export default function ChatPage() {
     getHealth().then((h) => setUpdate(h.update ?? null)).catch(() => {});
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
-
-  useEffect(() => {
-    if (!token) return;
-    getActivity(token).then(setActivityState).catch(() => toast("Failed to refresh activity", "error"));
-    getScheduled(token).then(setScheduledState).catch(() => {});
-    void refreshSessions();
-  }, [token, toast, refreshSessions]);
 
   // Hydrate the transcript from server-side history so navigating to Settings
   // (or a refresh) doesn't blank the chat. Ref-guarded against StrictMode's
@@ -539,7 +434,7 @@ export default function ChatPage() {
       deviceWsRef.current = null;
       ws?.close();
     };
-  }, [token, refreshActivity, refreshScheduled, toast]);
+  }, [token, refreshActivity, refreshScheduled, setActivityState, toast]);
 
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);
@@ -1053,6 +948,7 @@ export default function ChatPage() {
 
   return (
     <div className="app-viewport flex bg-app-bg text-zinc-100">
+      <a href="#main" className="skip-link">Skip to main content</a>
       <Sidebar
         connected={connected}
         timers={timers}
@@ -1094,7 +990,7 @@ export default function ChatPage() {
         onToggleSchedule={handleToggleSchedule}
         onDeleteSchedule={handleDeleteSchedule}
       />
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col">
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (
@@ -1398,59 +1294,13 @@ export default function ChatPage() {
       </div>
 
       {/* "What can Jarvis do?" panel — capability discovery for new users */}
-      {showHelp && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setShowHelp(false)}
-        >
-          <div
-            className="surface-card max-h-[80vh] w-full max-w-lg space-y-4 overflow-y-auto p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-medium text-zinc-100">What Jarvis can do</h2>
-              <button
-                onClick={() => setShowHelp(false)}
-                aria-label="Close"
-                className="text-zinc-500 transition-colors hover:text-zinc-200"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-zinc-500">Tap an example to try it — or just talk to Jarvis naturally.</p>
-            <div className="space-y-3">
-              {HELP_CATEGORIES.map((cat) => (
-                <div key={cat.title} className="space-y-1.5">
-                  <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    {cat.title}
-                    {cat.configured && setupStatus !== null && !cat.configured(setupStatus) && (
-                      <Link href="/settings" className="ml-2 normal-case text-amber-400/80 hover:text-amber-300 underline">
-                        · needs setup
-                      </Link>
-                    )}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {cat.examples.map((ex) => (
-                      <button
-                        key={ex}
-                        onClick={() => { setShowHelp(false); sendUserMessage(ex); }}
-                        disabled={loading || !!pendingApproval}
-                        className="rounded-lg border border-line bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-40"
-                      >
-                        {ex}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="text-[10px] leading-relaxed text-zinc-600">
-              Also: voice (say “hey jarvis” once voice is set up), image questions (attach a photo), and more in Settings.
-              For anything that changes your computer or sends something, Jarvis asks for your approval first.
-            </p>
-          </div>
-        </div>
-      )}
+      <HelpModal
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        setupStatus={setupStatus}
+        busy={loading || !!pendingApproval}
+        onTry={(ex) => sendUserMessage(ex)}
+      />
       </main>
     </div>
   );

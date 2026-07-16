@@ -3,6 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Sidebar from "@/app/components/Sidebar";
+import ActivityCenter from "@/app/components/ActivityCenter";
+import ScheduledCenter from "@/app/components/ScheduledCenter";
+import HelpModal from "@/app/components/HelpModal";
+import { useShellSurfaces } from "@/app/components/useShellSurfaces";
 import { useToast } from "@/app/components/ToastProvider";
 import {
   connectSpotify,
@@ -336,6 +341,15 @@ export default function SettingsPage() {
   const [openNote, setOpenNote] = useState<{ title: string; body: string } | null>(null);
   const [openContact, setOpenContact] = useState<MemoryContact | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
+  // Milestone BD — Settings renders the real app shell instead of a
+  // standalone page: the shared sidebar surfaces plus the help modal.
+  const shell = useShellSurfaces(token);
+  const [helpOpen, setHelpOpen] = useState(false);
+  // The active thread, for Recent highlighting. (Guarded: the static export
+  // prerenders this component once at build time, without localStorage.)
+  const [activeSessionId] = useState(() =>
+    typeof window === "undefined" ? "main" : localStorage.getItem("session") ?? "main"
+  );
 
   async function handleCopyDiagnostics() {
     if (!token) return;
@@ -890,8 +904,47 @@ export default function SettingsPage() {
   if (!token) return null;
 
   return (
-    <main className="min-h-screen text-zinc-100">
-      <div className="mx-auto max-w-3xl px-4 py-6 pb-28 space-y-4">
+    <div className="app-viewport flex bg-app-bg text-zinc-100">
+      <a href="#main" className="skip-link">Skip to main content</a>
+      <Sidebar
+        connected={health !== null}
+        timers={shell.scheduledState.timers.map((t) => ({ id: t.id, label: t.label, endsAt: t.ends_at }))}
+        queuedMsgs={[]}
+        sessions={shell.sessions}
+        activeSessionId={activeSessionId}
+        onSelectSession={(id) => { localStorage.setItem("session", id); router.push("/"); }}
+        onNewChat={() => { localStorage.setItem("session", crypto.randomUUID()); router.push("/"); }}
+        unreadActivity={shell.activityState.unread_count}
+        runningTasks={shell.activityState.running_tasks.length}
+        scheduledCount={shell.scheduledState.reminders.length + shell.scheduledState.schedules.length + shell.scheduledState.timers.length}
+        onHelp={() => setHelpOpen(true)}
+        onActivity={shell.openActivity}
+        onScheduled={shell.openScheduled}
+        onReclaimQueued={() => {}}
+        onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+      />
+      <ActivityCenter
+        open={shell.activityOpen}
+        items={shell.activityState.items}
+        runningTasks={shell.activityState.running_tasks}
+        currentStatus="Idle"
+        onClose={shell.closeActivity}
+        onDismiss={shell.handleDismissActivity}
+        onEnableNotifications={shell.enableNotifications}
+      />
+      <ScheduledCenter
+        open={shell.scheduledOpen}
+        reminders={shell.scheduledState.reminders}
+        schedules={shell.scheduledState.schedules}
+        timers={shell.scheduledState.timers}
+        onClose={shell.closeScheduled}
+        onCancelReminder={shell.handleCancelReminder}
+        onToggleSchedule={shell.handleToggleSchedule}
+        onDeleteSchedule={shell.handleDeleteSchedule}
+      />
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} setupStatus={status} />
+    <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto text-zinc-100">
+      <div className="mx-auto max-w-3xl px-4 pb-28 pt-16 sm:pt-6 space-y-4">
         <header className="surface-card flex items-center justify-between px-4 py-3">
           <span className="text-base tracking-widest text-zinc-200">
             JARVIS <span className="text-zinc-500">// SETTINGS</span>
@@ -1708,7 +1761,7 @@ export default function SettingsPage() {
       </div>
 
       {pendingCount > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-zinc-950/95 backdrop-blur">
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-zinc-950/95 backdrop-blur sm:left-[240px]">
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
             <span className="text-xs text-zinc-300">
               {pendingCount} unsaved change{pendingCount > 1 ? "s" : ""}
@@ -1728,5 +1781,6 @@ export default function SettingsPage() {
         </div>
       )}
     </main>
+    </div>
   );
 }

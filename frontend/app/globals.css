@@ -55,6 +55,32 @@ body {
 }
 .context-strip::-webkit-scrollbar { display: none; }
 
+/* Milestone BD — keyboard accessibility. Skip link is the first tab stop on
+   the shell pages; hidden offscreen until focused. */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 0.75rem;
+  z-index: 60;
+  padding: 0.6rem 1rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.skip-link:focus { top: 0.75rem; }
+
+/* Visible keyboard focus everywhere; mouse clicks stay outline-free. */
+:focus-visible {
+  outline: 2px solid rgba(34, 211, 238, 0.7);
+  outline-offset: 2px;
+}
+/* These have their own focus treatment (border/ring) or are non-interactive
+   skip-link targets. */
+.field-calm:focus-visible { outline: none; }
+main:focus-visible { outline: none; }
+
 .message-markdown > :first-child { margin-top: 0; }
 .message-markdown > :last-child { margin-bottom: 0; }
 .message-markdown p { margin: 0.55rem 0; }

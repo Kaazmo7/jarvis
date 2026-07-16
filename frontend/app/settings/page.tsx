@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Sidebar from "@/app/components/Sidebar";
@@ -276,6 +276,18 @@ const TABS: { id: string; label: string; sections: string[] }[] = [
   { id: "system", label: "System", sections: ["Backups", "Advanced"] },
 ];
 
+const TAB_IDS = new Set(TABS.map((tab) => tab.id));
+
+function tabFromUrl(): string {
+  if (typeof window === "undefined") return "ai";
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return requested && TAB_IDS.has(requested) ? requested : "ai";
+}
+
+function sectionId(title: string): string {
+  return `settings-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+}
+
 const INPUT_CLASS =
   "field-calm w-full px-3 py-2 text-sm";
 
@@ -303,7 +315,8 @@ export default function SettingsPage() {
   const [config, setConfig] = useState<Record<string, SetupField> | null>(null);
   const [jobs, setJobs] = useState<Record<string, InstallJob>>({});
   const [edited, setEdited] = useState<Record<string, string | boolean>>({});
-  const [activeTab, setActiveTab] = useState("ai");
+  const [activeTab, setActiveTab] = useState(tabFromUrl);
+  const [settingsQuery, setSettingsQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [restartFields, setRestartFields] = useState<string[]>([]);
@@ -355,6 +368,8 @@ export default function SettingsPage() {
     typeof window === "undefined" ? "main" : localStorage.getItem("session") ?? "main"
   );
 
+  const allowNavigation = useRef(false);
+
   async function handleCopyDiagnostics() {
     if (!token) return;
     try {
@@ -401,6 +416,60 @@ export default function SettingsPage() {
     getHealth().then(setHealth).catch(() => {});
     getMemoryOverview(token).then(setMemoryData).catch(() => {});
   }, [token]);
+
+  // BF: keep the category in the URL so links, refresh, and browser history
+  // restore the same part of Settings.
+  useEffect(() => {
+    const syncTab = () => {
+      if (window.location.pathname === "/settings") setActiveTab(tabFromUrl());
+    };
+    window.addEventListener("popstate", syncTab);
+    return () => window.removeEventListener("popstate", syncTab);
+  }, []);
+
+  const pendingCount = Object.keys(edited).length;
+
+  useEffect(() => {
+    if (pendingCount === 0) return;
+    const message = "You have unsaved settings. Leave without saving them?";
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = message;
+    };
+    const guardLink = (event: MouseEvent) => {
+      if (allowNavigation.current || event.defaultPrevented || event.button !== 0) return;
+      const link = (event.target as Element | null)?.closest("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank") return;
+      const destination = new URL(link.href, window.location.href);
+      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
+      if (!window.confirm(message)) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else {
+        allowNavigation.current = true;
+      }
+    };
+    // No popstate guard: the App Router consumes cross-page popstate before
+    // page-level listeners run, so back-button leaves can't be intercepted.
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", guardLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("click", guardLink, true);
+    };
+  }, [pendingCount]);
+
+  function selectTab(id: string, targetSection?: string) {
+    setActiveTab(id);
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", id);
+    window.history.pushState(null, "", `/settings?${params.toString()}`);
+    if (targetSection) {
+      window.setTimeout(() => {
+        document.getElementById(sectionId(targetSection))?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 0);
+    }
+  }
 
   // Poll install jobs every 2s only while one is running.
   const anyRunning = Object.values(jobs).some((j) => j.status === "running");
@@ -829,17 +898,15 @@ export default function SettingsPage() {
     const provider = String(edited.llm_provider ?? config?.llm_provider?.value ?? "claude");
     const fields = section.fields.filter((f) => !f.providers || f.providers.includes(provider));
     return (
-      <section key={section.title} className="surface-card p-5 space-y-3">
+      <section id={sectionId(section.title)} key={section.title} className="surface-card scroll-mt-4 p-5 space-y-3">
         <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// {section.title}</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map((f) => {
             const cfg = config?.[f.name];
-            const restart = cfg?.restart_required;
             return (
               <label key={f.name} className="block space-y-1">
                 <span className="text-[10px] text-zinc-500 uppercase tracking-wider">
                   {f.label}
-                  {restart && <span className="text-amber-400/80"> · restart</span>}
                 </span>
                 {f.kind === "select" ? (
                   <select
@@ -903,7 +970,28 @@ export default function SettingsPage() {
   const sectionEls = (id: string) =>
     (TABS.find((t) => t.id === id)?.sections ?? []).map((title) => renderConfigSection(SECTION_MAP[title]));
 
-  const pendingCount = Object.keys(edited).length;
+  const searchResults = useMemo(() => {
+    const query = settingsQuery.trim().toLowerCase();
+    if (!query) return [];
+    return TABS.flatMap((tab) => {
+      const sections = tab.sections.map((title) => {
+        const section = SECTION_MAP[title];
+        return {
+          tab: tab.id,
+          tabLabel: tab.label,
+          title,
+          haystack: `${tab.label} ${title} ${section.fields.map((item) => `${item.label} ${item.name}`).join(" ")}`.toLowerCase(),
+        };
+      });
+      return [
+        { tab: tab.id, tabLabel: tab.label, title: `${tab.label} overview`, haystack: `${tab.label} ${tab.id}`.toLowerCase() },
+        ...sections,
+      ];
+    }).filter((result) => result.haystack.includes(query)).slice(0, 8);
+  }, [settingsQuery]);
+
+  const pendingRestartFields = Object.keys(edited).filter((name) => config?.[name]?.restart_required);
+  const restartSummaryFields = [...new Set([...restartFields, ...pendingRestartFields])];
 
   if (!token) return null;
 
@@ -981,10 +1069,10 @@ export default function SettingsPage() {
           </Link>
         </header>
 
-        {restartFields.length > 0 && (
+        {restartSummaryFields.length > 0 && (
           <div className="rounded-xl border border-amber-700/40 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">
             <span className="uppercase tracking-[0.2em] ">Restart required</span>
-            <span className="text-amber-200/80"> — quit Jarvis from its tray icon and open it again for these to take effect: {restartFields.join(", ")}</span>
+            <span className="text-amber-200/80"> — {pendingRestartFields.length > 0 ? "save these changes, then " : ""}quit Jarvis from its tray icon and open it again for these to take effect: {restartSummaryFields.join(", ")}</span>
           </div>
         )}
 
@@ -994,11 +1082,38 @@ export default function SettingsPage() {
           </div>
         )}
 
-        <nav className="surface-card flex flex-wrap gap-1 p-1.5">
+        <section className="surface-card p-3 space-y-2">
+          <label className="block">
+            <span className="sr-only">Search settings</span>
+            <input
+              type="search"
+              value={settingsQuery}
+              onChange={(event) => setSettingsQuery(event.target.value)}
+              placeholder="Search settings..."
+              className={INPUT_CLASS}
+            />
+          </label>
+          {settingsQuery.trim() && (
+            <div className="grid gap-1 sm:grid-cols-2" role="list" aria-label="Settings search results">
+              {searchResults.length > 0 ? searchResults.map((result) => (
+                <button
+                  key={`${result.tab}-${result.title}`}
+                  onClick={() => selectTab(result.tab, SECTION_MAP[result.title] ? result.title : undefined)}
+                  className="rounded-lg border border-line px-3 py-2 text-left text-xs text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+                >
+                  <span className="block text-zinc-100">{result.title}</span>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-600">{result.tabLabel}</span>
+                </button>
+              )) : <p className="px-2 py-1 text-xs text-zinc-500">No matching settings.</p>}
+            </div>
+          )}
+        </section>
+
+        <nav className="surface-card flex flex-wrap gap-1 p-1.5" aria-label="Settings categories">
           {TABS.map((t) => (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => selectTab(t.id)}
               className={`px-3 py-2 text-[11px] uppercase tracking-[0.2em] rounded-lg transition-colors cursor-pointer ${
                 activeTab === t.id
                   ? "border border-zinc-100 bg-zinc-100 text-zinc-900"
@@ -1009,6 +1124,27 @@ export default function SettingsPage() {
             </button>
           ))}
         </nav>
+
+        {activeTab === "integrations" && status && (
+          <section className="surface-card p-5 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Optional setup checklist</h2>
+                <p className="mt-2 text-xs text-zinc-400">Add only what is useful. Leave and resume this checklist at any time.</p>
+              </div>
+              <Link href="/setup?step=2" className={BUTTON_CLASS}>Guided setup</Link>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Pill ok={status.email.configured} label="Email" />
+              <Pill ok={status.github.configured} label="GitHub" />
+              <Pill ok={status.spotify.connected} label="Spotify" />
+              <Pill ok={status.telegram.paired} label="Telegram" />
+              <Pill ok={status.voice.kokoro || status.voice.piper} label="Voice" />
+              <Pill ok={status.voice.wakeword} label="Wake word" />
+              <Pill ok={status.playwright.chromium} label="Browser" />
+            </div>
+          </section>
+        )}
 
         {/* Config sections for the active tab. System renders its config lower,
             after its diagnostics panels. */}

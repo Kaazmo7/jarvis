@@ -22,7 +22,8 @@ import {
   type TestResult,
 } from "@/lib/api";
 
-const STEPS = ["Security", "Brain", "Email", "GitHub", "Spotify", "Telegram", "Voice & models"];
+const STEPS = ["Secure account", "Choose & test brain", "Email", "GitHub", "Spotify", "Telegram", "Voice & components"];
+const OPTIONAL_STEP = 2;
 
 const CLAUDE_MODELS = [
   "claude-sonnet-4-6",
@@ -72,7 +73,11 @@ export default function SetupWizard() {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [config, setConfig] = useState<Record<string, SetupField> | null>(null);
   const [jobs, setJobs] = useState<Record<string, InstallJob>>({});
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(() => {
+    if (typeof window === "undefined") return 0;
+    const requested = Number(new URLSearchParams(window.location.search).get("step"));
+    return Number.isInteger(requested) && requested >= 0 && requested < STEPS.length ? requested : 0;
+  });
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -80,9 +85,6 @@ export default function SetupWizard() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
-  // Brain is the one skippable step Jarvis can't function without — warn once
-  // before letting the skip through.
-  const [brainSkipWarned, setBrainSkipWarned] = useState(false);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -99,6 +101,19 @@ export default function SetupWizard() {
     getSetupConfig(token).then(setConfig).catch(() => {});
     getInstallStatus(token).then((j) => setJobs((prev) => ({ ...j, ...prev }))).catch(() => {});
   }, [token]);
+
+  // Deep links resume optional setup, but never bypass either required outcome.
+  useEffect(() => {
+    if (!status) return;
+    const brainReady = status.llm.provider === "ollama"
+      ? status.ollama.reachable && status.ollama.chat_model_pulled
+      : status.llm.credentials;
+    const requiredStep = status.needs_onboarding ? 0 : !brainReady && step >= OPTIONAL_STEP ? 1 : null;
+    if (requiredStep !== null && requiredStep !== step) {
+      setStep(requiredStep);
+      window.history.replaceState(null, "", `/setup?step=${requiredStep}`);
+    }
+  }, [status, step]);
 
   // Voice step: load audio devices when the user reaches it.
   useEffect(() => {
@@ -124,22 +139,6 @@ export default function SetupWizard() {
     return () => clearInterval(timer);
   }, [token, anyRunning]);
 
-  function skipBrain() {
-    const configured = status
-      ? status.llm.provider === "ollama"
-        ? status.ollama.reachable && status.ollama.chat_model_pulled
-        : status.llm.credentials
-      : false;
-    if (!configured && !brainSkipWarned) {
-      setBrainSkipWarned(true);
-      setNote(
-        "Without a brain, Jarvis can't answer anything. You can add one later in Settings → AI — or press skip again to continue."
-      );
-      return;
-    }
-    next();
-  }
-
   function next() {
     setNote("");
     if (step >= STEPS.length - 1) {
@@ -147,8 +146,14 @@ export default function SetupWizard() {
       // thing a brand-new user sees after setup is Jarvis actually working.
       router.replace("/?welcome=1");
     } else {
-      setStep(step + 1);
+      chooseStep(step + 1);
     }
+  }
+
+  function chooseStep(nextStep: number) {
+    setNote("");
+    setStep(nextStep);
+    window.history.replaceState(null, "", `/setup?step=${nextStep}`);
   }
 
   function field(name: string, label: string, kind: "text" | "password" = "text") {
@@ -227,6 +232,7 @@ export default function SetupWizard() {
     try {
       const result = await testIntegration(name, token);
       setTests((prev) => ({ ...prev, [name]: result }));
+      if (name === "llm" && result.ok) next();
     } catch (e) {
       setTests((prev) => ({
         ...prev,
@@ -270,6 +276,9 @@ export default function SetupWizard() {
       const fresh = await login(username, newPassword);
       localStorage.setItem("token", fresh);
       setToken(fresh);
+      // Refresh status before advancing — the deep-link guard would otherwise
+      // see the stale needs_onboarding and force the wizard back to this step.
+      setStatus(await getSetupStatus(fresh));
       next();
     } catch {
       setNote("Failed to update credentials.");
@@ -370,23 +379,38 @@ export default function SetupWizard() {
           <p className="text-zinc-500 text-xs mt-1 tracking-[0.3em] uppercase">first-run setup</p>
         </div>
 
-        {/* Stepper */}
-        <div className="flex items-center justify-center gap-2">
-          {STEPS.map((label, i) => (
-            <div key={label} className="flex items-center gap-2">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  i < step ? "bg-accent" : i === step ? "bg-accent voice-dot-awake" : "bg-zinc-700"
-                }`}
-                title={label}
-              />
-            </div>
-          ))}
+        <div className="grid grid-cols-3 gap-2" aria-label="Setup progress">
+          {["1. Secure account", "2. Test a brain", "3. Optional extras"].map((label, i) => {
+            const stage = step < OPTIONAL_STEP ? step : OPTIONAL_STEP;
+            return (
+              <div key={label} className={`rounded-lg border px-2 py-2 text-center text-[10px] uppercase tracking-wider ${i === stage ? "border-zinc-300 text-zinc-100" : i < stage ? "border-zinc-700 text-zinc-400" : "border-line text-zinc-600"}`}>
+                {label}
+              </div>
+            );
+          })}
         </div>
         <p className="text-center text-[10px] text-zinc-500 uppercase tracking-[0.25em]">
-          Step {step + 1} of {STEPS.length} — {STEPS[step]}
+          {step < OPTIONAL_STEP ? `Required outcome ${step + 1} of 2 — ${STEPS[step]}` : `Optional checklist — ${STEPS[step]}`}
         </p>
 
+        {step >= OPTIONAL_STEP && (
+          <div className="surface-card p-2 space-y-2">
+            <div className="flex flex-wrap gap-1" aria-label="Optional setup items">
+              {STEPS.slice(OPTIONAL_STEP).map((label, index) => {
+                const itemStep = index + OPTIONAL_STEP;
+                return (
+                  <button key={label} onClick={() => chooseStep(itemStep)} className={`rounded-lg px-2.5 py-2 text-[10px] uppercase tracking-wider ${step === itemStep ? "bg-zinc-100 text-zinc-900" : "text-zinc-500 hover:text-zinc-200"}`}>
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between gap-3 px-1">
+              <p className="text-[10px] text-zinc-500">These are optional. Configure only what you want.</p>
+              <button onClick={() => router.replace("/?welcome=1")} className={SKIP_CLASS}>finish for now</button>
+            </div>
+          </div>
+        )}
         <div className="surface-card p-5 space-y-4">
           {note && <p className="text-xs text-amber-300 ">{note}</p>}
 
@@ -553,33 +577,19 @@ export default function SetupWizard() {
               )}
               {testBadge("llm")}
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() =>
-                      handleTest("llm", [
-                        "llm_provider", "anthropic_api_key", "anthropic_model",
-                        "openai_api_key", "google_api_key", "ollama_base_url", "ollama_model",
-                      ])
-                    }
-                    disabled={tests.llm === "running"}
-                    className={BUTTON_CLASS}
-                  >
-                    {tests.llm === "running" ? "Testing..." : "Save & test brain"}
-                  </button>
-                  <button
-                    onClick={() =>
-                      saveAndContinue([
-                        "llm_provider", "anthropic_api_key", "anthropic_model",
-                        "openai_api_key", "google_api_key", "ollama_base_url", "ollama_model",
-                      ])
-                    }
-                    disabled={busy}
-                    className={BUTTON_CLASS}
-                  >
-                    {busy ? "Saving..." : "Continue"}
-                  </button>
-                </div>
-                <button onClick={skipBrain} className={SKIP_CLASS}>skip</button>
+                <button
+                  onClick={() =>
+                    handleTest("llm", [
+                      "llm_provider", "anthropic_api_key", "anthropic_model",
+                      "openai_api_key", "google_api_key", "ollama_base_url", "ollama_model",
+                    ])
+                  }
+                  disabled={tests.llm === "running"}
+                  className={BUTTON_CLASS}
+                >
+                  {tests.llm === "running" ? "Testing..." : "Save, test & continue"}
+                </button>
+                <span className="text-[10px] text-zinc-500">A working brain is required.</span>
               </div>
             </>
           )}
@@ -821,7 +831,7 @@ export default function SetupWizard() {
         </div>
 
         <p className="text-center text-[10px] text-zinc-600 uppercase tracking-wider">
-          Everything here can be changed later in Settings.
+          Required setup stays short. Resume optional extras later in Settings → Integrations.
         </p>
       </div>
     </main>

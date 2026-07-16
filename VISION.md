@@ -2066,6 +2066,42 @@ deletes its history transactionally, while `main` remains permanent and can be
 renamed but not deleted. Search is server-backed rather than limited to the
 latest 20 rows. No folders, sharing, multi-user ownership, or semantic index.
 
+**Design (2026-07-16):** thin backend additions, sidebar-local UI.
+
+1. Backend — `memory.delete_session(id)` removes the session's conversations,
+   summary row, and sessions row in one commit (aiosqlite's implicit
+   transaction); `memory.search_sessions(q, limit=50)` LIKE-matches (escaped,
+   case-insensitive) over session titles **and** message content across the
+   whole table, newest first. Routes: `PATCH /sessions/{id}` renames (title
+   stripped, non-empty, capped at 100 chars; 404 unknown; `main` renameable),
+   `DELETE /sessions/{id}` deletes (400 for `main` — permanent; 404 unknown),
+   and `GET /sessions` gains an optional `q=` that switches to search. Tests
+   extend `test_sessions.py`, including "search finds a session outside the
+   Recent top-20".
+2. `lib/sessions.ts` — pure `groupSessions(sessions, now)` → Today / Previous
+   7 days / Older buckets by local calendar day (SQLite UTC timestamps parsed
+   with the existing `replace(" ","T")+"Z"` idiom), empty groups dropped;
+   vitest-tested.
+3. ToastProvider — optional action button (`toast(msg, kind, action?)`);
+   toasts with an action stay 6s instead of 4s. Used for delete undo.
+4. `useShellSurfaces(token, onSessionDeleted?)` — `handleRenameSession`
+   (optimistic list update + PATCH, error toast reverts via refresh) and
+   `handleDeleteSession` (optimistic removal + "Conversation deleted" undo
+   toast; the DELETE fires only after the 6s window, undo restores via
+   refresh; `onSessionDeleted` fires immediately so the chat page can leave a
+   just-deleted active thread — chat starts a new session, Settings clears the
+   `session` localStorage key). `searchSessions(q)` passthrough with token.
+5. Sidebar — search input above Recent (300ms debounce; non-empty query shows
+   flat server results, clearing restores the grouped list); grouped section
+   headers from `groupSessions`; per-row rename (pencil → inline input,
+   Enter/Escape) and delete (trash → small Overlay confirm dialog) controls,
+   hover/focus-revealed on desktop and always visible on mobile; no delete
+   control on `main`. Both pages (chat, Settings) wire the new props.
+
+Deliberately not included: folders/pinning, bulk actions, semantic search,
+soft-delete on the server. Gate: backend pytest, `tsc --noEmit`, vitest,
+production build, plus a live check of rename/delete/undo/search/grouping.
+
 ### BF — Settings and onboarding simplification
 
 Make the 1,700-line settings surface easier to navigate: URL-backed tabs,

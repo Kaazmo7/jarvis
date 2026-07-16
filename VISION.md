@@ -2057,7 +2057,18 @@ Verify keyboard-only navigation and desktop/mobile route transitions.
    44px touch minimums on the sidebar/help-modal/drawer controls (Recent and
    queued rows 44px on mobile only, keeping desktop density).
 
-### BE — Conversation management
+### BE — Conversation management — DONE (2026-07-16)
+
+Delivered in commits `de4a72e` (backend), `2def7cc` (frontend), and `5e10d00`
+(dialog stacking fix). Backend pytest 454 (15 new), vitest 41 (6 new),
+`tsc --noEmit`, lint on touched files (only the pre-existing timers finding),
+and the production build all green. A 25-point headless Playwright pass on a
+temporary localhost server verified grouping, search, rename (commit +
+Escape cancel), delete confirm, undo (both paths, server-side verified),
+main's missing delete control, active-session deletion, and the mobile
+drawer flow — it also caught the dialog-stacking bug before ship. An
+interactive visual smoke on a real phone/desktop browser remains for the
+user.
 
 Turn Recent into a manageable library: rename, delete with confirmation/undo,
 search, and Today/Previous 7 days/Older grouping. Add authenticated session

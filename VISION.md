@@ -2017,6 +2017,32 @@ Escape, return focus, body scroll lock, and 44px touch targets. Add skip-to-main
 and visible keyboard focus treatment. No settings behavior or backend changes.
 Verify keyboard-only navigation and desktop/mobile route transitions.
 
+**Design (2026-07-16):** frontend-only, five pieces.
+
+1. `lib/overlay.ts` — pure `trapTabTarget` + `FOCUSABLE_SELECTOR` (the Tab-wrap
+   logic currently duplicated in both drawers), vitest-tested.
+2. `components/Overlay.tsx` — the shared primitive: backdrop, named
+   `role="dialog"` panel, initial focus, trap, Escape (stopPropagation so the
+   chat page's global Esc stream-interrupt never fires underneath — slash-menu
+   precedence rule), focus return, body scroll lock. Visuals via class props.
+   ActivityCenter, ScheduledCenter, the mobile sidebar drawer, and the help
+   modal all render through it.
+3. `components/HelpModal.tsx` — help panel extracted from `page.tsx` onto
+   Overlay; chat passes `onTry` (tap-to-try), Settings omits it and the
+   examples render as text.
+4. `components/useShellSurfaces.ts` — sessions/activity/scheduled state and
+   handlers moved verbatim out of `page.tsx` so Settings renders the same
+   sidebar and drawers; the chat socket keeps feeding the returned setters.
+   Settings wraps its existing content in the `app-viewport` shell (main
+   column becomes the scroll container; Recent-click/New-chat write the
+   `session` localStorage key and navigate to `/`; the unsaved-changes bar
+   offsets by the sidebar width on ≥sm). Sidebar active styling comes from
+   `usePathname` (today Chat is hardcoded active), and the 1 Hz timer tick
+   moves into Sidebar.
+5. Skip-to-main links (`id="main"`), a global `:focus-visible` outline, and
+   44px touch minimums on the sidebar/help-modal/drawer controls (Recent and
+   queued rows 44px on mobile only, keeping desktop density).
+
 ### BE — Conversation management
 
 Turn Recent into a manageable library: rename, delete with confirmation/undo,

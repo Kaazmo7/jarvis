@@ -120,19 +120,19 @@ export type StreamEvent =
   | { type: "done"; session_id: string; tools_used: string[]; images?: string[] }
   | { type: "error"; message: string; session_id: string };
 
-export async function* streamMessage(
-  message: string,
-  sessionId: string | null,
+async function* streamEvents(
+  path: string,
+  payload: object,
   token: string,
   signal?: AbortSignal
 ): AsyncGenerator<StreamEvent> {
-  const res = await fetch(`${apiBase()}/chat/stream`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ message, session_id: sessionId }),
+    body: JSON.stringify(payload),
     signal,
   });
   handleUnauthorized(res);
@@ -162,10 +162,60 @@ export async function* streamMessage(
   }
 }
 
+export function streamMessage(
+  message: string,
+  sessionId: string | null,
+  token: string,
+  signal?: AbortSignal
+): AsyncGenerator<StreamEvent> {
+  return streamEvents("/chat/stream", { message, session_id: sessionId }, token, signal);
+}
+
+// Milestone BG — regenerate a reply as a sibling branch. messageId may be the
+// assistant message to redo or its user message; the original reply survives.
+export function streamRetry(messageId: number, token: string, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+  return streamEvents("/chat/retry", { message_id: messageId }, token, signal);
+}
+
+// Milestone BG — edit-and-resend: the new text forks the conversation at the
+// edited user message; the original message and its replies survive as a branch.
+export function streamEdit(
+  messageId: number,
+  message: string,
+  token: string,
+  signal?: AbortSignal
+): AsyncGenerator<StreamEvent> {
+  return streamEvents("/chat/edit", { message_id: messageId, message }, token, signal);
+}
+
+// Milestone BG — switch the transcript to the branch containing messageId and
+// get back the new active path.
+export async function switchBranch(
+  messageId: number,
+  token: string
+): Promise<{ session_id: string; messages: HistoryMessage[] }> {
+  const res = await fetch(`${apiBase()}/chat/branch`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ message_id: messageId }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Branch switch failed");
+  return res.json();
+}
+
 // Recent turns of one session, persisted server-side — the chat page hydrates
 // its transcript from this on load (so navigation/refresh doesn't blank the
-// conversation) and on click-to-resume (Milestone BA).
-export type HistoryMessage = { role: "user" | "assistant"; content: string; created_at: string };
+// conversation) and on click-to-resume (Milestone BA). Milestone BG adds id and
+// siblings (every message id sharing this one's parent, self included) so the
+// UI can offer retry/edit/branch controls.
+export type HistoryMessage = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+  siblings: number[];
+};
 
 export async function getChatHistory(token: string, limit = 50, sessionId?: string | null): Promise<HistoryMessage[]> {
   const params = new URLSearchParams({ limit: String(limit) });

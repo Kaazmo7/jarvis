@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, JarvisEvent, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
+import { annotateFromServer, hasImageMarker, parseInterrupted, siblingNav } from "@/lib/messages";
 import { firstImage, shouldSubmitComposer } from "@/lib/composer";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
@@ -36,7 +37,32 @@ const SUGGESTIONS = [
   "Search the web for today's news",
 ];
 
-type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
+// Milestone BG — id/siblings arrive from server history (annotateFromServer
+// pairs them onto streamed bubbles after a turn settles) and unlock the
+// retry/edit/branch controls; interrupted marks a reply the user stopped.
+type Message = {
+  role: "user" | "jarvis";
+  text: string;
+  time: number;
+  tools?: string[];
+  imageUrl?: string;
+  id?: number;
+  siblings?: number[];
+  interrupted?: boolean;
+};
+
+function toMessage(m: HistoryMessage): Message {
+  const { text, interrupted } = parseInterrupted(m.content);
+  return {
+    role: m.role === "user" ? "user" : "jarvis",
+    text,
+    // SQLite CURRENT_TIMESTAMP is UTC without a zone suffix.
+    time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
+    id: m.id,
+    siblings: m.siblings,
+    interrupted: interrupted || undefined,
+  };
+}
 // via: which channel the approval arrived on, and therefore where the answer
 // goes — "device" answers over the /device socket, "http" via POST /chat/approve.
 type PendingApproval = { id: string; description: string; via: "http" | "device" };
@@ -142,6 +168,7 @@ export default function ChatPage() {
   // right away; if the delete is undone the conversation is still in Recent.
   const handleSessionDeleted = useCallback((id: string) => {
     if (id !== sessionId) return;
+    turnSeqRef.current += 1;
     setSessionId(crypto.randomUUID());
     setMessages([]);
   }, [sessionId]);
@@ -166,6 +193,12 @@ export default function ChatPage() {
   // Milestone AU — aborts the in-flight stream (the stop button). Only set for
   // streaming text turns; image sends aren't stoppable.
   const abortRef = useRef<AbortController | null>(null);
+  // Milestone BG — bumped whenever the transcript changes hands (new turn,
+  // session switch, branch switch); an in-flight history sync from an older
+  // sequence throws its result away instead of annotating the wrong transcript.
+  const turnSeqRef = useRef(0);
+  // Milestone BG — inline edit-and-resend state for one user message.
+  const [editing, setEditing] = useState<{ index: number; id: number; text: string } | null>(null);
   // Milestone AW — slash commands: skills for the popup (fetched on first "/"),
   // the highlighted row, and whether Esc dismissed the menu for this input.
   const [slashSkills, setSlashSkills] = useState<SkillInfo[]>([]);
@@ -216,14 +249,12 @@ export default function ChatPage() {
   // thread it started on.
   const switchSession = useCallback(async (id: string) => {
     if (!token || loading) return;
+    turnSeqRef.current += 1;
+    setEditing(null);
     setSessionId(id);
     try {
       const hist = await getChatHistory(token, 50, id);
-      setMessages(hist.map((m) => ({
-        role: m.role === "user" ? "user" : "jarvis",
-        text: m.content,
-        time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
-      })));
+      setMessages(hist.map(toMessage));
     } catch { toast("Failed to load conversation", "error"); }
   }, [token, loading, toast]);
 
@@ -231,6 +262,8 @@ export default function ChatPage() {
   // materializes server-side on the first message, so abandoning it is free.
   const newChat = useCallback(() => {
     if (loading) return;
+    turnSeqRef.current += 1;
+    setEditing(null);
     setSessionId(crypto.randomUUID());
     setMessages([]);
   }, [loading]);
@@ -260,12 +293,7 @@ export default function ChatPage() {
     historyLoadedRef.current = true;
     getChatHistory(token, 50, sessionId)
       .then((hist) => {
-        const restored: Message[] = hist.map((m) => ({
-          role: m.role === "user" ? "user" : "jarvis",
-          text: m.content,
-          // SQLite CURRENT_TIMESTAMP is UTC without a zone suffix.
-          time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
-        }));
+        const restored: Message[] = hist.map(toMessage);
         if (restored.length > 0) setMessages((prev) => [...restored, ...prev]);
       })
       .catch(() => {});
@@ -460,27 +488,50 @@ export default function ChatPage() {
         },
       ]);
       void refreshSessions();
+      void syncTranscript();
     }
   }
 
-  async function sendUserMessage(text: string, autoSpeak = false) {
+  // Milestone BG — after a turn settles, pull server history and annotate the
+  // on-screen transcript with ids/siblings (never replacing it — tool badges,
+  // screenshots, and error bubbles are client-only). The seq guard drops the
+  // result if the transcript changed hands while the fetch was in flight.
+  async function syncTranscript(delayMs = 0) {
     if (!token) return;
+    const seq = turnSeqRef.current;
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      const hist = await getChatHistory(token, 50, sessionId);
+      if (seq !== turnSeqRef.current) return;
+      const server = hist.map(toMessage);
+      setMessages((prev) => annotateFromServer(prev, server));
+    } catch {
+      // annotation is best-effort — the next settled turn tries again
+    }
+  }
+
+  // Shared turn driver (Milestone BG): normal sends, retries, and edits differ
+  // only in which stream they open and how the transcript is prepared.
+  async function runTurn(
+    makeStream: (signal: AbortSignal) => AsyncGenerator<StreamEvent>,
+    optimistic: (prev: Message[]) => Message[],
+    autoSpeak = false,
+  ) {
+    if (!token) return;
+    turnSeqRef.current += 1;
+    setEditing(null);
     const ac = new AbortController();
     abortRef.current = ac;
     setTurnStopped(false);
     setActiveTool(null);
-    setMessages((prev) => [
-      ...prev,
-      { role: "user", text, time: Date.now() },
-      { role: "jarvis", text: "", time: Date.now() },
-    ]);
+    setMessages(optimistic);
     setLoading(true);
 
     try {
       let fullText = "";
       let toolsUsed: string[] = [];
 
-      for await (const event of streamMessage(text, sessionId, token, ac.signal)) {
+      for await (const event of makeStream(ac.signal)) {
         if (event.type === "token") {
           fullText += event.text;
           setMessages((prev) => {
@@ -537,6 +588,14 @@ export default function ChatPage() {
           next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
           return next;
         });
+      } else {
+        // Flag it locally right away — the badge shouldn't wait for the sync.
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (last?.role === "jarvis" && last.text) next[next.length - 1] = { ...last, interrupted: true };
+          return next;
+        });
       }
     } finally {
       abortRef.current = null;
@@ -544,6 +603,63 @@ export default function ChatPage() {
       setLoading(false);
       inputRef.current?.focus();
       void refreshSessions();
+      // The interrupted save is a detached server-side task — give it a beat.
+      void syncTranscript(ac.signal.aborted ? 600 : 0);
+    }
+  }
+
+  function sendUserMessage(text: string, autoSpeak = false) {
+    if (!token) return;
+    return runTurn(
+      (signal) => streamMessage(text, sessionId, token, signal),
+      (prev) => [
+        ...prev,
+        { role: "user", text, time: Date.now() },
+        { role: "jarvis", text: "", time: Date.now() },
+      ],
+      autoSpeak,
+    );
+  }
+
+  // Milestone BG — regenerate the reply at transcript index i as a sibling
+  // branch; everything after the anchor leaves the screen (it lives on as the
+  // abandoned branch, reachable with the ‹ › controls).
+  function handleRetry(id: number, index: number) {
+    if (!token || loading || pendingApproval) return;
+    return runTurn(
+      (signal) => streamRetry(id, token, signal),
+      (prev) => [...prev.slice(0, index), { role: "jarvis", text: "", time: Date.now() }],
+    );
+  }
+
+  // Milestone BG — edit-and-resend: the edited text forks the conversation at
+  // that user message; the original branch survives server-side.
+  function submitEdit() {
+    if (!token || !editing || loading || pendingApproval) return;
+    const { id, index } = editing;
+    const text = editing.text.trim();
+    if (!text) return;
+    return runTurn(
+      (signal) => streamEdit(id, text, token, signal),
+      (prev) => [
+        ...prev.slice(0, index),
+        { role: "user", text, time: Date.now() },
+        { role: "jarvis", text: "", time: Date.now() },
+      ],
+    );
+  }
+
+  // Milestone BG — jump to the branch containing the clicked sibling; the
+  // server descends to that branch's newest tip and returns the new path.
+  async function handleBranch(targetId: number) {
+    if (!token || loading || pendingApproval) return;
+    try {
+      const res = await switchBranch(targetId, token);
+      turnSeqRef.current += 1;
+      setEditing(null);
+      setMessages(res.messages.map(toMessage));
+    } catch {
+      toast("Couldn't switch branches", "error");
     }
   }
 
@@ -1085,26 +1201,113 @@ export default function ChatPage() {
           {messages.map((msg, i) => {
             // Streaming placeholder — don't render an empty holo panel before the first token.
             if (msg.role === "jarvis" && !msg.text && !msg.imageUrl) return null;
+            const nav = siblingNav(msg.siblings, msg.id);
+            const isEditing = editing?.index === i;
+            const busy = loading || !!pendingApproval;
             return (
             <div key={i} className={`msg-in flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"}`}>
+              {/* Milestone BG — edit-and-resend, only once the message has a
+                  server id and never on image turns (the image isn't stored). */}
+              {msg.role === "user" && msg.id !== undefined && !isEditing && !msg.imageUrl && !hasImageMarker(msg.text) && (
+                <div className="flex shrink-0 flex-col gap-1 pb-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ index: i, id: msg.id!, text: msg.text })}
+                    disabled={busy}
+                    className="text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-40"
+                  >
+                    Edit
+                  </button>
+                </div>
+              )}
+              <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"} ${isEditing ? "w-full" : ""}`}>
                 <div
                   className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                     msg.role === "user"
                       ? "whitespace-pre-wrap bg-zinc-100 text-zinc-900"
                       : "border border-line bg-surface text-zinc-100"
-                  }`}
+                  } ${isEditing ? "w-full" : ""}`}
                 >
                   {msg.imageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={msg.imageUrl} alt="Attached" className="rounded-sm mb-1.5 max-h-48 object-contain" />
                   )}
-                  {msg.role === "jarvis" ? <MessageContent text={msg.text} /> : msg.text}
+                  {isEditing ? (
+                    <div>
+                      <textarea
+                        value={editing.text}
+                        onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            void submitEdit();
+                          } else if (e.key === "Escape") {
+                            // Close the editor only — keep the global Esc
+                            // (stream interrupt) out of it.
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditing(null);
+                          }
+                        }}
+                        rows={2}
+                        autoFocus
+                        aria-label="Edit message"
+                        className="min-h-14 w-full resize-y bg-transparent text-sm leading-relaxed outline-none"
+                      />
+                      <div className="mt-1 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditing(null)}
+                          className="rounded-md px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-zinc-200"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void submitEdit()}
+                          disabled={!editing.text.trim() || busy}
+                          className="rounded-md bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-100 transition-colors hover:bg-zinc-700 disabled:opacity-40"
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  ) : msg.role === "jarvis" ? <MessageContent text={msg.text} /> : msg.text}
                 </div>
                 <div className="flex items-center gap-2 mt-1 px-1">
                   <span className="font-hudmono text-[10px] text-zinc-600">
                     {msg.role === "user" ? "You" : "Jarvis"} // {formatTime(msg.time)}
                   </span>
+                  {/* Milestone BG — a reply the user stopped mid-stream */}
+                  {msg.interrupted && (
+                    <span className="rounded border border-amber-700/40 bg-amber-950/30 px-1.5 py-0.5 font-hudmono text-[10px] text-amber-400">
+                      ⚠ interrupted
+                    </span>
+                  )}
+                  {/* Milestone BG — branch navigation between sibling versions */}
+                  {nav && (
+                    <span className="flex items-center gap-0.5 font-hudmono text-[10px] text-zinc-500">
+                      <button
+                        type="button"
+                        onClick={() => { if (nav.prev !== null) void handleBranch(nav.prev); }}
+                        disabled={nav.prev === null || busy}
+                        aria-label="Previous version"
+                        className="px-1 text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-30"
+                      >
+                        ‹
+                      </button>
+                      {nav.index + 1}/{nav.count}
+                      <button
+                        type="button"
+                        onClick={() => { if (nav.next !== null) void handleBranch(nav.next); }}
+                        disabled={nav.next === null || busy}
+                        aria-label="Next version"
+                        className="px-1 text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-30"
+                      >
+                        ›
+                      </button>
+                    </span>
+                  )}
                   {msg.tools && msg.tools.length > 0 && (
                     <span className="flex gap-1">
                       {msg.tools.map((tool, j) => (
@@ -1133,6 +1336,17 @@ export default function ChatPage() {
                   >
                     Play
                   </button>
+                  {/* Milestone BG — regenerate as a sibling branch */}
+                  {msg.id !== undefined && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetry(msg.id!, i)}
+                      disabled={busy}
+                      className="text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-40"
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
               )}
             </div>

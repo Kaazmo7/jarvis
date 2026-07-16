@@ -23,7 +23,7 @@ from typing import Annotated, Any
 import httpx
 import pyotp
 import qrcode
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
 import agent
@@ -32,6 +32,7 @@ import secrets_store
 import voice
 from auth import get_current_user
 from config import Settings, get_settings
+from ratelimit import came_via_tunnel
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 
@@ -258,8 +259,12 @@ def _safe(check) -> bool:
 
 
 @router.get("/status")
-async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
+async def setup_status(
+    request: Request,
+    user: Annotated[str, Depends(get_current_user)],
+) -> dict:
     settings = get_settings()
+    connection_origin = "tunnel" if came_via_tunnel(request.headers) else "local"
 
     # Same default-credentials check as main.py's startup warning.
     needs_onboarding = (
@@ -289,8 +294,18 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         "needs_onboarding": needs_onboarding,
         "llm": {
             "provider": settings.llm_provider,
+            "model": agent._resolve_model(settings),
             "credentials": True if key_field is None else bool(getattr(settings, key_field)),
         },
+        "connection": {
+            "origin": connection_origin,
+            "remote_restrictions": (
+                connection_origin == "tunnel" and settings.remote_tool_restrictions
+            ),
+        },
+        # Host-mutating ToolDefs always pause for approval; this is deliberately
+        # read-only status, not a runtime switch.
+        "approvals": {"enabled": bool(agent._APPROVAL_REQUIRED)},
         "ollama": ollama,
         "email": {"configured": bool(settings.gmail_email and settings.gmail_app_password)},
         "github": {"configured": bool(settings.github_token)},

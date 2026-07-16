@@ -177,12 +177,26 @@ def test_status_needs_onboarding_flips_after_secure(setup_env, auth_headers):
     with TestClient(main.app) as client:
         before = client.get("/setup/status", headers=auth_headers).json()
         assert before["needs_onboarding"] is True
+        assert before["llm"]["provider"] == "ollama"
+        assert before["llm"]["model"] == "ollama_chat/llama3.1:8b"
+        assert before["connection"] == {"origin": "local", "remote_restrictions": False}
+        assert before["approvals"] == {"enabled": True}
         assert before["ollama"]["reachable"] is False  # base_url points at a closed port
         assert before["github"]["configured"] is True
         assert before["email"]["configured"] is False  # password set but no address
         client.post("/setup/secure", json={"new_password": "hunter2hunter2"}, headers=auth_headers)
         after = client.get("/setup/status", headers=auth_headers).json()
     assert after["needs_onboarding"] is False
+
+
+def test_status_reports_tunnel_origin(setup_env, auth_headers):
+    with TestClient(main.app) as client:
+        status = client.get(
+            "/setup/status",
+            headers={**auth_headers, "CF-Connecting-IP": "203.0.113.10"},
+        ).json()
+
+    assert status["connection"] == {"origin": "tunnel", "remote_restrictions": True}
 
 
 # --- Installer jobs (monkeypatched runners only — no real downloads) ---------

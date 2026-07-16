@@ -364,6 +364,43 @@ async def set_session_title(session_id: str, title: str) -> None:
         await db.commit()
 
 
+async def delete_session(session_id: str) -> bool:
+    """Milestone BE — remove a session and everything it owns (messages +
+    rolling summary) in one transaction. Returns False if no such session."""
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        if cursor.rowcount == 0:
+            return False
+        await db.execute("DELETE FROM conversations WHERE session_id = ?", (session_id,))
+        await db.execute("DELETE FROM summary WHERE session_id = ?", (session_id,))
+        await db.commit()
+    return True
+
+
+async def search_sessions(query: str, limit: int = 50) -> list[dict]:
+    """Milestone BE — sidebar search: case-insensitive substring match over
+    session titles and message content, across all sessions (the Recent list
+    only shows the latest 20)."""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            """
+            SELECT id, title, updated_at FROM sessions s
+            WHERE title LIKE ? ESCAPE '\\'
+               OR EXISTS (
+                    SELECT 1 FROM conversations c
+                    WHERE c.session_id = s.id AND c.content LIKE ? ESCAPE '\\'
+               )
+            ORDER BY updated_at DESC, id LIMIT ?
+            """,
+            (pattern, pattern, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [{"id": r["id"], "title": r["title"], "updated_at": r["updated_at"]} for r in rows]
+
+
 async def save_fact(key: str, value: str) -> None:
     async with aiosqlite.connect(_db_path()) as db:
         await db.execute(

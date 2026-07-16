@@ -148,3 +148,156 @@ def test_chat_history_accepts_session_id():
             headers={"Authorization": f"Bearer {token}"},
         )
     assert [m["content"] for m in resp.json()["messages"]] == ["in a"]
+
+
+# --- Milestone BE — conversation management: delete, rename, search ---
+
+
+async def test_delete_session_removes_history_and_summary(isolated_db):
+    await memory.save_message("s-del", "user", "hello")
+    await memory.save_message("s-del", "assistant", "hi")
+    await memory.save_summary("s-del", "a summary", 2)
+
+    assert await memory.delete_session("s-del") is True
+
+    assert await memory.get_session_title("s-del") is None
+    assert await memory.get_history("s-del") == []
+    assert await memory.get_summary("s-del") == ""
+
+
+async def test_delete_session_unknown_returns_false(isolated_db):
+    assert await memory.delete_session("never-existed") is False
+
+
+async def test_search_sessions_matches_title_and_content(isolated_db):
+    await memory.save_message("s-title", "user", "hello")
+    await memory.set_session_title("s-title", "Japan trip")
+    await memory.save_message("s-content", "user", "book flights to Tokyo")
+
+    assert [s["id"] for s in await memory.search_sessions("japan")] == ["s-title"]
+    assert [s["id"] for s in await memory.search_sessions("tokyo")] == ["s-content"]
+    assert await memory.search_sessions("no such thing") == []
+
+
+async def test_search_sessions_escapes_like_wildcards(isolated_db):
+    await memory.save_message("s-1", "user", "hello")
+    await memory.save_message("s-2", "user", "100% done")
+
+    assert [s["id"] for s in await memory.search_sessions("100%")] == ["s-2"]
+
+
+async def test_search_sessions_covers_sessions_beyond_recent_list(isolated_db):
+    # 21 fresher sessions push s-buried out of the 20-row Recent list; search
+    # must still find it.
+    await memory.save_message("s-buried", "user", "the xyzzy incident")
+    async with aiosqlite.connect(isolated_db.db_path) as db:
+        await db.execute(
+            "UPDATE sessions SET updated_at = datetime('now', '-1 day') WHERE id = 's-buried'"
+        )
+        await db.commit()
+    for i in range(21):
+        await memory.save_message(f"s-filler-{i}", "user", "noise")
+
+    assert "s-buried" not in [s["id"] for s in await memory.list_sessions()]
+    assert "s-buried" in [s["id"] for s in await memory.search_sessions("xyzzy")]
+
+
+def test_sessions_endpoint_search_param():
+    asyncio.run(memory.save_message("s-q", "user", "about quasars"))
+
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.get(
+            "/sessions", params={"q": "quasar"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert [s["id"] for s in resp.json()["sessions"]] == ["s-q"]
+
+
+def test_rename_endpoint_requires_auth():
+    with TestClient(main.app) as client:
+        resp = client.patch("/sessions/main", json={"title": "X"})
+    assert resp.status_code == 401
+
+
+def test_rename_endpoint_renames_session():
+    asyncio.run(memory.save_message("s-r", "user", "hi"))
+
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.patch(
+            "/sessions/s-r", json={"title": "  Trip planning  "},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["title"] == "Trip planning"
+    assert asyncio.run(memory.get_session_title("s-r")) == "Trip planning"
+
+
+def test_rename_endpoint_allows_main():
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.patch(
+            "/sessions/main", json={"title": "Home base"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert resp.status_code == 200
+    assert asyncio.run(memory.get_session_title("main")) == "Home base"
+
+
+def test_rename_endpoint_rejects_blank_title():
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.patch(
+            "/sessions/main", json={"title": "   "},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert resp.status_code == 400
+
+
+def test_rename_endpoint_unknown_session_404():
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.patch(
+            "/sessions/nope", json={"title": "X"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert resp.status_code == 404
+
+
+def test_delete_endpoint_requires_auth():
+    with TestClient(main.app) as client:
+        resp = client.delete("/sessions/s-x")
+    assert resp.status_code == 401
+
+
+def test_delete_endpoint_deletes_session():
+    asyncio.run(memory.save_message("s-d", "user", "bye"))
+
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.delete(
+            "/sessions/s-d", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 200
+    assert asyncio.run(memory.get_session_title("s-d")) is None
+    assert asyncio.run(memory.get_history("s-d")) == []
+
+
+def test_delete_endpoint_blocks_main():
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.delete(
+            "/sessions/main", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 400
+    assert asyncio.run(memory.get_session_title("main")) == "General"
+
+
+def test_delete_endpoint_unknown_session_404():
+    token = create_access_token(get_settings())
+    with TestClient(main.app) as client:
+        resp = client.delete(
+            "/sessions/nope", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 404

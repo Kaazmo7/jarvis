@@ -615,9 +615,48 @@ async def chat_history(
 async def sessions_list(
     username: Annotated[str, Depends(get_current_user)],
     limit: int = 20,
+    q: str | None = None,
 ):
-    """Milestone BA — the sidebar Recent list: sessions by last activity."""
+    """Milestone BA — the sidebar Recent list: sessions by last activity.
+    Milestone BE — with q, a title/content search across all sessions."""
+    if q and q.strip():
+        return {"sessions": await memory.search_sessions(q.strip())}
     return {"sessions": await memory.list_sessions(limit)}
+
+
+class SessionRenameBody(BaseModel):
+    title: str
+
+
+@app.patch("/sessions/{session_id}")
+async def session_rename(
+    session_id: str,
+    body: SessionRenameBody,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BE — rename a conversation (main included)."""
+    title = body.title.strip()[:100]
+    if not title:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Title cannot be empty")
+    if await memory.get_session_title(session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such session")
+    await memory.set_session_title(session_id, title)
+    return {"id": session_id, "title": title}
+
+
+@app.delete("/sessions/{session_id}")
+async def session_delete(
+    session_id: str,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BE — delete a conversation and its history. main is permanent."""
+    if session_id == DEFAULT_SESSION_ID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="The main conversation is permanent"
+        )
+    if not await memory.delete_session(session_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such session")
+    return {"deleted": session_id}
 
 
 @app.get("/skills")

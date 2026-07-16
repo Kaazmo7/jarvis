@@ -2122,14 +2122,29 @@ two required outcomes (secure the account, choose/test a brain) followed by an
 optional integration/component checklist; users can resume the checklist later
 in Settings. No integration behavior or config schema changes.
 
-### BG — Message-level controls
+### BG — Message-level controls — DONE (2026-07-16)
 
-Add assistant copy/retry and user edit-and-resend, then support branching from
-an earlier turn without overwriting the original transcript. Branches remain
-inside the same conversation and require explicit message lineage in storage;
-define migration and history ordering before UI work. Interrupted replies get a
-clear status/action treatment. No arbitrary message deletion, collaborative
-editing, or cross-conversation branching.
+Delivered as backend + frontend commits. Storage got explicit lineage first, as
+specced: `conversations.parent_id` (NULL = root) plus `sessions.active_leaf_id`,
+with a startup migration backfilling every pre-BG transcript into one linear
+chain (verified against a copy of the production DB — 192 rows, zero bad
+chains/leaves). History ordering is the parent chain from the active leaf,
+id-ascending; `save_message` chains onto the leaf and always advances it, so
+existing write paths (voice, Telegram, device, interrupted saves) needed no
+changes. New endpoints: `POST /chat/retry` (sibling regeneration via
+`agent.stream_retry`), `POST /chat/edit` (fork via `stream_chat(parent_id=…)`),
+`POST /chat/branch` (switch path, descending newest children), and
+`/chat/history` now carries `id` + `siblings`. The summarizer and sleep-memory
+deliberately stay on raw table order (documented in `docs/memory.md`). Frontend:
+Retry under replies, inline Edit on user messages (hidden on image turns — the
+image bytes aren't stored), ‹ n/m › branch controls, and interrupted replies
+render a `⚠ interrupted` badge with the marker stripped; server ids/siblings are
+annotated onto the streamed transcript non-destructively (`annotateFromServer`
+in `lib/messages.ts`, unit-tested) so tool badges and error bubbles survive.
+Gates: backend pytest 471, `tsc --noEmit`, vitest 54, production build, and a
+17-point live smoke on a temp localhost server with the real
+`ollama_chat/qwen3:8b` (chat → retry → branch back → edit, plus 404/400
+validation and the migration checks above).
 
 ## What NOT to do
 

@@ -10,6 +10,42 @@ Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.ge
 
 `memory.export_memory_md()` writes `backend/memory.md` (gitignored) — an auto-regenerated, human-readable dump of current facts + the rolling summary, called every time the system prompt is built. SQLite stays the actual source of truth; this is purely a window into it, not something Jarvis reads back.
 
+## Message lineage and branching (VISION.md Milestone BG)
+
+Conversation history is a tree, not a log. `conversations.parent_id` is explicit
+lineage — each message points at the message it follows (NULL = conversation
+root) — and `sessions.active_leaf_id` marks the tip of the branch currently on
+screen. **History ordering:** the visible transcript (and the LLM context) is
+the parent chain from the active leaf back to the root, ordered by id ascending
+— a parent is always older than its children, so id order along the path is
+turn order. `save_message` chains onto the active leaf by default and always
+makes the new message the leaf (writing IS switching to that branch); an
+explicit `parent_id` forks instead. **Migration:** on first startup, pre-BG rows
+get `parent_id` backfilled as the previous row in their session and each
+session's leaf set to its newest message — every old transcript becomes one
+linear chain, byte-identical behavior until something actually forks it.
+
+Forks come from three endpoints (all in `main.py`): `POST /chat/retry`
+(regenerate a reply — `agent.stream_retry` anchors the leaf at the user message
+and the fresh reply saves as a sibling of the original), `POST /chat/edit`
+(edit-and-resend — the new user message saves under the edited message's
+parent via `stream_chat(parent_id=...)`), and `POST /chat/branch` (switch the
+active path — descends from the clicked sibling taking the newest child at each
+step). Nothing is ever deleted or overwritten; abandoned branches just leave
+the path. `GET /chat/history` returns `id` + `siblings` (all ids sharing a
+message's parent) so the UI renders ‹ n/m › controls. Turn anchoring plus
+`agent._TURN_LOCK` is what keeps assistant replies attached to the right
+parent — every turn starts by making its user message (or retry anchor) the
+active leaf, and the lock stops anything else moving it mid-turn.
+
+Deliberately NOT path-aware: `get_messages_since`, i.e. the rolling summarizer
+and sleep-memory extraction. Both are cursor-based lossy digests over raw table
+order; folding abandoned-branch content in is harmless, while a path-aware
+cursor would skip or double-count messages on branch switches. Interrupted
+replies keep the existing `" [interrupted]"` storage marker (shared with the
+voice barge-in path); the frontend strips it for display and shows a status
+badge + Retry instead.
+
 ## Proactive reminders (Phase 9)
 
 No backend timer loop, no WebSocket, no Electron IPC bridge — the frontend (`frontend/app/page.tsx`) polls `GET /reminders/due` every 30s and fires a standard Web Notification for whatever comes back; this works in both a normal browser tab and Electron's renderer (Chromium-based) with zero Electron-specific code. `memory.get_due_reminders()` marks rows `delivered = 1` in the same call that returns them — no separate ack round-trip. This only works while the app process is running (even minimized), not after it's fully quit — an accepted limitation rather than building an OS-level always-on service.

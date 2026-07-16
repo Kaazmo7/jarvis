@@ -51,3 +51,20 @@ Typing `/` as the first character of the chat input opens a command menu above t
 **Built-ins run locally and never reach the backend**: `/help` renders the command list as a local Jarvis bubble (not saved to history), `/clear` empties the on-screen transcript only (a view reset — reload re-hydrates from `/chat/history`), `/settings` navigates. Built-ins win name collisions with skills. Typed while a turn streams, a built-in queues like any Milestone AU message and the drain runs it locally when the turn ends. An unmatched `/foo` sends as a normal message — a leading slash can be legitimate text.
 
 Skill invocations (`/<slug> args`) are sent as normal chat and expanded server-side — see docs/tools.md "Slash invocation".
+
+## Composer context chips (VISION.md Milestone BB)
+
+The composer status row now carries three read-only runtime chips before the
+existing voice-state chip:
+
+- **Model** — `provider / resolved model`, using `/setup/status.llm` rather than
+  the old hard-coded `default` suffix.
+- **Origin** — Local or Tunnel for the current browser request. Telegram remains
+  an agent/audit origin, but Telegram has its own composer and therefore does not
+  render this web row.
+- **Approvals** — On when the registry-derived host-mutation gate is populated.
+  The tunnel tooltip also explains that remote-blocked tools stay blocked.
+
+They are plain, non-focusable spans with informational `title` text: no links,
+buttons, provider switching, or approval-mode toggle. The row wraps on narrow
+screens so the longer resolved model cannot force the composer wider.

@@ -19,6 +19,16 @@ LiteLLM maps `LLM_PROVIDER` to the right model automatically:
 
 `run_code`, `run_shell`, `write_file`, and `open_app` execute/mutate the host, so they pause for explicit user approval before running (like Claude Code's permission prompts) — `read_file`/`list_dir` are read-only and auto-run. `agent.py`'s tool-call loop is a resumable state machine (`_ChatState`, `_PendingApproval`, in-memory like the Gmail draft store) so a `/chat` request can pause mid-round on a risky call and resume from `POST /chat/approve`.
 
+Milestone BB exposes this existing state read-only through authenticated
+`GET /setup/status`: `llm.model` comes from `_resolve_model(settings)`;
+`connection.origin` is Local/Tunnel data derived by `came_via_tunnel`;
+`connection.remote_restrictions` says whether tunnel hard-blocking is effective;
+and `approvals.enabled` reflects the registry-derived `_APPROVAL_REQUIRED` set.
+This is display state only — it adds no model switch or gating toggle. Telegram
+continues to pass `remote=True, origin="telegram"` directly into `agent.chat`;
+because it does not use the browser composer, the HTTP status route only returns
+local or tunnel.
+
 ## Vision/multimodal input (Phase 16)
 
 Two pieces: `POST /chat/image` (multipart upload, attach an image in chat and ask about it) and a `screenshot` agent tool (approval-gated, same tier as `run_code`/`write_file`) so Jarvis can capture and look at the desktop itself. Both route to `ollama_vision_model` ("llava") instead of the main text model — `_resolve_model(settings, has_image=...)` in `agent.py` picks the model per-call. `tools/computer.py`'s `screenshot()` uses `mss` to grab the primary monitor and returns base64 PNG; `agent._append_tool_result` special-cases it to inject an `image_url` content block instead of literal tool-result text.

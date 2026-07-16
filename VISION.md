@@ -1937,6 +1937,20 @@ status chips first (small, no new backend beyond exposing current model/origin);
 a click-through to switch model or toggle approval mode is optional polish, not
 required for the milestone.
 
+Delivered across backend (`78831a5`) and frontend (`e0c88b8`) commits.
+Authenticated `/setup/status` now adds the text model resolved by
+`agent._resolve_model`, the HTTP connection origin from `came_via_tunnel`, the
+effective remote-restriction state, and whether the registry-derived approval
+gate is populated. The composer replaces its old provider/default placeholder
+with passive Model, Origin, and Approvals chips; the existing voice chip stays
+beside them. Browser composers report Local or Tunnel; Telegram turns retain
+their existing `origin="telegram"` audit label but have no browser composer to
+render. There are deliberately no buttons, links, model switching, or approval
+toggles. Backend pytest (439), `tsc --noEmit`, vitest (23), and the production
+build all green. Live-verified on a temporary localhost server: the real
+configured `ollama_chat/qwen3:8b`, local/tunnel origin split, enabled approval
+gate, HTTP 200 shell, and all three labels in the served production assets.
+
 **Delivery (all three):** roadmap, backend, frontend as separate commits per
 milestone; gate each with backend pytest, `tsc --noEmit`, vitest, production
 build, and a live check. AZ has no data-model change; BA carries a migration.

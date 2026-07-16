@@ -1962,6 +1962,72 @@ gate, HTTP 200 shell, and all three labels in the served production assets.
 milestone; gate each with backend pytest, `tsc --noEmit`, vitest, production
 build, and a live check. AZ has no data-model change; BA carries a migration.
 
+## Queued milestones BC / BD / BE / BF / BG (added 2026-07-16, UX audit)
+
+The AX shell is visually settled; the next UX work targets daily interaction,
+accessibility, and information architecture rather than another reskin.
+Recommended order: **BC → BD → BE → BF → BG**.
+
+### BC — Chat readability and composer ergonomics
+
+Make the main conversation materially easier to read and write:
+
+- Render assistant Markdown with GFM tables/task lists, safe links, inline code,
+  and fenced code blocks. Raw HTML stays disabled. Code blocks get a visible
+  language label and copy action; every assistant message gets a copy action.
+- Replace the one-line input with an auto-growing textarea (bounded height):
+  Enter sends, Shift+Enter inserts a newline, while the existing slash popup
+  keeps ownership of Enter/Tab/Escape when open.
+- Accept a single pasted or drag-dropped image through the existing
+  `POST /chat/image` path, with the existing preview/remove treatment. Multiple
+  images and non-image attachments stay out of scope.
+- Keep context chips readable on narrow screens via a single-line horizontal
+  strip, and use dynamic viewport/safe-area padding so phone keyboards and
+  notches do not cover the composer.
+
+Deliberately not included: edit/retry/branch semantics (BG), multiple images,
+file attachments, syntax-highlighting packages, or backend/protocol changes.
+Gate: backend pytest, `tsc --noEmit`, vitest, production build, and a live
+desktop/mobile check covering Markdown, copy, multiline send, paste/drop, slash
+commands, image preview, chip overflow, and phone safe areas.
+
+### BD — Unified shell and accessibility
+
+Carry the app shell into Settings instead of swapping to a standalone page;
+preserve the active route and the sidebar's status surfaces. Extract one shared
+dialog/drawer primitive and move the mobile sidebar and capability-help modal
+onto the Activity/Scheduled accessibility standard: role/name, focus trap,
+Escape, return focus, body scroll lock, and 44px touch targets. Add skip-to-main
+and visible keyboard focus treatment. No settings behavior or backend changes.
+Verify keyboard-only navigation and desktop/mobile route transitions.
+
+### BE — Conversation management
+
+Turn Recent into a manageable library: rename, delete with confirmation/undo,
+search, and Today/Previous 7 days/Older grouping. Add authenticated session
+rename/delete endpoints over the existing sessions table; deleting a session
+deletes its history transactionally, while `main` remains permanent and can be
+renamed but not deleted. Search is server-backed rather than limited to the
+latest 20 rows. No folders, sharing, multi-user ownership, or semantic index.
+
+### BF — Settings and onboarding simplification
+
+Make the 1,700-line settings surface easier to navigate: URL-backed tabs,
+settings search, a persistent unsaved-change bar, navigation protection for
+dirty edits, and one consistent restart-required summary. Reframe first-run as
+two required outcomes (secure the account, choose/test a brain) followed by an
+optional integration/component checklist; users can resume the checklist later
+in Settings. No integration behavior or config schema changes.
+
+### BG — Message-level controls
+
+Add assistant copy/retry and user edit-and-resend, then support branching from
+an earlier turn without overwriting the original transcript. Branches remain
+inside the same conversation and require explicit message lineage in storage;
+define migration and history ordering before UI work. Interrupted replies get a
+clear status/action treatment. No arbitrary message deletion, collaborative
+editing, or cross-conversation branching.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

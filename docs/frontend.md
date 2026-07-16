@@ -68,3 +68,24 @@ existing voice-state chip:
 They are plain, non-focusable spans with informational `title` text: no links,
 buttons, provider switching, or approval-mode toggle. The row wraps on narrow
 screens so the longer resolved model cannot force the composer wider.
+
+## Chat readability and composer ergonomics (VISION.md Milestone BC)
+
+`MessageContent.tsx` renders assistant text with safe CommonMark/GFM:
+`react-markdown` never uses `dangerouslySetInnerHTML`, `skipHtml` disables raw
+HTML elements, and `remark-gfm` adds tables, task lists, strikethrough and
+autolinks. Custom elements supply zinc-theme typography, horizontally scrollable
+tables, external-link treatment, and fenced code blocks with language labels
+and copy buttons. Assistant messages also expose a whole-reply copy action;
+user messages remain literal text.
+
+The composer is now a one-to-seven-line auto-growing `textarea`. Plain Enter
+sends, Shift+Enter inserts a newline, IME composition never submits, and the
+slash-command popup retains Enter/Tab/Escape priority. The picker, clipboard
+paste, and drag/drop all select the first image and reuse the existing preview,
+remove, and `POST /chat/image` flow; other attachment types are rejected.
+
+On narrow screens the context chips stay on one horizontally scrollable,
+scrollbar-free row. `.app-viewport` uses `100dvh` (with `100vh` fallback),
+and `.composer-safe` applies left/right/bottom safe-area insets so installed
+PWAs and mobile keyboards do not cover the input.

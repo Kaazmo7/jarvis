@@ -1968,7 +1968,23 @@ The AX shell is visually settled; the next UX work targets daily interaction,
 accessibility, and information architecture rather than another reskin.
 Recommended order: **BC → BD → BE → BF → BG**.
 
-### BC — Chat readability and composer ergonomics
+### BC — Chat readability and composer ergonomics — DONE (2026-07-16)
+
+Delivered in frontend commit `2916420`. Assistant replies now render safe
+CommonMark/GFM through `react-markdown` + `remark-gfm` (raw HTML disabled),
+with styled headings/lists/tables/inline code, fenced-code language labels and
+copy controls, plus whole-reply copy. The composer is a bounded auto-growing
+textarea with Enter-send, Shift+Enter newline and IME safety; the slash popup
+still owns its keyboard controls. Image picker, paste and drag/drop converge on
+the existing single-image path. Context chips scroll horizontally on phones,
+and the shell/composer use `100dvh` plus safe-area insets.
+
+Backend pytest (439), `tsc --noEmit`, vitest (28, 5 new), and production build
+all green. An authenticated temporary-server check returned the app shell at
+HTTP 200 and confirmed the rebuilt production assets contain the copy controls,
+textarea/paste/drop handlers, Markdown styles, dynamic viewport, safe-area, and
+context-strip rules. The interactive desktop/mobile visual smoke remains
+pending because no browser surface was available in the verification session.
 
 Make the main conversation materially easier to read and write:
 

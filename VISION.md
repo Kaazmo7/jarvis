@@ -1753,9 +1753,16 @@ bubble, `/clear`, and the mid-sentence-slash non-trigger all pass.
 Write-ups: docs/tools.md "Slash invocation", docs/frontend.md
 "Slash commands".
 
-## Queued milestone AX (added 2026-07-15, user request)
+## Milestone AX (added 2026-07-15, user request) — DONE
 
-### AX — Codex-style app shell (calm workspace redesign of the HUD)
+### AX — Codex-style app shell (calm workspace redesign of the HUD) — DONE (2026-07-15)
+
+Delivered in AX1 (`7a90a71`) and AX2 (`d09d869`). AX1 replaced the noisy
+holographic HUD with the calm zinc workspace shell, responsive sidebar, welcome
+state, rounded composer, and flat login treatment. AX2 completed the settings
+and setup token/markup sweep and removed the temporary compatibility aliases.
+Milestones AY–BB subsequently extended this shell with activity, scheduled
+items, conversation history, and runtime context chips.
 
 The Iron-Man holo HUD (Phases 12/25) is atmospheric but noisy: scanlines,
 glitch jitter, chromatic aberration, glowing borders, and all-caps mono text

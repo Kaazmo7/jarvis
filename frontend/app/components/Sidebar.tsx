@@ -311,7 +311,7 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
         label="Delete conversation"
         backdropLabel="Cancel deleting conversation"
         className="flex items-center justify-center p-4"
-        panelClassName="w-full max-w-sm rounded-2xl border border-line bg-zinc-950 p-5 shadow-2xl"
+        panelClassName="relative w-full max-w-sm rounded-2xl border border-line bg-zinc-950 p-5 shadow-2xl"
       >
         <p className="text-sm text-zinc-100">Delete &ldquo;{confirmDelete?.title || "New conversation"}&rdquo;?</p>
         <p className="mt-1.5 text-xs text-zinc-500">This permanently deletes the conversation and its history.</p>

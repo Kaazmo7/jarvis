@@ -2209,6 +2209,50 @@ one — HANDOFF.md's known flakiness; the capture path is pytest-covered), and
 background-task tool calls don't light dots (no client-side event stream for
 them yet).
 
+## Queued milestone BI (added 2026-07-17, user request)
+
+### BI — Real interactive terminal (PTY over WebSocket, the BH stretch goal)
+
+Upgrade BH's one-shot command runner into a fully working terminal: a real
+shell process on a PTY, streamed bidirectionally, so interactive programs,
+line editing, colors, ctrl-c, tab completion, and a persistent working
+directory all just work.
+
+- **Backend:** `WS /workspace/terminal` (JWT on the handshake like `/device`;
+  reject `came_via_tunnel` handshakes outright — the drawer already doesn't
+  render remotely, this enforces it). Spawn the user's real shell on a
+  pseudo-terminal: stdlib `pty` on POSIX, ConPTY via `pywinpty` on Windows
+  (new dep — add its `--collect-all` to the PyInstaller command per
+  docs/desktop.md). Frames: client→server `{input}` keystrokes and
+  `{resize, cols, rows}`; server→client raw output chunks. One session per
+  backend process, kept alive across drawer close/reopen (reattach shows
+  recent scrollback from a ring buffer); explicit kill button + idle timeout.
+- **Environment:** the full user environment, not `_minimal_env()` — this is
+  the user typing in their own shell on their own machine, not the agent
+  running a tool. That asymmetry is deliberate and must stay: `run_shell`
+  (the agent's tool and any BH-style fallback) keeps the trimmed env.
+- **Audit:** session-level, not per-command — log open/close (origin
+  `terminal`) with duration. Raw keystroke logging is off the table
+  (passwords get typed into terminals); note the deliberate trade vs BH's
+  per-command audit rows in docs/security.md.
+- **Frontend:** `xterm.js` + fit addon in the existing terminal drawer —
+  first heavyweight UI dep, scope-confined to the drawer (same deliberate
+  scope-break pattern as vitest in Milestone Q). Feed the socket, forward
+  resize on drawer/viewport changes, keep Overlay's Esc-to-close from
+  swallowing Esc typed into the terminal (xterm gets the keydown first;
+  only an unfocused Esc closes the drawer).
+- **Fallback:** if the PTY dep is unavailable (or the socket drops), the
+  drawer degrades to BH's one-shot POST /workspace/shell mode rather than
+  going dark.
+
+Security review is part of the milestone, not an afterthought: this hands a
+live shell to anyone holding a valid JWT on localhost — document why that's
+equivalent to the existing surface (an approved run_shell already executes
+arbitrary commands; localhost + JWT is the same trust boundary as the
+desktop app itself), confirm the tunnel/Telegram block on the handshake with
+a test, and add the kill-switch setting (`terminal_enabled`, default on,
+restart-required) for users who want the surface gone entirely.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

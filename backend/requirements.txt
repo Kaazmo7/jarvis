@@ -9,6 +9,7 @@ python-multipart>=0.0.12
 
 # Phase 1b — LLM
 litellm>=1.52.0
+orjson>=3.10.0   # transitive dep of litellm's MCP handler, only imported once tools= is passed — not declared by litellm itself
 
 # Phase 1c — Memory
 aiosqlite>=0.20.0

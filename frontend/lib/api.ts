@@ -215,6 +215,8 @@ export type HistoryMessage = {
   content: string;
   created_at: string;
   siblings: number[];
+  // Optional: an older backend (pre-tool-call-visibility) omits this field.
+  tools_used?: string[];
 };
 
 export async function getChatHistory(token: string, limit = 50, sessionId?: string | null): Promise<HistoryMessage[]> {

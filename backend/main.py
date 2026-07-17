@@ -540,11 +540,14 @@ async def _hud_chat_stream(stream, session_id: str):
     "[interrupted]" marker the voice barge-in path uses. The finally acloses
     the stream so its turn lock releases now, not at GC time."""
     shown: list[str] = []
+    tools: list[str] = []
     settled = False
     try:
         async for event in stream:
             if event["type"] == "token":
                 shown.append(event["text"])
+            elif event["type"] == "tool":
+                tools.append(event["name"])
             elif event["type"] in ("done", "error", "approval"):
                 settled = True
             yield {"data": json.dumps(event)}
@@ -556,7 +559,10 @@ async def _hud_chat_stream(stream, session_id: str):
             # own task — immune to the scope — and shield the wait; if the
             # wait is re-cancelled the task still completes on the loop.
             save = asyncio.ensure_future(
-                memory.save_message(session_id, "assistant", "".join(shown) + " [interrupted]")
+                memory.save_message(
+                    session_id, "assistant", "".join(shown) + " [interrupted]",
+                    tools_used=tools or None,
+                )
             )
             try:
                 await asyncio.shield(save)

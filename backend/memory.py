@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -290,6 +291,12 @@ async def init_db() -> None:
         await db.execute(
             "CREATE INDEX IF NOT EXISTS idx_conversations_parent ON conversations(parent_id)"
         )
+        # Tool-call visibility — pre-existing rows get NULL (no badge shown);
+        # new assistant replies that used tools store their names as a JSON list.
+        async with db.execute("PRAGMA table_info(conversations)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "tools_used" not in columns:
+            await db.execute("ALTER TABLE conversations ADD COLUMN tools_used TEXT")
         async with db.execute("PRAGMA table_info(sessions)") as cursor:
             columns = [row[1] for row in await cursor.fetchall()]
         if "active_leaf_id" not in columns:
@@ -329,14 +336,14 @@ async def _get_path(db, leaf_id: int, limit: int) -> list:
     """Last `limit` messages of the parent chain ending at leaf_id, oldest first."""
     async with db.execute(
         """
-        WITH RECURSIVE path(id, parent_id, role, content, created_at) AS (
-            SELECT id, parent_id, role, content, created_at
+        WITH RECURSIVE path(id, parent_id, role, content, created_at, tools_used) AS (
+            SELECT id, parent_id, role, content, created_at, tools_used
             FROM conversations WHERE id = ?
             UNION ALL
-            SELECT c.id, c.parent_id, c.role, c.content, c.created_at
+            SELECT c.id, c.parent_id, c.role, c.content, c.created_at, c.tools_used
             FROM conversations c JOIN path p ON c.id = p.parent_id
         )
-        SELECT id, parent_id, role, content, created_at FROM (
+        SELECT id, parent_id, role, content, created_at, tools_used FROM (
             SELECT * FROM path ORDER BY id DESC LIMIT ?
         ) ORDER BY id ASC
         """,
@@ -387,6 +394,7 @@ async def get_history_with_times(session_id: str, limit: int = 50) -> list[dict]
         {
             "id": r["id"], "role": r["role"], "content": r["content"],
             "created_at": r["created_at"], "siblings": siblings.get(r["parent_id"], [r["id"]]),
+            "tools_used": json.loads(r["tools_used"]) if r["tools_used"] else [],
         }
         for r in rows
     ]
@@ -464,18 +472,21 @@ _UNSET = object()  # sentinel: save_message's parent_id default (None means root
 
 
 async def save_message(
-    session_id: str, role: str, content: str, parent_id: int | None = _UNSET
+    session_id: str, role: str, content: str, parent_id: int | None = _UNSET,
+    tools_used: list[str] | None = None,
 ) -> int:
     """Append a message and return its id. By default it chains onto the active
     leaf (linear conversation); an explicit parent_id attaches it elsewhere
     (Milestone BG retry/edit fork points; None starts a new root). Either way
-    the new message becomes the active leaf — writing IS switching to that branch."""
+    the new message becomes the active leaf — writing IS switching to that branch.
+    tools_used records which tools produced this reply, for the chat UI's
+    tool-call dropdown to survive a page reload."""
     async with aiosqlite.connect(_db_path()) as db:
         if parent_id is _UNSET:
             parent_id = await _active_leaf(db, session_id)
         cursor = await db.execute(
-            "INSERT INTO conversations (session_id, role, content, parent_id) VALUES (?, ?, ?, ?)",
-            (session_id, role, content, parent_id),
+            "INSERT INTO conversations (session_id, role, content, parent_id, tools_used) VALUES (?, ?, ?, ?, ?)",
+            (session_id, role, content, parent_id, json.dumps(tools_used) if tools_used else None),
         )
         message_id = cursor.lastrowid
         # Milestone BA — every write path (chat, voice, Telegram, interrupted

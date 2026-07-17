@@ -61,6 +61,10 @@ function toMessage(m: HistoryMessage): Message {
     id: m.id,
     siblings: m.siblings,
     interrupted: interrupted || undefined,
+    // Optional-chained: a pre-tool-call-visibility backend (older running
+    // instance) omits tools_used entirely — same version-skew hazard as
+    // SetupStatus, so this must degrade instead of crashing on m.tools_used.length.
+    tools: m.tools_used?.length ? m.tools_used : undefined,
   };
 }
 // via: which channel the approval arrived on, and therefore where the answer
@@ -134,6 +138,36 @@ function ImageIcon() {
       <circle cx="8.5" cy="9.5" r="1.5" />
       <path d="M21 16l-5-5-4 4-2-2-5 5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+// Tool-call trace attached to a reply: collapsed to a count by default, opens
+// into a per-call list on click. Grows live during streaming (runTurn updates
+// msg.tools on every "tool" event) and survives reload via the server's
+// persisted tools_used column.
+function ToolCallsBadge({ tools }: { tools: string[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-1 rounded border border-line bg-zinc-900 px-1.5 py-0.5 font-hudmono text-[10px] text-zinc-500 transition-colors hover:text-zinc-300"
+      >
+        🔧 {tools.length} tool call{tools.length === 1 ? "" : "s"}
+        <span className={`transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-20 mt-1 min-w-max overflow-hidden rounded-lg border border-line bg-zinc-900 p-1 shadow-2xl">
+          {tools.map((tool, j) => (
+            <div key={j} className="flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 font-hudmono text-[10px] text-zinc-400">
+              <span className="text-emerald-500">✓</span> {tool}
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
   );
 }
 
@@ -493,9 +527,9 @@ export default function ChatPage() {
   }
 
   // Milestone BG — after a turn settles, pull server history and annotate the
-  // on-screen transcript with ids/siblings (never replacing it — tool badges,
-  // screenshots, and error bubbles are client-only). The seq guard drops the
-  // result if the transcript changed hands while the fetch was in flight.
+  // on-screen transcript with ids/siblings (never replacing it — screenshots
+  // and error bubbles are client-only). The seq guard drops the result if the
+  // transcript changed hands while the fetch was in flight.
   async function syncTranscript(delayMs = 0) {
     if (!token) return;
     const seq = turnSeqRef.current;
@@ -544,6 +578,13 @@ export default function ChatPage() {
         } else if (event.type === "tool") {
           setActiveTool((current) => current === event.name ? null : current);
           toolsUsed = [...toolsUsed, event.name];
+          // Grow the message's tool-call dropdown live, call by call, rather
+          // than waiting for "done" — matches the running status pill above it.
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { ...next[next.length - 1], tools: toolsUsed };
+            return next;
+          });
         } else if (event.type === "approval") {
           setActiveTool(null);
           setMessages((prev) => prev.slice(0, -1));
@@ -1308,18 +1349,7 @@ export default function ChatPage() {
                       </button>
                     </span>
                   )}
-                  {msg.tools && msg.tools.length > 0 && (
-                    <span className="flex gap-1">
-                      {msg.tools.map((tool, j) => (
-                        <span
-                          key={j}
-                          className="rounded border border-line bg-zinc-900 px-1.5 py-0.5 font-hudmono text-[10px] text-zinc-500"
-                        >
-                          ⚙ {tool}
-                        </span>
-                      ))}
-                    </span>
-                  )}
+                  {msg.tools && msg.tools.length > 0 && <ToolCallsBadge tools={msg.tools} />}
                 </div>
               </div>
               {msg.role === "jarvis" && (

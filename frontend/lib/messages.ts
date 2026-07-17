@@ -32,10 +32,10 @@ export type Annotatable = {
  * Annotate the on-screen transcript with server ids/siblings after a turn
  * settles, pairing local and server messages from the tail (the visible tail
  * mirrors the active path's tail). Never removes or reorders local messages,
- * so client-only bubbles (tool badges, error explainers, proactive pushes)
- * survive; a local message with no server match is simply skipped. A server
- * text is also matched with its image marker stripped — optimistic image sends
- * render without the stored suffix.
+ * so client-only bubbles (error explainers, proactive pushes) survive; a local
+ * message with no server match is simply skipped. A server text is also
+ * matched with its image marker stripped — optimistic image sends render
+ * without the stored suffix.
  */
 export function annotateFromServer<M extends Annotatable>(local: M[], server: Annotatable[]): M[] {
   const merged = [...local];

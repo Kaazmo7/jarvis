@@ -119,6 +119,19 @@ async def test_get_history_with_times_reports_siblings(isolated_db):
     assert messages[1]["id"] == a2
 
 
+async def test_tools_used_round_trips_through_history(isolated_db):
+    """Tool-call visibility — a reply saved with tools_used comes back out of
+    get_history_with_times as that list; a plain reply comes back as []."""
+    await memory.save_message("s1", "user", "q1")
+    await memory.save_message("s1", "assistant", "a1", tools_used=["get_weather", "create_reminder"])
+    await memory.save_message("s1", "user", "q2")
+    await memory.save_message("s1", "assistant", "a2")
+
+    messages = await memory.get_history_with_times("s1")
+    assert messages[1]["tools_used"] == ["get_weather", "create_reminder"]
+    assert messages[3]["tools_used"] == []
+
+
 async def test_root_edits_are_siblings_within_one_session_only(isolated_db):
     u_other = await memory.save_message("other", "user", "unrelated root")
     u1 = await memory.save_message("s1", "user", "v1")

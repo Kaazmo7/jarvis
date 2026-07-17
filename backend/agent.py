@@ -1066,7 +1066,7 @@ async def _stream_rounds(state: _ChatState):
                 yield {"type": "token", "text": delta.content}
 
         if not saw_tool_calls:
-            await memory.save_message(state.session_id, "assistant", full_text)
+            await memory.save_message(state.session_id, "assistant", full_text, tools_used=state.tools_used or None)
             # Before the "done" yield — consumers return on it and aclose the
             # generator, so anything after would never run. One-shot per session.
             await _maybe_title(state.session_id, get_settings())
@@ -1139,7 +1139,7 @@ async def _stream_rounds(state: _ChatState):
     # risks the model hallucinating garbage from the tool-call-laden history,
     # so fail cleanly instead.
     msg = "I wasn't able to complete that — could you try rephrasing?"
-    await memory.save_message(state.session_id, "assistant", msg)
+    await memory.save_message(state.session_id, "assistant", msg, tools_used=state.tools_used or None)
     yield {
         "type": "error",
         "message": msg,

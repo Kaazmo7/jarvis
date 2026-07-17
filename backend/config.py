@@ -132,6 +132,12 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     ollama_vision_model: str = "llava"
+    # Ollama's own default is 4096 — too small once the tool schemas (~1.5-3.5k
+    # tokens depending on how many groups are gated in) plus a real conversation
+    # are counted. Overflow silently evicts the front of the prompt (--keep is
+    # tiny), which is exactly where the tool definitions live, so the model
+    # loses the ability to emit real tool calls the longer a chat runs.
+    ollama_num_ctx: int = 8192
 
     # App
     app_port: int = 8000

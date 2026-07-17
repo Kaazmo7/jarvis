@@ -280,6 +280,7 @@ async def _check_screen_condition(condition: str, image_b64: str, settings: Sett
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
     response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
@@ -334,6 +335,7 @@ async def _check_system_condition(condition: str, stats: str, settings: Settings
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
     response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
@@ -399,6 +401,7 @@ async def _categorize_transactions(descriptions: list[str], settings: Settings) 
             kwargs["api_base"] = settings.ollama_base_url
             kwargs["think"] = False
             kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+            kwargs["num_ctx"] = settings.ollama_num_ctx
         response = await llm.acomplete(kwargs, "chat")
         content = response.choices[0].message.content or ""
         # Tolerate code fences / preamble: take the outermost [...] span.
@@ -437,6 +440,7 @@ async def evaluate_condition(condition: str) -> bool:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
     for _ in range(3):
         response = await llm.acomplete(kwargs, "monitor")
         msg = response.choices[0].message
@@ -553,6 +557,7 @@ async def _autonomous_task_loop(
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
     tainted = False  # Milestone AI — task-scoped, like the message list
     plan: list[dict] = []  # Milestone AS — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
@@ -948,6 +953,7 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
     response = await llm.acomplete(kwargs, "chat")
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
@@ -977,6 +983,7 @@ async def _maybe_title(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
     try:
         response = await llm.acomplete(kwargs, "chat")
         title = (response.choices[0].message.content or "").strip().strip('"')
@@ -1245,6 +1252,7 @@ async def _turn_events(
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
 
     state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
     async for event in _stream_rounds(state):

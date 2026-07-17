@@ -63,6 +63,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     "ollama_base_url": _FieldMeta(),
     "ollama_model": _FieldMeta(),
     "ollama_vision_model": _FieldMeta(),
+    "ollama_num_ctx": _FieldMeta(),
     # Milestone AB — semantic memory: enabling backfills at startup (restart);
     # embedding_model is pulled through the Ollama installer like the others
     "semantic_memory_enabled": _FieldMeta(restart_required=True),
@@ -149,6 +150,7 @@ _LLM_FIELDS = {
     "ollama_base_url",
     "ollama_model",
     "ollama_vision_model",
+    "ollama_num_ctx",
 }
 
 _PROVIDER_KEY_FIELDS = {

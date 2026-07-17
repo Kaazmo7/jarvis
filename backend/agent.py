@@ -860,6 +860,16 @@ async def _run_tool(name: str, args: dict) -> str:
             await launch_task(args["goal"], origin="chat")
             return "Autonomous task started — I'll report the results when it finishes."
         from tools import TOOLS
+        if name == "write_file":
+            # Milestone BH — capture before/after for the workspace diff
+            # panel. Snapshot precedes the write; record only after it
+            # succeeds (an exception skips straight to the handler below).
+            import workspace
+            path = args.get("path", "")
+            before = await workspace.snapshot_before(path)
+            result = await TOOLS[name](**args)
+            workspace.record_edit(path, before, args.get("content", ""))
+            return result
         if name in TOOLS:
             return await TOOLS[name](**args)
         return f"Unknown tool: {name}"

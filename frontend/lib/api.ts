@@ -792,3 +792,35 @@ export async function disable2FA(code: string, token: string): Promise<void> {
     throw new Error(typeof detail === "string" ? detail : "Failed to disable 2FA");
   }
 }
+
+// Milestone BH — workspace panels (terminal, browser view, session diffs).
+export type WorkspaceEdit = { path: string; ts: number; created: boolean; diff: string };
+
+export type BrowserState =
+  | { active: true; url: string; title: string; screenshot: string }
+  | { active: false; error?: string };
+
+export async function getWorkspaceDiffs(token: string): Promise<WorkspaceEdit[]> {
+  return (await (await getAuthed("/workspace/diffs", token)).json()).edits;
+}
+
+export async function getBrowserState(token: string): Promise<BrowserState> {
+  return (await getAuthed("/workspace/browser", token)).json();
+}
+
+export async function runWorkspaceCommand(
+  command: string,
+  token: string
+): Promise<{ output: string; cwd: string }> {
+  const res = await fetch(`${apiBase()}/workspace/shell`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ command }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Command failed");
+  }
+  return res.json();
+}

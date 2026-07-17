@@ -13,6 +13,7 @@ import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
 import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
+import WorkspacePanels, { type WorkspaceDots } from "@/app/components/WorkspacePanels";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
 import HelpModal from "@/app/components/HelpModal";
 import { useShellSurfaces } from "@/app/components/useShellSurfaces";
@@ -295,6 +296,16 @@ export default function ChatPage() {
     handleCancelReminder, handleToggleSchedule, handleDeleteSchedule, enableNotifications,
   } = useShellSurfaces(token, handleSessionDeleted);
   const [activeTool, setActiveTool] = useState<{ name: string; detail?: string } | null>(null);
+  // Milestone BH — workspace-panel activity dots, set when matching tools run
+  // and cleared when the panel opens.
+  const [wsDots, setWsDots] = useState<WorkspaceDots>({ terminal: false, browser: false, diff: false });
+  const flagWorkspaceTool = (name: string) =>
+    setWsDots((d) => {
+      if (name === "run_shell") return { ...d, terminal: true };
+      if (name.startsWith("browser_")) return { ...d, browser: true };
+      if (name === "write_file") return { ...d, diff: true };
+      return d;
+    });
   const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   // Setup status — drives the no-brain banner, voice guards, and help-panel
@@ -587,6 +598,7 @@ export default function ChatPage() {
 
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);
+    res.tools_used?.forEach(flagWorkspaceTool);
     if (res.approval_id) {
       setPendingApproval({ id: res.approval_id, description: res.approval_description ?? "", via: "http" });
     } else {
@@ -658,6 +670,7 @@ export default function ChatPage() {
           setActiveTool({ name: event.name, detail: event.detail });
         } else if (event.type === "tool") {
           setActiveTool((current) => current?.name === event.name ? null : current);
+          flagWorkspaceTool(event.name);
           toolsUsed = [...toolsUsed, event.name];
           toolDetails = [...toolDetails, event.detail];
           // Grow the message's tool-call dropdown live, call by call, rather
@@ -1241,7 +1254,22 @@ export default function ChatPage() {
         onToggleSchedule={handleToggleSchedule}
         onDeleteSchedule={handleDeleteSchedule}
       />
-      <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col">
+      <main id="main" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col">
+
+      {/* Milestone BH — workspace toolbar, mirroring the mobile hamburger's
+          floating position on the opposite corner. */}
+      <div className="absolute right-3 top-3 z-30 sm:right-4">
+        <WorkspacePanels
+          token={token}
+          remote={!!setupStatus?.connection?.remote_restrictions}
+          dots={wsDots}
+          onClearDot={(key) => setWsDots((d) => ({ ...d, [key]: false }))}
+          onHelp={() => setShowHelp(true)}
+          onActivity={openActivity}
+          onScheduled={openScheduled}
+          onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+        />
+      </div>
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (

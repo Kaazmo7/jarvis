@@ -2146,9 +2146,9 @@ Gates: backend pytest 471, `tsc --noEmit`, vitest 54, production build, and a
 `ollama_chat/qwen3:8b` (chat → retry → branch back → edit, plus 404/400
 validation and the migration checks above).
 
-## Queued milestone BH (added 2026-07-17, user request)
+## Milestone BH (added 2026-07-17, user request) — DONE
 
-### BH — Workspace panels: terminal, browser, diff, and overflow menu (the Claude Code chrome)
+### BH — Workspace panels: terminal, browser, diff, and overflow menu (the Claude Code chrome) — DONE (2026-07-17)
 
 Give the app shell a top-right toolbar of workspace panels, modeled on the
 Claude Code desktop chrome:
@@ -2177,6 +2177,37 @@ Esc precedence, body scroll lock). Each button shows a subtle activity dot
 when its panel has something new (a command ran, a page loaded, a file
 changed). Frontend-first milestone; the only backend additions are the
 write_file before-snapshot and a small endpoint/event per panel.
+
+**Delivered:** `backend/workspace.py` (APIRouter `/workspace/*` + the
+session-scoped edit ring buffer): `POST /shell` runs one user-typed command
+through `tools.computer.run_shell` (same timeout/minimal env), audit-logged
+as origin `terminal`, 403 when `came_via_tunnel`; `GET /browser` returns
+url/title/base64 screenshot from the live playwright page via
+`browser_state()` in `browser_automation.py` (never spawns a browser —
+`{active: false}` when idle); `GET /diffs` renders difflib unified diffs
+newest-first (`/dev/null` header marks created files, 20k-char payload cap).
+Capture hooks into `agent._run_tool`'s write_file branch: snapshot before,
+record only after a successful write — every path (chat, stream, approvals,
+autonomous tasks) funnels through it. State is deliberately process-local
+(`workspace.reset()` in lifespan, like `events.reset()`); the durable record
+stays the audit log. Frontend: `WorkspacePanels.tsx` renders the four-button
+toolbar top-right of `main` (terminal button omitted entirely under
+`remote_restrictions`), drawers styled after ActivityCenter; the terminal
+keeps focus on its command input (a TerminalDrawer effect runs after
+Overlay's generic initial-focus, which otherwise lands on ✕ and makes Enter
+close the drawer — found by live-driving it); the browser drawer polls every
+4s while open; dots key off tool names in the existing stream/`tools_used`
+events (`run_shell`/`browser_*`/`write_file`) and clear on open. Overflow
+menu reuses Overlay with a transparent backdrop: Capabilities, Activity,
+Scheduled, Settings, Sign out — all existing handlers. Gates: pytest 483
+(11 new in `test_workspace.py`), tsc, vitest 54, static build, plus a live
+smoke on localhost: terminal round-trip with cwd header, tunnel-header 403,
+browser/diff empty states, overflow → Activity drawer. Known follow-ups:
+populated-diff and live-browser visuals not yet exercised end-to-end in the
+UI (the local qwen model narrated its tool call as text instead of emitting
+one — HANDOFF.md's known flakiness; the capture path is pytest-covered), and
+background-task tool calls don't light dots (no client-side event stream for
+them yet).
 
 ## What NOT to do
 

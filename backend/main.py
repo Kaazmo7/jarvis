@@ -46,6 +46,8 @@ from memory_api import router as memory_router
 from schedules_api import router as schedules_router
 from setup_api import router as setup_router
 from webhooks_api import router as webhooks_router
+import workspace
+from workspace import router as workspace_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).
@@ -286,6 +288,7 @@ async def lifespan(app: FastAPI):
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
     events.reset()
+    workspace.reset()
     # Milestone AN — surface any run_task the process died mid-run as an
     # "interrupted" task_result before the delivery loop starts.
     await _sweep_interrupted_tasks()
@@ -368,6 +371,7 @@ app.include_router(devices_router)
 app.include_router(memory_router)
 app.include_router(schedules_router)
 app.include_router(webhooks_router)
+app.include_router(workspace_router)
 
 
 class ChatRequest(BaseModel):

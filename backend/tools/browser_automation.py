@@ -1,4 +1,5 @@
 import asyncio
+import base64
 
 _playwright_instance = None
 _browser_instance = None
@@ -76,6 +77,27 @@ def _browser_close_sync() -> str:
     _browser_instance = None
     _page_instance = None
     return "Browser closed."
+
+
+def _browser_state_sync() -> dict:
+    """Read-only snapshot for the workspace browser panel (Milestone BH):
+    where the automation session is and what it sees. Never creates a page —
+    an idle backend must not spawn a browser just because the panel opened."""
+    if _page_instance is None:
+        return {"active": False}
+    try:
+        return {
+            "active": True,
+            "url": _page_instance.url,
+            "title": _page_instance.title(),
+            "screenshot": base64.b64encode(_page_instance.screenshot(type="png")).decode("ascii"),
+        }
+    except Exception as e:
+        return {"active": False, "error": str(e)}
+
+
+async def browser_state() -> dict:
+    return await asyncio.to_thread(_browser_state_sync)
 
 
 async def browser_navigate(url: str) -> str:

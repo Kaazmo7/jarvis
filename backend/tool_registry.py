@@ -77,7 +77,20 @@ def _desc_run_code(args: dict) -> str:
 
 
 def _desc_write_file(args: dict) -> str:
+    # Path only — this also feeds the persistent audit log (_audit_detail in
+    # agent.py), which deliberately never stores file content. The approval
+    # prompt and live tool-call UI want the content too; they get it from
+    # agent.py's _rich_detail, which layers it on top of this describer
+    # rather than baking it in here.
     return f"Write to file: {args.get('path')}"
+
+
+def _desc_read_file(args: dict) -> str:
+    return f"Read file: {args.get('path')}"
+
+
+def _desc_list_dir(args: dict) -> str:
+    return f"List directory: {args.get('path')}"
 
 
 def _desc_open_app(args: dict) -> str:
@@ -751,6 +764,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "read_file": ToolDef(
         group="files",
         remote_blocked=True,
+        describe=_desc_read_file,
         schema={
             "type": "function",
             "function": {
@@ -790,6 +804,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "list_dir": ToolDef(
         group="files",
         remote_blocked=True,
+        describe=_desc_list_dir,
         schema={
             "type": "function",
             "function": {

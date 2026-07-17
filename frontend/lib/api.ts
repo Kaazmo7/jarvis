@@ -26,6 +26,7 @@ export type ChatResponse = {
   approval_id?: string | null;
   approval_description?: string | null;
   tools_used?: string[];
+  tool_details?: string[];
   images?: string[];
 };
 
@@ -114,10 +115,10 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
 
 export type StreamEvent =
   | { type: "token"; text: string }
-  | { type: "tool_start"; name: string }
-  | { type: "tool"; name: string }
+  | { type: "tool_start"; name: string; detail?: string }
+  | { type: "tool"; name: string; detail?: string }
   | { type: "approval"; id: string; description: string }
-  | { type: "done"; session_id: string; tools_used: string[]; images?: string[] }
+  | { type: "done"; session_id: string; tools_used: string[]; tool_details?: string[]; images?: string[] }
   | { type: "error"; message: string; session_id: string };
 
 async function* streamEvents(

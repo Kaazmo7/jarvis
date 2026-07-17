@@ -390,6 +390,7 @@ class ChatResponse(BaseModel):
     approval_id: str | None = None
     approval_description: str | None = None
     tools_used: list[str] = []
+    tool_details: list[str] = []  # index-aligned with tools_used; live-session only, never persisted
     images: list[str] = []  # base64 PNGs from generate_image
 
 
@@ -400,10 +401,11 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
             approval_id=result.approval.id,
             approval_description=result.approval.description,
             tools_used=result.tools_used,
+            tool_details=result.tool_details,
         )
     return ChatResponse(
         response=result.reply or "", session_id=result.session_id,
-        tools_used=result.tools_used, images=result.images,
+        tools_used=result.tools_used, tool_details=result.tool_details, images=result.images,
     )
 
 

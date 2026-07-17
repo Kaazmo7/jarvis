@@ -132,6 +132,11 @@ class _ChatState:
     kwargs: dict
     rounds_done: int = 0
     tools_used: list[str] = field(default_factory=list)
+    # Index-aligned with tools_used — the full _rich_detail() for each call, so
+    # a reply resolved through the non-streaming /chat/approve path (every
+    # approval-gated tool: write_file, run_shell, run_code, open_app) still
+    # gets a real detail in its ChatResponse, not just the SSE stream.
+    tool_details: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)  # base64 PNGs for the frontend, never the model
     remote: bool = False   # request came through the public tunnel (Milestone J)
     origin: str = "local"  # audit label: local | remote | device | background
@@ -150,6 +155,7 @@ class ChatResult:
     reply: str | None = None
     approval: ApprovalRequest | None = None
     tools_used: list[str] = field(default_factory=list)
+    tool_details: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)
 
 
@@ -633,6 +639,42 @@ def _describe_action(name: str, args: dict) -> str:
     return f"Run {name} with {args}"
 
 
+_UI_DETAIL_CAP = 8000  # sanity cap only — not a display truncation (frontend scrolls), just
+                        # keeps a pathological multi-MB write_file body out of the SSE payload/DB.
+
+# Arg keys whose values never appear in the call signature below — mirrors the
+# describers' redactions (browser_fill's value; write_file's content is instead
+# shown in full as the detail body). password/token/secret/api_key are
+# defense-in-depth for future tools that name a secret arg the obvious way.
+_REDACTED_ARG_KEYS = {"value", "content", "password", "token", "secret", "api_key"}
+
+
+def _call_signature(name: str, args: dict) -> str:
+    """The exact invocation, redaction-aware — so the tool-call UI can show
+    precisely what ran (every arg, not just the describer's summary)."""
+    safe = {k: ("<redacted>" if k in _REDACTED_ARG_KEYS else v) for k, v in args.items()}
+    return f"{name}({json.dumps(safe, ensure_ascii=False, default=str)})"
+
+
+def _rich_detail(name: str, args: dict) -> str:
+    """Full action detail for surfaces the user is actively looking at live —
+    the approval prompt and the tool-call UI — as opposed to _audit_detail's
+    persistent log entry. Starts from the same describer as the audit log
+    (still redaction-safe: browser_fill hides the value, send_email hides the
+    body — those redactions are about not persisting secrets, not brevity),
+    adds the exact call signature, then layers in content the audit log
+    deliberately omits (write_file's body) since seeing it on screen
+    before/after it runs is exactly the informed-consent and transparency
+    this exists for."""
+    detail = f"{_describe_action(name, args)}\n{_call_signature(name, args)}"
+    if name == "write_file":
+        content = args.get("content", "")
+        detail = f"{detail}\n\n{content}"
+    if len(detail) > _UI_DETAIL_CAP:
+        detail = detail[:_UI_DETAIL_CAP] + f"\n… truncated ({len(detail)} chars total)"
+    return detail
+
+
 def _audit_detail(name: str, args: dict) -> str:
     """Human summary for the audit log. _describe_action's fallback echoes raw
     args (which could leak secret values like set_clipboard/write_file content),
@@ -1003,13 +1045,15 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
             _add_pending(approval_id, _PendingApproval(state=state, tool_call=tc, remaining=tool_calls))
             return ChatResult(
                 session_id=state.session_id,
-                approval=ApprovalRequest(id=approval_id, description=_describe_action(name, args)),
+                approval=ApprovalRequest(id=approval_id, description=_rich_detail(name, args)),
                 tools_used=state.tools_used,
+                tool_details=state.tool_details,
                 images=state.images,
             )
 
         result = await _run_tool(name, args)
         state.tools_used.append(name)
+        state.tool_details.append(_rich_detail(name, args))
         _append_tool_result(state, tc, name, result)
         await memory.log_tool_call(
             name, state.origin, _audit_detail(name, args), session_id=state.session_id
@@ -1070,7 +1114,11 @@ async def _stream_rounds(state: _ChatState):
             # Before the "done" yield — consumers return on it and aclose the
             # generator, so anything after would never run. One-shot per session.
             await _maybe_title(state.session_id, get_settings())
-            yield {"type": "done", "session_id": state.session_id, "tools_used": state.tools_used, "images": state.images}
+            yield {
+                "type": "done", "session_id": state.session_id,
+                "tools_used": state.tools_used, "tool_details": state.tool_details,
+                "images": state.images,
+            }
             return
 
         tool_calls = [accumulated[i] for i in sorted(accumulated) if accumulated[i].function.name]
@@ -1102,7 +1150,7 @@ async def _stream_rounds(state: _ChatState):
                 )
                 result = f"Blocked: {name} cannot be run from a remote connection for security."
                 _append_tool_result(state, tc, name, result)
-                yield {"type": "tool", "name": name}
+                yield {"type": "tool", "name": name, "detail": _rich_detail(name, args)}
                 continue
 
             # Milestone AI — same taint gate as _process_tool_calls.
@@ -1119,21 +1167,24 @@ async def _stream_rounds(state: _ChatState):
                 yield {
                     "type": "approval",
                     "id": approval_id,
-                    "description": _describe_action(name, args),
+                    "description": _rich_detail(name, args),
                     "session_id": state.session_id,
                     "tools_used": state.tools_used,
+                    "tool_details": state.tool_details,
                     "images": state.images,
                 }
                 return
 
-            yield {"type": "tool_start", "name": name}
+            detail = _rich_detail(name, args)
+            yield {"type": "tool_start", "name": name, "detail": detail}
             result = await _run_tool(name, args)
             state.tools_used.append(name)
+            state.tool_details.append(detail)
             _append_tool_result(state, tc, name, result)
             await memory.log_tool_call(
                 name, state.origin, _audit_detail(name, args), session_id=state.session_id
             )
-            yield {"type": "tool", "name": name}
+            yield {"type": "tool", "name": name, "detail": detail}
 
     # Loop exhausted without a final text reply. Forcing another completion
     # risks the model hallucinating garbage from the tool-call-laden history,
@@ -1145,6 +1196,7 @@ async def _stream_rounds(state: _ChatState):
         "message": msg,
         "session_id": state.session_id,
         "tools_used": state.tools_used,
+        "tool_details": state.tool_details,
         "images": state.images,
     }
 
@@ -1277,6 +1329,7 @@ async def _collect_stream(events) -> ChatResult:
                     session_id=event["session_id"],
                     approval=ApprovalRequest(id=event["id"], description=event["description"]),
                     tools_used=event["tools_used"],
+                    tool_details=event["tool_details"],
                     images=event["images"],
                 )
             elif kind in ("done", "error"):
@@ -1284,6 +1337,7 @@ async def _collect_stream(events) -> ChatResult:
                     session_id=event["session_id"],
                     reply=event["message"] if kind == "error" else "".join(reply_parts),
                     tools_used=event["tools_used"],
+                    tool_details=event["tool_details"],
                     images=event["images"],
                 )
     finally:
@@ -1327,6 +1381,7 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
         if approved:
             result = await _run_tool(name, args)
             state.tools_used.append(name)
+            state.tool_details.append(_rich_detail(name, args))
             _append_tool_result(state, tc, name, result)
             await memory.log_tool_call(
                 name, state.origin, _audit_detail(name, args), session_id=state.session_id

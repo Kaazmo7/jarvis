@@ -45,6 +45,9 @@ type Message = {
   text: string;
   time: number;
   tools?: string[];
+  // Streamed turns carry per-call action summaries (e.g. "Write to file: …")
+  // keyed by position, matching tools; history reloads only have the names.
+  toolDetails?: (string | undefined)[];
   imageUrl?: string;
   id?: number;
   siblings?: number[];
@@ -141,33 +144,109 @@ function ImageIcon() {
   );
 }
 
-// Tool-call trace attached to a reply: collapsed to a count by default, opens
-// into a per-call list on click. Grows live during streaming (runTurn updates
-// msg.tools on every "tool" event) and survives reload via the server's
-// persisted tools_used column.
-function ToolCallsBadge({ tools }: { tools: string[] }) {
-  const [open, setOpen] = useState(false);
+function ChevronIcon({ open }: { open: boolean }) {
   return (
-    <span className="relative">
+    <svg
+      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      className={`h-3 w-3 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+      aria-hidden="true"
+    >
+      <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function WrenchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3 w-3 shrink-0" aria-hidden="true">
+      <path
+        d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17a2.1 2.1 0 0 0 3 3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4 2.6-2.6z"
+        strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+// Tool-call trace attached to a reply: collapsed to a count chip by default,
+// expanding inline (above the bubble, pushing content down — not a popover)
+// into a numbered per-call list. Each row shows the call's one-line action
+// summary (first line of its _rich_detail); clicking a row opens the full
+// detail in a scrollable monospace panel. Grows live during streaming
+// (runTurn updates msg.tools on every "tool" event) and survives reload via
+// the server's persisted tools_used column. details is index-aligned with
+// tools and only populated for the live session — a reloaded history entry
+// only has names.
+function ToolCallsBadge({ tools, details }: { tools: string[]; details?: (string | undefined)[] }) {
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const toggleExpanded = (j: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(j)) next.delete(j); else next.add(j);
+      return next;
+    });
+  return (
+    // w-[32rem] only matters while open: it widens the message column up to
+    // its own max-width cap; max-w-full then clamps the panel back to the
+    // resolved column width so nothing overflows on narrow screens.
+    <div className={`mb-1 ${open ? "w-[32rem] max-w-full" : ""}`}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex items-center gap-1 rounded border border-line bg-zinc-900 px-1.5 py-0.5 font-hudmono text-[10px] text-zinc-500 transition-colors hover:text-zinc-300"
+        className={`flex items-center gap-1.5 rounded-md border px-2 py-1 font-hudmono text-[10px] uppercase tracking-wider transition-colors ${
+          open
+            ? "border-cyan-800/60 bg-zinc-900 text-cyan-400"
+            : "border-line bg-zinc-900 text-zinc-500 hover:border-cyan-800/60 hover:text-cyan-400"
+        }`}
       >
-        🔧 {tools.length} tool call{tools.length === 1 ? "" : "s"}
-        <span className={`transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+        <WrenchIcon />
+        {tools.length} tool call{tools.length === 1 ? "" : "s"}
+        <ChevronIcon open={open} />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-20 mt-1 min-w-max overflow-hidden rounded-lg border border-line bg-zinc-900 p-1 shadow-2xl">
-          {tools.map((tool, j) => (
-            <div key={j} className="flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 font-hudmono text-[10px] text-zinc-400">
-              <span className="text-emerald-500">✓</span> {tool}
-            </div>
-          ))}
+        <div className="mt-1 overflow-hidden rounded-lg border border-line bg-surface">
+          {tools.map((tool, j) => {
+            const detail = details?.[j];
+            // First line of the rich detail = the backend's one-line action
+            // description — the row's primary text (Claude Code-style; the
+            // tool name demotes to a tag). Below it in the payload: the exact
+            // call signature, then any content body. History reloads have no
+            // detail, so the name is the fallback primary.
+            const summary = detail?.split("\n", 1)[0];
+            const isOpen = expanded.has(j);
+            return (
+              <div key={j} className={j > 0 ? "border-t border-line/60" : ""}>
+                <button
+                  type="button"
+                  onClick={() => detail && toggleExpanded(j)}
+                  disabled={!detail}
+                  aria-expanded={detail ? isOpen : undefined}
+                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left font-hudmono text-[11px] transition-colors enabled:hover:bg-zinc-900/60 disabled:cursor-default"
+                >
+                  <span className="shrink-0 text-[10px] text-cyan-600/80">
+                    {String(j + 1).padStart(2, "0")}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-300">{summary ?? tool}</span>
+                  {summary && (
+                    <span className="shrink-0 rounded bg-zinc-900 px-1 py-px text-[9px] uppercase tracking-wider text-zinc-600">
+                      {tool}
+                    </span>
+                  )}
+                  <span className="shrink-0 text-emerald-500">✓</span>
+                  {detail && <span className="text-zinc-600"><ChevronIcon open={isOpen} /></span>}
+                </button>
+                {isOpen && detail && (
+                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words border-t border-line/60 bg-black/40 px-3 py-2 font-hudmono text-[11px] leading-relaxed text-zinc-400">
+                    {detail}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -215,7 +294,7 @@ export default function ChatPage() {
     scheduledOpen, scheduledState, openScheduled, closeScheduled, refreshScheduled,
     handleCancelReminder, handleToggleSchedule, handleDeleteSchedule, enableNotifications,
   } = useShellSurfaces(token, handleSessionDeleted);
-  const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [activeTool, setActiveTool] = useState<{ name: string; detail?: string } | null>(null);
   const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   // Setup status — drives the no-brain banner, voice guards, and help-panel
@@ -518,6 +597,7 @@ export default function ChatPage() {
           text: res.response,
           time: Date.now(),
           tools: res.tools_used,
+          toolDetails: res.tool_details,
           imageUrl: res.images?.length ? `data:image/png;base64,${res.images[0]}` : undefined,
         },
       ]);
@@ -564,6 +644,7 @@ export default function ChatPage() {
     try {
       let fullText = "";
       let toolsUsed: string[] = [];
+      let toolDetails: (string | undefined)[] = [];
 
       for await (const event of makeStream(ac.signal)) {
         if (event.type === "token") {
@@ -574,15 +655,16 @@ export default function ChatPage() {
             return next;
           });
         } else if (event.type === "tool_start") {
-          setActiveTool(event.name);
+          setActiveTool({ name: event.name, detail: event.detail });
         } else if (event.type === "tool") {
-          setActiveTool((current) => current === event.name ? null : current);
+          setActiveTool((current) => current?.name === event.name ? null : current);
           toolsUsed = [...toolsUsed, event.name];
+          toolDetails = [...toolDetails, event.detail];
           // Grow the message's tool-call dropdown live, call by call, rather
           // than waiting for "done" — matches the running status pill above it.
           setMessages((prev) => {
             const next = [...prev];
-            next[next.length - 1] = { ...next[next.length - 1], tools: toolsUsed };
+            next[next.length - 1] = { ...next[next.length - 1], tools: toolsUsed, toolDetails };
             return next;
           });
         } else if (event.type === "approval") {
@@ -598,6 +680,7 @@ export default function ChatPage() {
             next[next.length - 1] = {
               ...next[next.length - 1],
               tools: event.tools_used,
+              toolDetails,
               imageUrl: doneImages?.length ? `data:image/png;base64,${doneImages[0]}` : undefined,
             };
             return next;
@@ -1107,7 +1190,7 @@ export default function ChatPage() {
     : orbAnalyser !== null  ? "speaking"
     : (recording || voiceState === "awake") ? "listening"
     : "idle";
-  const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
+  const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool.name}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
 
   if (!token) return null;
 
@@ -1262,6 +1345,9 @@ export default function ChatPage() {
                 </div>
               )}
               <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"} ${isEditing ? "w-full" : ""}`}>
+                {msg.tools && msg.tools.length > 0 && (
+                  <ToolCallsBadge tools={msg.tools} details={msg.toolDetails} />
+                )}
                 <div
                   className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                     msg.role === "user"
@@ -1349,7 +1435,6 @@ export default function ChatPage() {
                       </button>
                     </span>
                   )}
-                  {msg.tools && msg.tools.length > 0 && <ToolCallsBadge tools={msg.tools} />}
                 </div>
               </div>
               {msg.role === "jarvis" && (
@@ -1385,7 +1470,10 @@ export default function ChatPage() {
           {loading && (
             <div className="msg-in flex justify-start">
               <div className="surface-card flex items-center gap-3 px-4 py-2.5" role="status" aria-live="polite">
-                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool}` : "Thinking"}</span>
+                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool.name}` : "Thinking"}</span>
+                {activeTool?.detail && (
+                  <span className="max-w-md truncate font-hudmono text-[10px] normal-case tracking-normal text-zinc-600">{activeTool.detail}</span>
+                )}
                 <span className="hud-loader block w-20 h-[3px]" />
               </div>
             </div>

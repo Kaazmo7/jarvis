@@ -2146,6 +2146,38 @@ Gates: backend pytest 471, `tsc --noEmit`, vitest 54, production build, and a
 `ollama_chat/qwen3:8b` (chat → retry → branch back → edit, plus 404/400
 validation and the migration checks above).
 
+## Queued milestone BH (added 2026-07-17, user request)
+
+### BH — Workspace panels: terminal, browser, diff, and overflow menu (the Claude Code chrome)
+
+Give the app shell a top-right toolbar of workspace panels, modeled on the
+Claude Code desktop chrome:
+
+- **Terminal button** (`>_`) — opens a terminal drawer running through the
+  existing `run_shell` path, so every command inherits the current gating:
+  approval-gated on host mutation, and unavailable entirely from remote
+  origins (`_REMOTE_BLOCKED` — the panel simply doesn't render over the
+  tunnel or Telegram). Not a raw PTY to start: command in, output out,
+  scrollback, working directory shown. A real interactive PTY (streaming,
+  ctrl-c) is a stretch goal and needs its own security review.
+- **Browser button** — surfaces what the browser-automation tools are doing:
+  the current page URL/title plus the latest screenshot from the existing
+  browser session, updating as browser tools fire. Read-only view first;
+  interactive control is out of scope.
+- **Diff button** — shows what Jarvis changed on disk this session. Requires
+  capturing a before-snapshot in the `write_file` path (content is already
+  in hand at approval time) and rendering old→new per file; list of touched
+  files with expandable unified diffs.
+- **Three-dot overflow menu** — collects the header's secondary actions
+  (help/capabilities, activity, scheduled, settings shortcuts, sign out)
+  so the toolbar stays icon-only and calm.
+
+Panels are drawers using the existing `Overlay.tsx` primitive (focus trap,
+Esc precedence, body scroll lock). Each button shows a subtle activity dot
+when its panel has something new (a command ran, a page loaded, a file
+changed). Frontend-first milestone; the only backend additions are the
+write_file before-snapshot and a small endpoint/event per panel.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

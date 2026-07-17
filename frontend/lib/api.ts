@@ -335,12 +335,15 @@ export type DeviceMessage =
 
 export type SetupStatus = {
   needs_onboarding: boolean;
-  llm: { provider: string; model: string; credentials: boolean };
-  connection: {
+  // model and the two objects below arrived with Milestone BB — a pre-BB
+  // backend (e.g. an installed v1.0.1 exe) omits them, and a newer frontend
+  // must degrade to its loading fallbacks instead of crashing.
+  llm: { provider: string; model?: string; credentials: boolean };
+  connection?: {
     origin: "local" | "tunnel" | "telegram";
     remote_restrictions: boolean;
   };
-  approvals: { enabled: boolean };
+  approvals?: { enabled: boolean };
   ollama: { reachable: boolean; chat_model_pulled: boolean; vision_model_pulled: boolean };
   email: { configured: boolean };
   github: { configured: boolean };

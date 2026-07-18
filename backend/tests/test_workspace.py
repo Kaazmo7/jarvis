@@ -127,6 +127,49 @@ def test_terminal_socket_forwards_input_resize_and_kill(monkeypatch):
     assert session.closed == ["killed by user"]
 
 
+def test_manager_never_reattaches_closed_session(monkeypatch):
+    """An interactive shell can ignore SIGTERM, so process.alive() may stay
+    True after close(). A closed session must never be handed back — it eats
+    input silently while still replaying scrollback."""
+    import threading
+
+    import terminal as terminal_mod
+
+    class ImmortalProcess:
+        def __init__(self):
+            self._eof = threading.Event()
+
+        def read(self):
+            self._eof.wait(timeout=5)
+            return ""
+
+        def write(self, data):
+            pass
+
+        def resize(self, cols, rows):
+            pass
+
+        def alive(self):
+            return True  # the shell shrugged off the terminate signal
+
+        def terminate(self):
+            self._eof.set()
+
+    monkeypatch.setattr(terminal_mod, "_spawn", lambda cols, rows: ImmortalProcess())
+
+    async def scenario():
+        manager = terminal_mod.TerminalManager()
+        first = await manager.get_or_start(80, 24)
+        await first.close("idle timeout")
+        second = await manager.get_or_start(80, 24)
+        await second.close("test cleanup")
+        return first, second
+
+    first, second = asyncio.run(scenario())
+    assert first.closed
+    assert second is not first
+
+
 def test_terminal_socket_honors_kill_switch(monkeypatch):
     settings = get_settings().model_copy(update={"terminal_enabled": False})
     monkeypatch.setattr(workspace, "get_settings", lambda: settings)

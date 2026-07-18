@@ -86,10 +86,21 @@ class _PosixProcess:
         return self.process.poll() is None
 
     def terminate(self) -> None:
-        if self.alive():
+        # SIGHUP first — the "terminal went away" signal interactive shells
+        # honor. zsh/bash ignore SIGTERM at an interactive prompt, and the
+        # slave never became their controlling tty (start_new_session), so
+        # closing the master alone hangs up nothing. Escalate to SIGKILL if
+        # the shell is still around after a short grace.
+        for sig in (signal.SIGHUP, signal.SIGKILL):
+            if not self.alive():
+                break
             try:
-                os.killpg(self.process.pid, signal.SIGTERM)
+                os.killpg(self.process.pid, sig)
             except ProcessLookupError:
+                break
+            try:
+                self.process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
                 pass
         try:
             os.close(self._master)
@@ -152,7 +163,7 @@ class TerminalSession:
         self._scrollback: deque[str] = deque()
         self._scrollback_chars = 0
         self._send_lock = asyncio.Lock()
-        self._closed = False
+        self.closed = False
         self._reader = asyncio.create_task(self._read_loop())
         self._idle = asyncio.create_task(self._idle_loop())
 
@@ -182,19 +193,19 @@ class TerminalSession:
             self._socket = None
 
     async def input(self, data: str) -> None:
-        if self._closed:
+        if self.closed:
             return
         self.last_activity = time.monotonic()
         await asyncio.to_thread(self.process.write, data)
 
     async def resize(self, cols: int, rows: int) -> None:
-        if self._closed:
+        if self.closed:
             return
         await asyncio.to_thread(self.process.resize, cols, rows)
 
     async def _read_loop(self) -> None:
         try:
-            while not self._closed:
+            while not self.closed:
                 chunk = await asyncio.to_thread(self.process.read)
                 if not chunk:
                     break
@@ -211,7 +222,7 @@ class TerminalSession:
 
     async def _idle_loop(self) -> None:
         try:
-            while not self._closed:
+            while not self.closed:
                 remaining = _IDLE_TIMEOUT_SECONDS - (time.monotonic() - self.last_activity)
                 if remaining <= 0:
                     await self.close("idle timeout")
@@ -221,28 +232,30 @@ class TerminalSession:
             pass
 
     async def close(self, reason: str) -> None:
-        if self._closed:
+        if self.closed:
             return
-        self._closed = True
+        self.closed = True
         # terminate() also closes the PTY handle when the child has already
         # exited, so natural exits do not leak a master fd/ConPTY handle.
         await asyncio.to_thread(self.process.terminate)
         for task in (self._reader, self._idle):
             if task is not asyncio.current_task() and not task.done():
                 task.cancel()
-        websocket, self._socket = self._socket, None
-        if websocket is not None:
-            try:
-                await websocket.close(code=1000)
-            except Exception:
-                pass
+        # Release the manager slot before touching the socket — a hung peer
+        # must never leave a closed session registered as reattachable.
+        await self._on_exit(self)
         duration = max(0.0, time.monotonic() - self.started_at)
         await memory.log_tool_call(
             "terminal_session",
             "terminal",
             f"Closed interactive terminal after {duration:.1f}s ({reason})",
         )
-        await self._on_exit(self)
+        websocket, self._socket = self._socket, None
+        if websocket is not None:
+            try:
+                await asyncio.wait_for(websocket.close(code=1000), timeout=3)
+            except Exception:
+                pass
 
 
 class TerminalManager:
@@ -252,7 +265,11 @@ class TerminalManager:
 
     async def get_or_start(self, cols: int, rows: int) -> TerminalSession:
         async with self._lock:
-            if self._session is not None and self._session.process.alive():
+            if (
+                self._session is not None
+                and not self._session.closed
+                and self._session.process.alive()
+            ):
                 return self._session
             process = await asyncio.to_thread(_spawn, cols, rows)
             session = TerminalSession(process, self._exited)

@@ -13,7 +13,7 @@ import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
 import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
-import WorkspacePanels, { TerminalPanel, type WorkspaceDots } from "@/app/components/WorkspacePanels";
+import WorkspacePanels, { WorkspaceDock, type DockTab, type WorkspaceDots } from "@/app/components/WorkspacePanels";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
 import HelpModal from "@/app/components/HelpModal";
 import { useShellSurfaces } from "@/app/components/useShellSurfaces";
@@ -299,7 +299,17 @@ export default function ChatPage() {
   // Milestone BH — workspace-panel activity dots, set when matching tools run
   // and cleared when the panel opens.
   const [wsDots, setWsDots] = useState<WorkspaceDots>({ terminal: false, browser: false, diff: false });
-  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [dockTab, setDockTab] = useState<DockTab | null>(null);
+  // Select clears the tab's dot and switches; the toolbar toggles (same tab
+  // closes the dock), while the dock's own tab strip only ever switches.
+  const selectDockTab = (tab: DockTab) => {
+    setWsDots((d) => ({ ...d, [tab]: false }));
+    setDockTab(tab);
+  };
+  const toggleDockTab = (tab: DockTab) => {
+    setWsDots((d) => ({ ...d, [tab]: false }));
+    setDockTab((current) => (current === tab ? null : tab));
+  };
   const flagWorkspaceTool = (name: string) =>
     setWsDots((d) => {
       if (name === "run_shell") return { ...d, terminal: true };
@@ -1264,8 +1274,8 @@ export default function ChatPage() {
           token={token}
           remote={!!setupStatus?.connection?.remote_restrictions}
           dots={wsDots}
-          terminalOpen={terminalOpen}
-          onTerminalToggle={() => setTerminalOpen((open) => !open)}
+          dockTab={dockTab}
+          onDockToggle={toggleDockTab}
           onClearDot={(key) => setWsDots((d) => ({ ...d, [key]: false }))}
           onHelp={() => setShowHelp(true)}
           onActivity={openActivity}
@@ -1677,15 +1687,17 @@ export default function ChatPage() {
       />
       </main>
 
-      {/* Terminal docks beside the chat column and pushes it over (VS Code
-          style) — chat and shell stay interactive at the same time. */}
-      {!setupStatus?.connection?.remote_restrictions && (
-        <TerminalPanel
-          open={terminalOpen}
-          token={token}
-          onClose={() => setTerminalOpen(false)}
-        />
-      )}
+      {/* Milestone BJ — terminal and browser share a tabbed dock beside the
+          chat column, pushing it over (VS Code style) so chat and panel stay
+          interactive at the same time. */}
+      <WorkspaceDock
+        tab={dockTab}
+        token={token}
+        remote={!!setupStatus?.connection?.remote_restrictions}
+        onSelectTab={selectDockTab}
+        onClose={() => setDockTab(null)}
+      />
+
     </div>
   );
 }

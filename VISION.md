@@ -2274,6 +2274,46 @@ workspace/setup pytest 41, full pytest 487 plus the sandbox-blocked sysctl test
 passing separately (488 total), tsc/build, vitest 54, and a real macOS PTY smoke
 covering stream → detach → replay → kill.
 
+## Milestone BJ (added 2026-07-17, user request) — DONE
+
+### BJ — Workspace dock: browser view joins the terminal as tabbed side panels — DONE (2026-07-17)
+
+Fold the browser view into the terminal's docked side panel instead of an
+Overlay drawer, VS Code style: one full-height dock on the right edge of the
+chat column that pushes the chat over (never covers it), with a tab strip to
+switch between Terminal and Browser. Motivation: the drawer blocked the chat
+while open; the dock keeps both the conversation and the workspace panes
+interactive simultaneously.
+
+- **One dock, shared geometry** — a single drag-resizable width (persisted,
+  `jarvis.dockWidth`, migrating the BI `jarvis.terminalWidth` value) serves
+  both tabs; the resize handle, 320px floor, and 85vw mobile cap carry over.
+- **Terminal survives tab switches** — the terminal pane stays mounted (CSS
+  `hidden`) while the browser tab is showing, so switching never drops the
+  PTY socket or its xterm buffer; refits skip while the pane is zero-width
+  (fitting a `display:none` box would collapse the PTY to minimum cols), and
+  focus returns to the shell when its tab does.
+- **Per-pane status strips** — the dock header is tabs + close only; each
+  pane carries its own slim strip (terminal: connection dot, mode, Clear /
+  Kill; browser: activity dot, current URL, read-only label).
+- **Toolbar becomes toggles** — the top-right terminal and browser buttons
+  toggle their dock tab (active state mirrors the open tab, dots still clear
+  on open); the diff drawer and overflow menu stay Overlay drawers. Remote
+  origins get a browser-only dock — the terminal tab doesn't render, same
+  `_REMOTE_BLOCKED` mirror as before. UX deltas from the drawer: the browser
+  pane no longer closes on Esc (it's a persistent panel now, and Esc keeps
+  meaning stream-interrupt in chat), and it polls only while its tab is
+  actually visible.
+
+**Delivered:** frontend-only — `WorkspaceDock` + `TerminalPane` +
+`BrowserPane` replace `TerminalPanel` + the browser Overlay drawer in
+`WorkspacePanels.tsx`; `page.tsx` swaps `terminalOpen` for a `dockTab`
+(`"terminal" | "browser" | null`) with select/toggle handlers. No backend
+changes. Gates: tsc + static build, vitest 54, pytest 489 (unchanged
+backend), and a live localhost smoke: open terminal → run commands → switch
+to browser tab (empty state + poll) → switch back → same shell process,
+buffer, and focus; toolbar toggles and drag-resize verified in both tabs.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

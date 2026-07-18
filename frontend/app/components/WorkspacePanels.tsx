@@ -13,15 +13,16 @@ import {
 } from "@/lib/api";
 import Overlay from "@/app/components/Overlay";
 
-// Milestone BH — the workspace toolbar: terminal, browser view, session
-// diffs, and the overflow menu. Browser/diff are top-right drawers over the
-// chat; the terminal docks as a full-height side panel beside the chat column
-// (VS Code style — the chat shrinks rather than being covered, so both stay
-// interactive). Dots are set by the page when matching tool events stream in
-// (run_shell → terminal, browser_* → browser, write_file → diff) and cleared
-// here on open.
+// Milestone BH/BJ — the workspace toolbar: terminal, browser view, session
+// diffs, and the overflow menu. Terminal and browser live in a shared
+// full-height dock beside the chat column (VS Code style — the chat shrinks
+// rather than being covered, so chat and panel stay interactive at once),
+// switchable via tabs; diff stays a top-right drawer. Dots are set by the
+// page when matching tool events stream in (run_shell → terminal,
+// browser_* → browser, write_file → diff) and cleared on open.
 
 export type WorkspaceDots = { terminal: boolean; browser: boolean; diff: boolean };
+export type DockTab = "terminal" | "browser";
 
 type Props = {
   token: string;
@@ -29,8 +30,8 @@ type Props = {
   // (the backend 403s tunnel requests regardless; this mirrors _REMOTE_BLOCKED).
   remote: boolean;
   dots: WorkspaceDots;
-  terminalOpen: boolean;
-  onTerminalToggle: () => void;
+  dockTab: DockTab | null;
+  onDockToggle: (tab: DockTab) => void;
   onClearDot: (key: keyof WorkspaceDots) => void;
   onHelp: () => void;
   onActivity: () => void;
@@ -38,39 +39,39 @@ type Props = {
   onSignOut: () => void;
 };
 
-type Panel = "browser" | "diff" | "menu" | null;
+type Panel = "diff" | "menu" | null;
 
 type TermEntry = { command: string; output: string };
 
 export default function WorkspacePanels({
-  token, remote, dots, terminalOpen, onTerminalToggle, onClearDot,
+  token, remote, dots, dockTab, onDockToggle, onClearDot,
   onHelp, onActivity, onScheduled, onSignOut,
 }: Props) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel>(null);
-
-  const openPanel = (next: Exclude<Panel, null | "menu">) => {
-    onClearDot(next);
-    setPanel(next);
-  };
 
   return (
     <>
       <div className="pointer-events-auto flex items-center gap-1">
         {!remote && (
           <ToolButton
-            label={terminalOpen ? "Close terminal" : "Open terminal"}
+            label={dockTab === "terminal" ? "Close terminal" : "Open terminal"}
             dot={dots.terminal}
-            active={terminalOpen}
-            onClick={() => { onClearDot("terminal"); onTerminalToggle(); }}
+            active={dockTab === "terminal"}
+            onClick={() => onDockToggle("terminal")}
           >
             <TerminalIcon />
           </ToolButton>
         )}
-        <ToolButton label="Browser view" dot={dots.browser} onClick={() => openPanel("browser")}>
+        <ToolButton
+          label={dockTab === "browser" ? "Close browser view" : "Browser view"}
+          dot={dots.browser}
+          active={dockTab === "browser"}
+          onClick={() => onDockToggle("browser")}
+        >
           <GlobeIcon />
         </ToolButton>
-        <ToolButton label="File changes" dot={dots.diff} onClick={() => openPanel("diff")}>
+        <ToolButton label="File changes" dot={dots.diff} onClick={() => { onClearDot("diff"); setPanel("diff"); }}>
           <DiffIcon />
         </ToolButton>
         <ToolButton label="More" onClick={() => setPanel("menu")}>
@@ -78,7 +79,6 @@ export default function WorkspacePanels({
         </ToolButton>
       </div>
 
-      <BrowserDrawer open={panel === "browser"} token={token} onClose={() => setPanel(null)} />
       <DiffDrawer open={panel === "diff"} token={token} onClose={() => setPanel(null)} />
 
       {/* Overflow menu — Overlay for free Esc/focus handling; transparent
@@ -137,24 +137,125 @@ function ToolButton({ label, dot, active, onClick, children }: {
   );
 }
 
+// --- Workspace dock ----------------------------------------------------------
+
+// Milestone BJ — one right-hand dock hosts the terminal and browser panes as
+// tabs sharing a single drag-resizable width. The terminal pane stays mounted
+// while the dock is open (even on the browser tab) so switching tabs never
+// drops the PTY socket; the browser pane is cheap and remounts per view.
+export function WorkspaceDock({ tab, token, remote, onSelectTab, onClose }: {
+  tab: DockTab | null;
+  token: string;
+  remote: boolean;
+  onSelectTab: (tab: DockTab) => void;
+  onClose: () => void;
+}) {
+  const [width, setWidth] = useState(() => {
+    if (typeof window === "undefined") return 500;
+    const saved = Number(
+      window.localStorage.getItem("jarvis.dockWidth")
+      ?? window.localStorage.getItem("jarvis.terminalWidth")
+    );
+    return Number.isFinite(saved) && saved >= 320 ? saved : 500;
+  });
+  const [resizing, setResizing] = useState(false);
+
+  useEffect(() => {
+    if (!resizing) return;
+    const move = (event: PointerEvent) => {
+      // Keep enough of the chat column usable while dragging wider.
+      const max = Math.max(320, window.innerWidth - 420);
+      setWidth(Math.max(320, Math.min(max, window.innerWidth - event.clientX)));
+    };
+    const stop = () => setResizing(false);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", stop, { once: true });
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", stop);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [resizing]);
+
+  useEffect(() => {
+    window.localStorage.setItem("jarvis.dockWidth", String(width));
+  }, [width]);
+
+  if (tab === null) return null;
+  // Defensive: remote origins have no terminal tab to select.
+  const active = remote && tab === "terminal" ? "browser" : tab;
+
+  return (
+    <section
+      aria-label="Workspace panel"
+      className="relative flex h-full max-w-[85vw] shrink-0 flex-col overflow-hidden border-l border-cyan-950/80 bg-[#080a0f] shadow-[-14px_0_40px_rgba(0,0,0,0.28)]"
+      style={{ width }}
+    >
+      <button
+        type="button"
+        aria-label="Resize panel"
+        onPointerDown={(event) => { event.preventDefault(); setResizing(true); }}
+        className="group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize"
+      >
+        <span className="absolute left-0.5 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+      </button>
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-3 pr-2">
+        <div role="tablist" aria-label="Workspace panes" className="flex h-full min-w-0 items-center">
+          {!remote && (
+            <DockTabButton id="terminal" label="Terminal" active={active === "terminal"} onSelect={onSelectTab}>
+              <TerminalIcon />
+            </DockTabButton>
+          )}
+          <DockTabButton id="browser" label="Browser" active={active === "browser"} onSelect={onSelectTab}>
+            <GlobeIcon />
+          </DockTabButton>
+        </div>
+        <button onClick={onClose} aria-label="Close panel" className="min-h-9 min-w-9 shrink-0 rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200">✕</button>
+      </header>
+      {!remote && (
+        <div className={active === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          <TerminalPane token={token} visible={active === "terminal"} />
+        </div>
+      )}
+      {active === "browser" && <BrowserPane token={token} />}
+    </section>
+  );
+}
+
+function DockTabButton({ id, label, active, onSelect, children }: {
+  id: DockTab; label: string; active: boolean; onSelect: (tab: DockTab) => void; children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={() => onSelect(id)}
+      className={`flex h-full shrink-0 items-center gap-2 border-b-2 px-3 font-hudmono text-[11px] font-medium uppercase tracking-[0.16em] transition-colors ${
+        active ? "border-cyan-400 text-zinc-200" : "border-transparent text-zinc-600 hover:text-zinc-300"
+      }`}
+    >
+      {children}
+      {label}
+    </button>
+  );
+}
+
 // --- Terminal ---------------------------------------------------------------
 
-export function TerminalPanel({ open, token, onClose }: { open: boolean; token: string; onClose: () => void }) {
+function TerminalPane({ token, visible }: { token: string; visible: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const terminalRef = useRef<{ clear: () => void; focus: () => void } | null>(null);
   const [mode, setMode] = useState<"connecting" | "pty" | "fallback">("connecting");
   const [fallbackReason, setFallbackReason] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [width, setWidth] = useState(() => {
-    if (typeof window === "undefined") return 500;
-    const saved = Number(window.localStorage.getItem("jarvis.terminalWidth"));
-    return Number.isFinite(saved) && saved >= 320 ? saved : 500;
-  });
-  const [resizing, setResizing] = useState(false);
 
   useEffect(() => {
-    if (!open || !hostRef.current) return;
+    if (!hostRef.current) return;
     let disposed = false;
     let intentionalClose = false;
     let observer: ResizeObserver | null = null;
@@ -240,7 +341,9 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
           if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ input }));
         });
         observer = new ResizeObserver(() => {
-          if (disposed) return;
+          // Skip refits while the pane is display:none (browser tab active) —
+          // fitting a zero-size box would collapse the PTY to minimum cols.
+          if (disposed || !hostRef.current || hostRef.current.clientWidth === 0) return;
           fit.fit();
           if (socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({ resize: true, cols: terminal.cols, rows: terminal.rows }));
@@ -274,80 +377,41 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
       observer?.disconnect();
       socketRef.current = null;
     };
-  }, [open, token, attempt]);
+  }, [token, attempt]);
 
+  // Returning from the browser tab: put the caret back in the shell.
   useEffect(() => {
-    if (!resizing) return;
-    const move = (event: PointerEvent) => {
-      // Keep enough of the chat column usable while dragging wider.
-      const max = Math.max(320, window.innerWidth - 420);
-      setWidth(Math.max(320, Math.min(max, window.innerWidth - event.clientX)));
-    };
-    const stop = () => setResizing(false);
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", stop, { once: true });
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    return () => {
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", stop);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-  }, [resizing]);
-
-  useEffect(() => {
-    window.localStorage.setItem("jarvis.terminalWidth", String(width));
-  }, [width]);
+    if (visible) terminalRef.current?.focus();
+  }, [visible]);
 
   const kill = () => {
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ kill: true }));
   };
 
-  if (!open) return null;
   return (
-    <section
-      aria-labelledby="terminal-title"
-      className="relative flex h-full max-w-[85vw] shrink-0 flex-col overflow-hidden border-l border-cyan-950/80 bg-[#080a0f] shadow-[-14px_0_40px_rgba(0,0,0,0.28)]"
-      style={{ width }}
-    >
-      <button
-        type="button"
-        aria-label="Resize terminal"
-        onPointerDown={(event) => { event.preventDefault(); setResizing(true); }}
-        className="group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize"
-      >
-        <span className="absolute left-0.5 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
-      </button>
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-4 pr-3">
-        <div className="flex h-full min-w-0 items-center gap-3">
-          <div className="flex h-full shrink-0 items-center gap-2 border-b-2 border-cyan-400 px-2">
-            <TerminalIcon />
-            <h2 id="terminal-title" className="font-hudmono text-[11px] font-medium uppercase tracking-[0.16em] text-zinc-200">Terminal</h2>
-          </div>
+    <>
+      <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.05] pl-4 pr-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${mode === "pty" ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : mode === "connecting" ? "animate-pulse bg-amber-400" : "bg-red-400"}`} />
-          <p className="hidden truncate font-hudmono text-[10px] text-zinc-600 sm:block">
+          <p className="truncate font-hudmono text-[10px] text-zinc-600">
             {mode === "pty" ? "LOCAL SHELL · SESSION PERSISTENT" : mode === "connecting" ? "CONNECTING TO PTY" : "RESTRICTED COMMAND MODE"}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {mode === "pty" && (
+        {mode === "pty" && (
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               onClick={() => { terminalRef.current?.clear(); terminalRef.current?.focus(); }}
-              className="min-h-9 rounded-md px-2.5 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-300"
+              className="rounded-md px-2 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-300"
             >
               Clear
             </button>
-          )}
-          {mode === "pty" && (
-            <button onClick={kill} className="min-h-9 rounded-md px-2.5 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600 hover:bg-red-950/40 hover:text-red-300">
+            <button onClick={kill} className="rounded-md px-2 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600 hover:bg-red-950/40 hover:text-red-300">
               Kill
             </button>
-          )}
-          <button onClick={onClose} aria-label="Close terminal" className="min-h-9 min-w-9 rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200">✕</button>
-        </div>
-      </header>
+          </div>
+        )}
+      </div>
       {mode === "fallback" ? (
         <OneShotTerminal
           token={token}
@@ -365,7 +429,7 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
           )}
         </div>
       )}
-    </section>
+    </>
   );
 }
 
@@ -450,7 +514,9 @@ function OneShotTerminal({ token, reason, onRetry }: { token: string; reason: st
 
 // --- Browser view -----------------------------------------------------------
 
-function BrowserDrawer({ open, token, onClose }: { open: boolean; token: string; onClose: () => void }) {
+// Read-only view of what the browser-automation tools see, as a dock pane.
+// Mounted only while its tab is active, so polling stops on switch/close.
+function BrowserPane({ token }: { token: string }) {
   const [state, setState] = useState<BrowserState | null>(null);
 
   const refresh = useCallback(async () => {
@@ -461,32 +527,21 @@ function BrowserDrawer({ open, token, onClose }: { open: boolean; token: string;
     }
   }, [token]);
 
-  // Fetch on open, then poll while open — the agent may be mid-browse.
+  // Fetch on mount, then poll — the agent may be mid-browse.
   useEffect(() => {
-    if (!open) return;
     void refresh();
     const timer = window.setInterval(() => void refresh(), 4000);
     return () => clearInterval(timer);
-  }, [open, refresh]);
+  }, [refresh]);
 
-  if (!open) return null;
   return (
-    <Overlay
-      open={open}
-      onClose={onClose}
-      labelledBy="browser-title"
-      backdropLabel="Close browser view"
-      panelClassName="absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-sidebar shadow-2xl sm:w-[560px]"
-    >
-      <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
-        <div className="min-w-0">
-          <h2 id="browser-title" className="text-base font-medium text-zinc-100">Browser</h2>
-          <p className="mt-0.5 truncate font-hudmono text-xs text-zinc-500">
-            {state?.active ? state.url : "What Jarvis's browser automation sees — read-only"}
-          </p>
-        </div>
-        <button onClick={onClose} aria-label="Close browser view" className="min-h-11 min-w-11 shrink-0 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
-      </header>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-white/[0.05] px-4">
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${state?.active ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-zinc-600"}`} />
+        <p className="truncate font-hudmono text-[10px] text-zinc-600">
+          {state?.active ? state.url : "AGENT BROWSER · READ-ONLY"}
+        </p>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {state?.active ? (
           <>
@@ -504,7 +559,7 @@ function BrowserDrawer({ open, token, onClose }: { open: boolean; token: string;
           </p>
         )}
       </div>
-    </Overlay>
+    </div>
   );
 }
 

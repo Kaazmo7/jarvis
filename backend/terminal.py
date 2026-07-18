@@ -26,6 +26,15 @@ class TerminalUnavailable(RuntimeError):
     pass
 
 
+def _terminal_env() -> dict[str, str]:
+    """Keep the user's complete environment, adding only capability hints
+    that a browser-backed xterm can truthfully support."""
+    env = os.environ.copy()
+    env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor"})
+    env.setdefault("CLICOLOR", "1")  # macOS/BSD ls color output
+    return env
+
+
 class _PosixProcess:
     def __init__(self, cols: int, rows: int):
         import fcntl
@@ -46,7 +55,7 @@ class _PosixProcess:
                 stdout=slave,
                 stderr=slave,
                 cwd=os.getcwd(),
-                env=os.environ.copy(),
+                env=_terminal_env(),
                 start_new_session=True,
                 close_fds=True,
             )
@@ -97,7 +106,7 @@ class _WindowsProcess:
 
         shell = os.environ.get("COMSPEC") or "cmd.exe"
         self.process = PtyProcess.spawn(
-            [shell], cwd=os.getcwd(), env=os.environ.copy(), dimensions=(rows, cols)
+            [shell], cwd=os.getcwd(), env=_terminal_env(), dimensions=(rows, cols)
         )
 
     def read(self) -> str:

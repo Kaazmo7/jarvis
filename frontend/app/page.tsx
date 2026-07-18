@@ -13,7 +13,7 @@ import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
 import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
-import WorkspacePanels, { type WorkspaceDots } from "@/app/components/WorkspacePanels";
+import WorkspacePanels, { TerminalPanel, type WorkspaceDots } from "@/app/components/WorkspacePanels";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
 import HelpModal from "@/app/components/HelpModal";
 import { useShellSurfaces } from "@/app/components/useShellSurfaces";
@@ -299,6 +299,7 @@ export default function ChatPage() {
   // Milestone BH — workspace-panel activity dots, set when matching tools run
   // and cleared when the panel opens.
   const [wsDots, setWsDots] = useState<WorkspaceDots>({ terminal: false, browser: false, diff: false });
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const flagWorkspaceTool = (name: string) =>
     setWsDots((d) => {
       if (name === "run_shell") return { ...d, terminal: true };
@@ -1263,6 +1264,8 @@ export default function ChatPage() {
           token={token}
           remote={!!setupStatus?.connection?.remote_restrictions}
           dots={wsDots}
+          terminalOpen={terminalOpen}
+          onTerminalToggle={() => setTerminalOpen((open) => !open)}
           onClearDot={(key) => setWsDots((d) => ({ ...d, [key]: false }))}
           onHelp={() => setShowHelp(true)}
           onActivity={openActivity}
@@ -1541,6 +1544,14 @@ export default function ChatPage() {
         </div>
 
       </div>{/* end main row */}
+
+      {!setupStatus?.connection?.remote_restrictions && (
+        <TerminalPanel
+          open={terminalOpen}
+          token={token}
+          onClose={() => setTerminalOpen(false)}
+        />
+      )}
 
       <div className="composer-safe shrink-0 pt-2">
         <div className="relative mx-auto max-w-3xl">

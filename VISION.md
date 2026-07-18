@@ -2262,10 +2262,13 @@ environment; Windows uses `pywinpty`/ConPTY (conditional dependency and
 the query-param JWT, rejects tunnel handshakes before accept, and honors the
 restart-required `TERMINAL_ENABLED` kill switch. Audit rows contain only session
 open/close, duration, and close reason—never input. The xterm.js + fit-addon
-drawer dynamically loads the heavyweight terminal code, forwards data and
+panel dynamically loads the heavyweight terminal code, forwards data and
 resize events, keeps focused Escape inside xterm, reconnects to persistent
 scrollback, offers Kill session, and drops into BH's one-shot command UI on
-component/socket/PTY failure with an explicit retry. Security and packaging
+component/socket/PTY failure with an explicit retry. A visual follow-up docks
+the terminal as a vertically resizable workspace band between chat and the
+composer (rather than covering either), adds full truecolor ANSI theming and
+polished session chrome. Security and packaging
 tradeoffs are documented in `docs/security.md` and `docs/desktop.md`. Gates:
 workspace/setup pytest 41, full pytest 487 plus the sandbox-blocked sysctl test
 passing separately (488 total), tsc/build, vitest 54, and a real macOS PTY smoke

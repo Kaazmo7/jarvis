@@ -146,6 +146,23 @@ input { font: inherit; }
   border-radius: 0.875rem;
 }
 
+/* Docked terminal: xterm owns the text palette; this keeps its chrome equally
+   quiet and makes the scrollbar feel native to the panel rather than a web
+   page embedded inside it. */
+.terminal-stage .xterm { height: 100%; }
+.terminal-stage .xterm-viewport {
+  scrollbar-color: rgba(82, 92, 107, 0.7) transparent;
+  scrollbar-width: thin;
+}
+.terminal-stage .xterm-viewport::-webkit-scrollbar { width: 8px; }
+.terminal-stage .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+.terminal-stage .xterm-viewport::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(82, 92, 107, 0.7);
+  background-clip: padding-box;
+}
+
 .field-calm {
   background: #111113;
   border: 1px solid var(--line);

@@ -28,6 +28,8 @@ type Props = {
   // (the backend 403s tunnel requests regardless; this mirrors _REMOTE_BLOCKED).
   remote: boolean;
   dots: WorkspaceDots;
+  terminalOpen: boolean;
+  onTerminalToggle: () => void;
   onClearDot: (key: keyof WorkspaceDots) => void;
   onHelp: () => void;
   onActivity: () => void;
@@ -35,12 +37,13 @@ type Props = {
   onSignOut: () => void;
 };
 
-type Panel = "terminal" | "browser" | "diff" | "menu" | null;
+type Panel = "browser" | "diff" | "menu" | null;
 
 type TermEntry = { command: string; output: string };
 
 export default function WorkspacePanels({
-  token, remote, dots, onClearDot, onHelp, onActivity, onScheduled, onSignOut,
+  token, remote, dots, terminalOpen, onTerminalToggle, onClearDot,
+  onHelp, onActivity, onScheduled, onSignOut,
 }: Props) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel>(null);
@@ -54,7 +57,12 @@ export default function WorkspacePanels({
     <>
       <div className="pointer-events-auto flex items-center gap-1">
         {!remote && (
-          <ToolButton label="Terminal" dot={dots.terminal} onClick={() => openPanel("terminal")}>
+          <ToolButton
+            label={terminalOpen ? "Close terminal" : "Open terminal"}
+            dot={dots.terminal}
+            active={terminalOpen}
+            onClick={() => { onClearDot("terminal"); onTerminalToggle(); }}
+          >
             <TerminalIcon />
           </ToolButton>
         )}
@@ -69,7 +77,6 @@ export default function WorkspacePanels({
         </ToolButton>
       </div>
 
-      <TerminalDrawer open={panel === "terminal"} token={token} onClose={() => setPanel(null)} />
       <BrowserDrawer open={panel === "browser"} token={token} onClose={() => setPanel(null)} />
       <DiffDrawer open={panel === "diff"} token={token} onClose={() => setPanel(null)} />
 
@@ -108,8 +115,8 @@ export default function WorkspacePanels({
   );
 }
 
-function ToolButton({ label, dot, onClick, children }: {
-  label: string; dot?: boolean; onClick: () => void; children: React.ReactNode;
+function ToolButton({ label, dot, active, onClick, children }: {
+  label: string; dot?: boolean; active?: boolean; onClick: () => void; children: React.ReactNode;
 }) {
   return (
     <button
@@ -117,7 +124,11 @@ function ToolButton({ label, dot, onClick, children }: {
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-zinc-900/80 text-zinc-500 transition-colors hover:border-cyan-800/60 hover:text-cyan-300"
+      className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+        active
+          ? "border-cyan-700/70 bg-cyan-950/40 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.08)]"
+          : "border-line bg-zinc-900/80 text-zinc-500 hover:border-cyan-800/60 hover:text-cyan-300"
+      }`}
     >
       {children}
       {dot && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-cyan-400" aria-hidden="true" />}
@@ -127,12 +138,15 @@ function ToolButton({ label, dot, onClick, children }: {
 
 // --- Terminal ---------------------------------------------------------------
 
-function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string; onClose: () => void }) {
+export function TerminalPanel({ open, token, onClose }: { open: boolean; token: string; onClose: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const terminalRef = useRef<{ clear: () => void; focus: () => void } | null>(null);
   const [mode, setMode] = useState<"connecting" | "pty" | "fallback">("connecting");
   const [fallbackReason, setFallbackReason] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [height, setHeight] = useState(320);
+  const [resizing, setResizing] = useState(false);
 
   useEffect(() => {
     if (!open || !hostRef.current) return;
@@ -145,18 +159,43 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
       ([{ Terminal }, { FitAddon }]) => {
         if (disposed || !hostRef.current) return;
         const terminal = new Terminal({
+          allowTransparency: true,
           cursorBlink: true,
+          cursorStyle: "bar",
+          cursorWidth: 2,
           convertEol: false,
-          fontFamily: "var(--font-hudmono), ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontSize: 12,
-          scrollback: 5000,
+          fontFamily: "SFMono-Regular, Cascadia Code, JetBrains Mono, Menlo, Consolas, monospace",
+          fontSize: 13,
+          fontWeight: "400",
+          fontWeightBold: "600",
+          letterSpacing: 0,
+          lineHeight: 1.3,
+          scrollback: 8000,
           theme: {
-            background: "#08090b",
-            foreground: "#b7bcc5",
-            cursor: "#22d3ee",
-            selectionBackground: "#164e6388",
+            background: "#080a0f",
+            foreground: "#c9d1d9",
+            cursor: "#67e8f9",
+            cursorAccent: "#080a0f",
+            selectionBackground: "#164e63aa",
+            black: "#161b22",
+            red: "#ff7b72",
+            green: "#7ee787",
+            yellow: "#d29922",
+            blue: "#79c0ff",
+            magenta: "#d2a8ff",
+            cyan: "#56d4dd",
+            white: "#b1bac4",
+            brightBlack: "#6e7681",
+            brightRed: "#ffa198",
+            brightGreen: "#aff5b4",
+            brightYellow: "#e3b341",
+            brightBlue: "#a5d6ff",
+            brightMagenta: "#e2c5ff",
+            brightCyan: "#b3f0ff",
+            brightWhite: "#f0f6fc",
           },
         });
+        terminalRef.current = terminal;
         const fit = new FitAddon();
         terminal.loadAddon(fit);
         terminal.attachCustomKeyEventHandler((event) => {
@@ -204,6 +243,7 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
           inputDisposable.dispose();
           socket.close();
           terminal.dispose();
+          terminalRef.current = null;
         };
       },
       () => {
@@ -223,6 +263,25 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
     };
   }, [open, token, attempt]);
 
+  useEffect(() => {
+    if (!resizing) return;
+    const move = (event: PointerEvent) => {
+      const composerReserve = 170;
+      setHeight(Math.max(190, Math.min(window.innerHeight * 0.65, window.innerHeight - event.clientY - composerReserve)));
+    };
+    const stop = () => setResizing(false);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", stop, { once: true });
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", stop);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [resizing]);
+
   const kill = () => {
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ kill: true }));
@@ -230,27 +289,45 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
 
   if (!open) return null;
   return (
-    <Overlay
-      open={open}
-      onClose={onClose}
-      labelledBy="terminal-title"
-      backdropLabel="Close terminal"
-      panelClassName="absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-sidebar shadow-2xl sm:w-[720px]"
+    <section
+      aria-labelledby="terminal-title"
+      className="relative flex shrink-0 flex-col overflow-hidden border-y border-cyan-950/80 bg-[#080a0f] shadow-[0_-14px_40px_rgba(0,0,0,0.28)]"
+      style={{ height }}
     >
-      <header className="flex items-center justify-between border-b border-line px-5 py-3">
-        <div>
-          <h2 id="terminal-title" className="text-base font-medium text-zinc-100">Terminal</h2>
-          <p className="mt-0.5 font-hudmono text-xs text-zinc-500">
-            {mode === "pty" ? "Interactive local shell" : mode === "connecting" ? "Connecting…" : "Command mode fallback"}
+      <button
+        type="button"
+        aria-label="Resize terminal"
+        onPointerDown={(event) => { event.preventDefault(); setResizing(true); }}
+        className="group absolute inset-x-0 top-0 z-10 h-2 cursor-row-resize"
+      >
+        <span className="absolute left-1/2 top-0.5 h-0.5 w-12 -translate-x-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+      </button>
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] px-3 pt-1 sm:px-4">
+        <div className="flex h-full items-center gap-3">
+          <div className="flex h-full items-center gap-2 border-b-2 border-cyan-400 px-2">
+            <TerminalIcon />
+            <h2 id="terminal-title" className="font-hudmono text-[11px] font-medium uppercase tracking-[0.16em] text-zinc-200">Terminal</h2>
+          </div>
+          <span className={`h-1.5 w-1.5 rounded-full ${mode === "pty" ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : mode === "connecting" ? "animate-pulse bg-amber-400" : "bg-red-400"}`} />
+          <p className="hidden font-hudmono text-[10px] text-zinc-600 sm:block">
+            {mode === "pty" ? "LOCAL SHELL · SESSION PERSISTENT" : mode === "connecting" ? "CONNECTING TO PTY" : "RESTRICTED COMMAND MODE"}
           </p>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           {mode === "pty" && (
-            <button onClick={kill} className="min-h-11 rounded-lg px-3 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-red-300">
-              Kill session
+            <button
+              onClick={() => { terminalRef.current?.clear(); terminalRef.current?.focus(); }}
+              className="min-h-9 rounded-md px-2.5 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-300"
+            >
+              Clear
             </button>
           )}
-          <button onClick={onClose} aria-label="Close terminal" className="min-h-11 min-w-11 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
+          {mode === "pty" && (
+            <button onClick={kill} className="min-h-9 rounded-md px-2.5 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600 hover:bg-red-950/40 hover:text-red-300">
+              Kill
+            </button>
+          )}
+          <button onClick={onClose} aria-label="Close terminal" className="min-h-9 min-w-9 rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200">✕</button>
         </div>
       </header>
       {mode === "fallback" ? (
@@ -263,14 +340,14 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
           }}
         />
       ) : (
-        <div className="relative min-h-0 flex-1 bg-[#08090b] p-2">
+        <div className="terminal-stage relative min-h-0 flex-1 bg-[radial-gradient(circle_at_70%_0%,rgba(8,145,178,0.055),transparent_38%),#080a0f] px-3 py-2 sm:px-4">
           <div ref={hostRef} className="h-full w-full" aria-label="Interactive terminal" />
           {mode === "connecting" && (
             <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center font-hudmono text-xs text-zinc-600">Starting shell…</p>
           )}
         </div>
       )}
-    </Overlay>
+    </section>
   );
 }
 

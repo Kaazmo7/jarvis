@@ -1545,14 +1545,6 @@ export default function ChatPage() {
 
       </div>{/* end main row */}
 
-      {!setupStatus?.connection?.remote_restrictions && (
-        <TerminalPanel
-          open={terminalOpen}
-          token={token}
-          onClose={() => setTerminalOpen(false)}
-        />
-      )}
-
       <div className="composer-safe shrink-0 pt-2">
         <div className="relative mx-auto max-w-3xl">
           {attachedImagePreviewUrl && (
@@ -1684,6 +1676,16 @@ export default function ChatPage() {
         onTry={(ex) => sendUserMessage(ex)}
       />
       </main>
+
+      {/* Terminal docks beside the chat column and pushes it over (VS Code
+          style) — chat and shell stay interactive at the same time. */}
+      {!setupStatus?.connection?.remote_restrictions && (
+        <TerminalPanel
+          open={terminalOpen}
+          token={token}
+          onClose={() => setTerminalOpen(false)}
+        />
+      )}
     </div>
   );
 }

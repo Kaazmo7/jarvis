@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Orbitron, Share_Tech_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono, Orbitron, Share_Tech_Mono } from "next/font/google";
 import "./globals.css";
 import SwRegister from "./sw-register";
 import { ToastProvider } from "./components/ToastProvider";
@@ -21,6 +21,13 @@ const shareTechMono = Share_Tech_Mono({
   variable: "--font-hud-mono",
 });
 
+// Share Tech Mono is a display face — fine for HUD labels, illegible as a
+// working shell font. The terminal gets a real coding mono instead.
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-term-mono",
+});
+
 export const metadata: Metadata = {
   title: "Jarvis",
   description: "Personal AI assistant",
@@ -35,7 +42,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`h-full ${inter.variable} ${orbitron.variable} ${shareTechMono.variable}`}>
+    <html lang="en" className={`h-full ${inter.variable} ${orbitron.variable} ${shareTechMono.variable} ${jetbrainsMono.variable}`}>
       <body className="h-full">
         <SwRegister />
         <ToastProvider>{children}</ToastProvider>

@@ -14,11 +14,12 @@ import {
 import Overlay from "@/app/components/Overlay";
 
 // Milestone BH — the workspace toolbar: terminal, browser view, session
-// diffs, and the overflow menu, as top-right drawers over the chat. The
-// component stays mounted while the shell lives, so terminal scrollback and
-// dot state survive open/close. Dots are set by the page when matching tool
-// events stream in (run_shell → terminal, browser_* → browser, write_file →
-// diff) and cleared here on open.
+// diffs, and the overflow menu. Browser/diff are top-right drawers over the
+// chat; the terminal docks as a full-height side panel beside the chat column
+// (VS Code style — the chat shrinks rather than being covered, so both stay
+// interactive). Dots are set by the page when matching tool events stream in
+// (run_shell → terminal, browser_* → browser, write_file → diff) and cleared
+// here on open.
 
 export type WorkspaceDots = { terminal: boolean; browser: boolean; diff: boolean };
 
@@ -145,7 +146,11 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
   const [mode, setMode] = useState<"connecting" | "pty" | "fallback">("connecting");
   const [fallbackReason, setFallbackReason] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [height, setHeight] = useState(320);
+  const [width, setWidth] = useState(() => {
+    if (typeof window === "undefined") return 500;
+    const saved = Number(window.localStorage.getItem("jarvis.terminalWidth"));
+    return Number.isFinite(saved) && saved >= 320 ? saved : 500;
+  });
   const [resizing, setResizing] = useState(false);
 
   useEffect(() => {
@@ -158,18 +163,24 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
     void Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]).then(
       ([{ Terminal }, { FitAddon }]) => {
         if (disposed || !hostRef.current) return;
+        // xterm measures glyphs itself, so it needs the real (build-hashed)
+        // family name behind --font-term-mono, not the CSS variable.
+        const loadedMono = getComputedStyle(document.documentElement)
+          .getPropertyValue("--font-term-mono")
+          .trim();
+        const monoStack = "Menlo, Consolas, 'DejaVu Sans Mono', monospace";
         const terminal = new Terminal({
           allowTransparency: true,
           cursorBlink: true,
           cursorStyle: "bar",
           cursorWidth: 2,
           convertEol: false,
-          fontFamily: "SFMono-Regular, Cascadia Code, JetBrains Mono, Menlo, Consolas, monospace",
-          fontSize: 13,
+          fontFamily: loadedMono ? `${loadedMono}, ${monoStack}` : monoStack,
+          fontSize: 14,
           fontWeight: "400",
           fontWeightBold: "600",
           letterSpacing: 0,
-          lineHeight: 1.3,
+          lineHeight: 1.25,
           scrollback: 8000,
           theme: {
             background: "#080a0f",
@@ -205,6 +216,8 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
         terminal.open(hostRef.current);
         fit.fit();
         terminal.focus();
+        // If the webfont lands after open(), remeasure so cells match it.
+        void document.fonts.ready.then(() => { if (!disposed) fit.fit(); });
 
         const socket = new WebSocket(
           `${apiBase().replace(/^http/, "ws")}/workspace/terminal?token=${encodeURIComponent(token)}`
@@ -266,13 +279,14 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
   useEffect(() => {
     if (!resizing) return;
     const move = (event: PointerEvent) => {
-      const composerReserve = 170;
-      setHeight(Math.max(190, Math.min(window.innerHeight * 0.65, window.innerHeight - event.clientY - composerReserve)));
+      // Keep enough of the chat column usable while dragging wider.
+      const max = Math.max(320, window.innerWidth - 420);
+      setWidth(Math.max(320, Math.min(max, window.innerWidth - event.clientX)));
     };
     const stop = () => setResizing(false);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", stop, { once: true });
-    document.body.style.cursor = "row-resize";
+    document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     return () => {
       document.removeEventListener("pointermove", move);
@@ -281,6 +295,10 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
       document.body.style.userSelect = "";
     };
   }, [resizing]);
+
+  useEffect(() => {
+    window.localStorage.setItem("jarvis.terminalWidth", String(width));
+  }, [width]);
 
   const kill = () => {
     const socket = socketRef.current;
@@ -291,29 +309,29 @@ export function TerminalPanel({ open, token, onClose }: { open: boolean; token: 
   return (
     <section
       aria-labelledby="terminal-title"
-      className="relative flex shrink-0 flex-col overflow-hidden border-y border-cyan-950/80 bg-[#080a0f] shadow-[0_-14px_40px_rgba(0,0,0,0.28)]"
-      style={{ height }}
+      className="relative flex h-full max-w-[85vw] shrink-0 flex-col overflow-hidden border-l border-cyan-950/80 bg-[#080a0f] shadow-[-14px_0_40px_rgba(0,0,0,0.28)]"
+      style={{ width }}
     >
       <button
         type="button"
         aria-label="Resize terminal"
         onPointerDown={(event) => { event.preventDefault(); setResizing(true); }}
-        className="group absolute inset-x-0 top-0 z-10 h-2 cursor-row-resize"
+        className="group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize"
       >
-        <span className="absolute left-1/2 top-0.5 h-0.5 w-12 -translate-x-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+        <span className="absolute left-0.5 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
       </button>
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] px-3 pt-1 sm:px-4">
-        <div className="flex h-full items-center gap-3">
-          <div className="flex h-full items-center gap-2 border-b-2 border-cyan-400 px-2">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-4 pr-3">
+        <div className="flex h-full min-w-0 items-center gap-3">
+          <div className="flex h-full shrink-0 items-center gap-2 border-b-2 border-cyan-400 px-2">
             <TerminalIcon />
             <h2 id="terminal-title" className="font-hudmono text-[11px] font-medium uppercase tracking-[0.16em] text-zinc-200">Terminal</h2>
           </div>
-          <span className={`h-1.5 w-1.5 rounded-full ${mode === "pty" ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : mode === "connecting" ? "animate-pulse bg-amber-400" : "bg-red-400"}`} />
-          <p className="hidden font-hudmono text-[10px] text-zinc-600 sm:block">
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${mode === "pty" ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : mode === "connecting" ? "animate-pulse bg-amber-400" : "bg-red-400"}`} />
+          <p className="hidden truncate font-hudmono text-[10px] text-zinc-600 sm:block">
             {mode === "pty" ? "LOCAL SHELL · SESSION PERSISTENT" : mode === "connecting" ? "CONNECTING TO PTY" : "RESTRICTED COMMAND MODE"}
           </p>
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           {mode === "pty" && (
             <button
               onClick={() => { terminalRef.current?.clear(); terminalRef.current?.focus(); }}
@@ -390,7 +408,7 @@ function OneShotTerminal({ token, reason, onRetry }: { token: string; reason: st
         <p className="truncate font-hudmono text-xs text-amber-300">{reason} {cwd ?? ""}</p>
         <button onClick={onRetry} className="min-h-9 shrink-0 rounded-lg px-3 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-white">Retry PTY</button>
       </div>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-black/40 p-4 font-hudmono text-[12px] leading-relaxed">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-black/40 p-4 font-termmono text-[13px] leading-relaxed">
         {entries.length === 0 && (
           <p className="text-zinc-600">One command at a time through Jarvis&apos;s restricted shell executor. Local connections only.</p>
         )}
@@ -416,7 +434,7 @@ function OneShotTerminal({ token, reason, onRetry }: { token: string; reason: st
           placeholder="command"
           autoComplete="off"
           spellCheck={false}
-          className="field-calm min-h-11 w-full min-w-0 flex-1 bg-transparent font-hudmono text-sm text-zinc-100 outline-none placeholder:text-zinc-700"
+          className="field-calm min-h-11 w-full min-w-0 flex-1 bg-transparent font-termmono text-sm text-zinc-100 outline-none placeholder:text-zinc-700"
         />
         <button
           type="submit"

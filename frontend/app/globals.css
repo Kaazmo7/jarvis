@@ -4,6 +4,7 @@
   --font-sans: var(--font-inter);
   --font-orbitron: var(--font-display);
   --font-hudmono: var(--font-hud-mono);
+  --font-termmono: var(--font-term-mono);
   --color-app-bg: var(--app-bg);
   --color-sidebar: var(--sidebar-bg);
   --color-surface: var(--surface);

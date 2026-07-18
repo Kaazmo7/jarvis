@@ -32,7 +32,8 @@ $collect = @(
     "kokoro_onnx", "espeakng_loader", "phonemizer",     # Phase 21
     "language_tags", "csvw", "segments",                # phonemizer JSON data chain
     "sounddevice",                                      # Milestone E - PortAudio
-    "keyring"                                           # Milestone AR - Win credential backend
+    "keyring",                                          # Milestone AR - Win credential backend
+    "winpty"                                            # Milestone BI - interactive ConPTY
 )
 $piArgs = @("--onefile", "--noconfirm", "--name", "jarvis-backend")
 foreach ($c in $collect) { $piArgs += @("--collect-all", $c) }

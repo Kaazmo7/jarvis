@@ -223,6 +223,11 @@ const SECTIONS: SectionDef[] = [
     title: "Advanced",
     fields: [
       {
+        name: "terminal_enabled",
+        label: "Interactive local terminal (restart required; disable to remove the PTY surface entirely)",
+        kind: "checkbox",
+      },
+      {
         name: "code_sandbox",
         label: "run_code Python sandbox (docker = network-none container, no host access; PowerShell/shell always run on the host)",
         kind: "select",

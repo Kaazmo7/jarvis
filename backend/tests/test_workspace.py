@@ -1,10 +1,11 @@
-"""Milestone BH — workspace panel APIs: terminal, browser view, diff list.
+"""Milestones BH/BI — workspace panels and interactive terminal socket.
 Model-free; the shell executor is faked (the real one shells out to cmd)."""
 
 import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 import agent
 import main
@@ -15,6 +16,10 @@ from config import get_settings
 
 def _auth() -> dict:
     return {"Authorization": f"Bearer {create_access_token(get_settings())}"}
+
+
+def _token() -> str:
+    return create_access_token(get_settings())
 
 
 @pytest.mark.parametrize(
@@ -56,6 +61,80 @@ def test_shell_blocked_over_tunnel(monkeypatch):
             headers={**_auth(), "CF-Connecting-IP": "203.0.113.9"},
         )
     assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "path,headers",
+    [
+        ("/workspace/terminal", {}),
+        ("/workspace/terminal?token=garbage", {}),
+        ("/workspace/terminal?token=valid-placeholder", {"CF-Connecting-IP": "203.0.113.9"}),
+    ],
+)
+def test_terminal_socket_rejects_missing_invalid_and_tunnel_auth(path, headers):
+    if "valid-placeholder" in path:
+        path = path.replace("valid-placeholder", _token())
+    with TestClient(main.app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect(path, headers=headers):
+                pass
+    assert exc.value.code == 1008
+
+
+def test_terminal_socket_forwards_input_resize_and_kill(monkeypatch):
+    class FakeSession:
+        def __init__(self):
+            self.attached = None
+            self.inputs = []
+            self.sizes = []
+            self.closed = []
+
+        async def attach(self, websocket):
+            self.attached = websocket
+            await websocket.send_text("scrollback")
+
+        def detach(self, websocket):
+            self.attached = None
+
+        async def input(self, data):
+            self.inputs.append(data)
+
+        async def resize(self, cols, rows):
+            self.sizes.append((cols, rows))
+
+        async def close(self, reason):
+            self.closed.append(reason)
+            await self.attached.close(code=1000)
+
+    session = FakeSession()
+
+    async def fake_start(cols, rows):
+        assert (cols, rows) == (80, 24)
+        return session
+
+    monkeypatch.setattr(workspace.terminal_manager, "get_or_start", fake_start)
+    with TestClient(main.app) as client:
+        with client.websocket_connect(f"/workspace/terminal?token={_token()}") as ws:
+            assert ws.receive_text() == "scrollback"
+            ws.send_json({"input": "echo hi\r"})
+            ws.send_json({"resize": True, "cols": 120, "rows": 40})
+            ws.send_json({"kill": True})
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_text()
+            assert exc.value.code == 1000
+    assert session.inputs == ["echo hi\r"]
+    assert session.sizes == [(120, 40)]
+    assert session.closed == ["killed by user"]
+
+
+def test_terminal_socket_honors_kill_switch(monkeypatch):
+    settings = get_settings().model_copy(update={"terminal_enabled": False})
+    monkeypatch.setattr(workspace, "get_settings", lambda: settings)
+    with TestClient(main.app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect(f"/workspace/terminal?token={_token()}"):
+                pass
+    assert exc.value.code == 1008
 
 
 def test_shell_rejects_empty_command():

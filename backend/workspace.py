@@ -13,12 +13,14 @@ import time
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 import memory
-from auth import get_current_user
+from auth import get_current_user, verify_token
+from config import get_settings
 from ratelimit import came_via_tunnel
+from terminal import TerminalUnavailable, manager as terminal_manager
 from tools.computer import run_shell
 
 router = APIRouter(prefix="/workspace", tags=["workspace"])
@@ -36,6 +38,10 @@ _EDITS: list[dict] = []
 def reset() -> None:
     """Fresh state for a new app instance (tests spin up many)."""
     _EDITS.clear()
+
+
+async def shutdown_terminal() -> None:
+    await terminal_manager.shutdown()
 
 
 def _read_before(path: str) -> str | None:
@@ -130,3 +136,54 @@ async def workspace_browser(username: Annotated[str, Depends(get_current_user)])
     from tools.browser_automation import browser_state  # lazy, like _run_tool's TOOLS import
 
     return await browser_state()
+
+
+@router.websocket("/terminal")
+async def workspace_terminal(websocket: WebSocket):
+    """Local-only interactive PTY. Browser WebSockets cannot set an auth
+    header, so this follows /device's signed ``?token=`` handshake pattern."""
+    settings = get_settings()
+    token = websocket.query_params.get("token")
+    if (
+        not settings.terminal_enabled
+        or came_via_tunnel(websocket.headers)
+        or not token
+    ):
+        await websocket.close(code=1008)
+        return
+    try:
+        verify_token(token, settings)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+
+    try:
+        session = await terminal_manager.get_or_start(cols=80, rows=24)
+    except TerminalUnavailable:
+        await websocket.close(code=1011)
+        return
+    await websocket.accept()
+    await session.attach(websocket)
+    try:
+        while True:
+            message = await websocket.receive_json()
+            if isinstance(message.get("input"), str):
+                await session.input(message["input"])
+            elif message.get("resize"):
+                try:
+                    cols = max(2, min(int(message.get("cols", 80)), 500))
+                    rows = max(1, min(int(message.get("rows", 24)), 200))
+                except (TypeError, ValueError):
+                    await websocket.close(code=1003)
+                    return
+                await session.resize(cols, rows)
+            elif message.get("kill"):
+                await session.close("killed by user")
+                return
+    except WebSocketDisconnect:
+        pass
+    finally:
+        # A drawer close only detaches. The process and scrollback deliberately
+        # remain alive for the next authenticated local attachment. This is
+        # also safe after kill, whose close() already cleared the socket.
+        session.detach(websocket)

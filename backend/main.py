@@ -346,6 +346,8 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
+    await workspace.shutdown_terminal()
+
     if app.state.radicale is not None:
         app.state.radicale.terminate()
         app.state.radicale.wait()

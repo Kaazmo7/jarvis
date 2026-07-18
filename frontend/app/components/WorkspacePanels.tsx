@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import "@xterm/xterm/css/xterm.css";
 import {
+  apiBase,
   getBrowserState,
   getWorkspaceDiffs,
   runWorkspaceCommand,
@@ -126,6 +128,153 @@ function ToolButton({ label, dot, onClick, children }: {
 // --- Terminal ---------------------------------------------------------------
 
 function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string; onClose: () => void }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const [mode, setMode] = useState<"connecting" | "pty" | "fallback">("connecting");
+  const [fallbackReason, setFallbackReason] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!open || !hostRef.current) return;
+    let disposed = false;
+    let intentionalClose = false;
+    let observer: ResizeObserver | null = null;
+    const cleanupRef = { current: null as (() => void) | null };
+
+    void Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]).then(
+      ([{ Terminal }, { FitAddon }]) => {
+        if (disposed || !hostRef.current) return;
+        const terminal = new Terminal({
+          cursorBlink: true,
+          convertEol: false,
+          fontFamily: "var(--font-hudmono), ui-monospace, SFMono-Regular, Menlo, monospace",
+          fontSize: 12,
+          scrollback: 5000,
+          theme: {
+            background: "#08090b",
+            foreground: "#b7bcc5",
+            cursor: "#22d3ee",
+            selectionBackground: "#164e6388",
+          },
+        });
+        const fit = new FitAddon();
+        terminal.loadAddon(fit);
+        terminal.attachCustomKeyEventHandler((event) => {
+          if (event.key === "Escape") event.stopPropagation();
+          return true;
+        });
+        terminal.open(hostRef.current);
+        fit.fit();
+        terminal.focus();
+
+        const socket = new WebSocket(
+          `${apiBase().replace(/^http/, "ws")}/workspace/terminal?token=${encodeURIComponent(token)}`
+        );
+        socketRef.current = socket;
+        socket.addEventListener("open", () => {
+          if (disposed) return;
+          setMode("pty");
+          fit.fit();
+          socket.send(JSON.stringify({ resize: true, cols: terminal.cols, rows: terminal.rows }));
+          terminal.focus();
+        });
+        socket.addEventListener("message", (event) => terminal.write(String(event.data)));
+        socket.addEventListener("close", () => {
+          if (disposed || intentionalClose) return;
+          setFallbackReason("Interactive terminal unavailable or disconnected.");
+          setMode("fallback");
+        });
+        const inputDisposable = terminal.onData((input) => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ input }));
+        });
+        observer = new ResizeObserver(() => {
+          if (disposed) return;
+          fit.fit();
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ resize: true, cols: terminal.cols, rows: terminal.rows }));
+          }
+        });
+        observer.observe(hostRef.current);
+
+        const previousCleanup = cleanupRef.current;
+        cleanupRef.current = () => {
+          previousCleanup?.();
+          intentionalClose = true;
+          observer?.disconnect();
+          inputDisposable.dispose();
+          socket.close();
+          terminal.dispose();
+        };
+      },
+      () => {
+        if (!disposed) {
+          setFallbackReason("Terminal component could not load.");
+          setMode("fallback");
+        }
+      }
+    );
+
+    setMode("connecting");
+    return () => {
+      disposed = true;
+      cleanupRef.current?.();
+      observer?.disconnect();
+      socketRef.current = null;
+    };
+  }, [open, token, attempt]);
+
+  const kill = () => {
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ kill: true }));
+  };
+
+  if (!open) return null;
+  return (
+    <Overlay
+      open={open}
+      onClose={onClose}
+      labelledBy="terminal-title"
+      backdropLabel="Close terminal"
+      panelClassName="absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-sidebar shadow-2xl sm:w-[720px]"
+    >
+      <header className="flex items-center justify-between border-b border-line px-5 py-3">
+        <div>
+          <h2 id="terminal-title" className="text-base font-medium text-zinc-100">Terminal</h2>
+          <p className="mt-0.5 font-hudmono text-xs text-zinc-500">
+            {mode === "pty" ? "Interactive local shell" : mode === "connecting" ? "Connecting…" : "Command mode fallback"}
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          {mode === "pty" && (
+            <button onClick={kill} className="min-h-11 rounded-lg px-3 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-red-300">
+              Kill session
+            </button>
+          )}
+          <button onClick={onClose} aria-label="Close terminal" className="min-h-11 min-w-11 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
+        </div>
+      </header>
+      {mode === "fallback" ? (
+        <OneShotTerminal
+          token={token}
+          reason={fallbackReason}
+          onRetry={() => {
+            setMode("connecting");
+            setAttempt((value) => value + 1);
+          }}
+        />
+      ) : (
+        <div className="relative min-h-0 flex-1 bg-[#08090b] p-2">
+          <div ref={hostRef} className="h-full w-full" aria-label="Interactive terminal" />
+          {mode === "connecting" && (
+            <p className="pointer-events-none absolute inset-x-0 top-1/2 text-center font-hudmono text-xs text-zinc-600">Starting shell…</p>
+          )}
+        </div>
+      )}
+    </Overlay>
+  );
+}
+
+function OneShotTerminal({ token, reason, onRetry }: { token: string; reason: string; onRetry: () => void }) {
   const [entries, setEntries] = useState<TermEntry[]>([]);
   const [cwd, setCwd] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -140,9 +289,7 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
   // Keep the command input focused: on open (this effect runs after Overlay's
   // generic initial-focus, which would otherwise land on the ✕ button — Enter
   // would close the drawer) and again when a run finishes re-enabling it.
-  useEffect(() => {
-    if (open && !busy) inputRef.current?.focus();
-  }, [open, busy]);
+  useEffect(() => { if (!busy) inputRef.current?.focus(); }, [busy]);
 
   const run = async () => {
     const command = input.trim();
@@ -160,25 +307,15 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
     }
   };
 
-  if (!open) return null;
   return (
-    <Overlay
-      open={open}
-      onClose={onClose}
-      labelledBy="terminal-title"
-      backdropLabel="Close terminal"
-      panelClassName="absolute inset-y-0 right-0 flex w-full flex-col border-l border-line bg-sidebar shadow-2xl sm:w-[520px]"
-    >
-      <header className="flex items-center justify-between border-b border-line px-5 py-4">
-        <div>
-          <h2 id="terminal-title" className="text-base font-medium text-zinc-100">Terminal</h2>
-          <p className="mt-0.5 truncate font-hudmono text-xs text-zinc-500">{cwd ?? "Commands run on the Jarvis host"}</p>
-        </div>
-        <button onClick={onClose} aria-label="Close terminal" className="min-h-11 min-w-11 rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white">✕</button>
-      </header>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between border-b border-line px-4 py-2">
+        <p className="truncate font-hudmono text-xs text-amber-300">{reason} {cwd ?? ""}</p>
+        <button onClick={onRetry} className="min-h-9 shrink-0 rounded-lg px-3 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-white">Retry PTY</button>
+      </div>
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-black/40 p-4 font-hudmono text-[12px] leading-relaxed">
         {entries.length === 0 && (
-          <p className="text-zinc-600">Runs through the same executor and audit log as Jarvis&apos;s own shell tool. Local connections only.</p>
+          <p className="text-zinc-600">One command at a time through Jarvis&apos;s restricted shell executor. Local connections only.</p>
         )}
         {entries.map((entry, i) => (
           <div key={i} className={i > 0 ? "mt-3" : ""}>
@@ -212,7 +349,7 @@ function TerminalDrawer({ open, token, onClose }: { open: boolean; token: string
           Run
         </button>
       </form>
-    </Overlay>
+    </div>
   );
 }
 

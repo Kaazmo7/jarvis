@@ -2209,9 +2209,9 @@ one — HANDOFF.md's known flakiness; the capture path is pytest-covered), and
 background-task tool calls don't light dots (no client-side event stream for
 them yet).
 
-## Queued milestone BI (added 2026-07-17, user request)
+## Milestone BI (added 2026-07-17, user request) — DONE
 
-### BI — Real interactive terminal (PTY over WebSocket, the BH stretch goal)
+### BI — Real interactive terminal (PTY over WebSocket, the BH stretch goal) — DONE (2026-07-17)
 
 Upgrade BH's one-shot command runner into a fully working terminal: a real
 shell process on a PTY, streamed bidirectionally, so interactive programs,
@@ -2252,6 +2252,24 @@ arbitrary commands; localhost + JWT is the same trust boundary as the
 desktop app itself), confirm the tunnel/Telegram block on the handshake with
 a test, and add the kill-switch setting (`terminal_enabled`, default on,
 restart-required) for users who want the surface gone entirely.
+
+**Delivered:** `backend/terminal.py` owns one process-local terminal session
+with a 100k-character scrollback ring, 30-minute input/attach idle timeout,
+single-client reattachment, resize/input forwarding, explicit kill, and clean
+shutdown. POSIX uses stdlib `pty` with the user's real `$SHELL`, cwd, and full
+environment; Windows uses `pywinpty`/ConPTY (conditional dependency and
+`--collect-all winpty` in the installer). `WS /workspace/terminal` authenticates
+the query-param JWT, rejects tunnel handshakes before accept, and honors the
+restart-required `TERMINAL_ENABLED` kill switch. Audit rows contain only session
+open/close, duration, and close reason—never input. The xterm.js + fit-addon
+drawer dynamically loads the heavyweight terminal code, forwards data and
+resize events, keeps focused Escape inside xterm, reconnects to persistent
+scrollback, offers Kill session, and drops into BH's one-shot command UI on
+component/socket/PTY failure with an explicit retry. Security and packaging
+tradeoffs are documented in `docs/security.md` and `docs/desktop.md`. Gates:
+workspace/setup pytest 41, full pytest 487 plus the sandbox-blocked sysctl test
+passing separately (488 total), tsc/build, vitest 54, and a real macOS PTY smoke
+covering stream → detach → replay → kill.
 
 ## What NOT to do
 

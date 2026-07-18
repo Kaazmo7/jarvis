@@ -49,6 +49,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Security — read per-request via get_settings(), so NOT restart_required
     "remote_tool_restrictions": _FieldMeta(),
     "taint_tool_restrictions": _FieldMeta(),
+    "terminal_enabled": _FieldMeta(restart_required=True),
     # Milestone AP — run_code python sandbox tier (off | docker); read per call
     "code_sandbox": _FieldMeta(),
     # Milestone AR — the one-time secret migration runs at startup, so a restart

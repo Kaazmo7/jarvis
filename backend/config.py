@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     # Secure default.
     remote_tool_restrictions: bool = True
 
+    # Milestone BI — hard kill switch for the local interactive PTY surface.
+    # Read at handshake, but restart-required in Settings so an already-running
+    # session is also torn down by the normal app restart.
+    terminal_enabled: bool = True
+
     # Milestone AI — once untrusted content (web page, search snippets, email
     # body) enters a turn, further URL/query egress pauses for approval
     # (refused in background tasks) to block prompt-injection exfiltration.

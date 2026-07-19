@@ -18,7 +18,7 @@ cd backend && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 uvicorn main:app --reload        # dev (http://localhost:8000)
 python run_packaged.py           # production run (no reload)
 cd frontend && npm run build     # rebuild static export after frontend changes
-cd backend && pytest             # run before every commit (no CI); ~25s on the Mac Mini
+cd backend && pytest             # run before every commit; ~25s (CI re-runs it on push)
 cd frontend && npm test          # vitest — pure-logic frontend tests
 ```
 

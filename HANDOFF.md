@@ -15,7 +15,7 @@ A personal AI agent — not a chatbot. It takes real actions (web search, memory
 
 ## Current Status
 
-**(Refreshed 2026-07-19.)** Everything through VISION.md Milestone BJ is built: all numbered phases except the two noted below, plus milestones A–BJ (see `docs/phases.md` for the full table — that file is the single source of truth for what exists; the per-phase sections later in this doc are historical build notes, not status). The backend suite is **489 tests** (`cd backend && pytest`, ~25s on the Mac Mini); the frontend has **54 vitest tests** over extracted pure logic. There is no CI — run both suites before committing.
+**(Refreshed 2026-07-19.)** Everything through VISION.md Milestone BJ is built: all numbered phases except the two noted below, plus milestones A–BJ (see `docs/phases.md` for the full table — that file is the single source of truth for what exists; the per-phase sections later in this doc are historical build notes, not status). The backend suite is **489 tests** (`cd backend && pytest`, ~25s on the Mac Mini); the frontend has **54 vitest tests** over extracted pure logic. GitHub Actions CI (`.github/workflows/ci.yml`) runs both suites on push; still run them locally before committing.
 
 Still open:
 - **Phase 2 (ProtonMail)** — blocked on a ProtonMail Bridge instance; Gmail works end-to-end.

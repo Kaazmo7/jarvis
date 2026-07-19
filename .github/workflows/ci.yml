@@ -31,11 +31,13 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           # openwakeword declares tflite-runtime on Linux, which has no
           # Python 3.12 wheels — and the app runs it on ONNX anyway
-          # (inference_framework="onnx" in voice.py). Install it without
-          # deps plus what it actually imports.
+          # (inference_framework="onnx" in voice.py). Install it depless
+          # with what it actually imports, and keep it out of the main
+          # resolve (pip re-resolves a satisfied package's declared deps).
           pip install --no-deps openwakeword
           pip install onnxruntime scipy scikit-learn tqdm requests
-          pip install -r requirements.txt
+          grep -v "^openwakeword" requirements.txt > /tmp/requirements-ci.txt
+          pip install -r /tmp/requirements-ci.txt
       - name: Run pytest
         run: pytest -q
 

@@ -7,6 +7,7 @@ import { apiBase, approveAction, ChatResponse, getChatHistory, getHealth, getSet
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
+import { loadDockPosition, type DockPosition } from "@/lib/layoutPrefs";
 import { annotateFromServer, hasImageMarker, parseInterrupted, siblingNav } from "@/lib/messages";
 import { firstImage, shouldSubmitComposer } from "@/lib/composer";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
@@ -301,6 +302,16 @@ export default function ChatPage() {
   // and cleared when the panel opens.
   const [wsDots, setWsDots] = useState<WorkspaceDots>({ terminal: false, browser: false, diff: false });
   const [dockTab, setDockTab] = useState<DockTab | null>(null);
+  // Milestone BL — where the workspace dock lives: right side panel or
+  // bottom panel (VS Code style), persisted across sessions.
+  const [dockPosition, setDockPosition] = useState<DockPosition>(() => loadDockPosition("jarvis.dockPosition"));
+  const toggleDockPosition = () => {
+    setDockPosition((current) => {
+      const next = current === "right" ? "bottom" : "right";
+      window.localStorage.setItem("jarvis.dockPosition", next);
+      return next;
+    });
+  };
   // Select clears the tab's dot and switches; the toolbar toggles (same tab
   // closes the dock), while the dock's own tab strip only ever switches.
   const selectDockTab = (tab: DockTab) => {
@@ -1192,8 +1203,12 @@ export default function ChatPage() {
   if (!token) return null;
 
   return (
-    <div className="app-viewport flex bg-app-bg text-zinc-100">
+    <div className="app-viewport flex flex-col text-zinc-100">
       <a href="#main" className="skip-link">Skip to main content</a>
+      {/* Milestone BL — VS Code-style sectioning: [sidebar | editor+panel]
+          over a full-width status bar. The dock sits in the workspace column
+          so its bottom position spans the chat only, not the sidebar. */}
+      <div className="flex min-h-0 min-w-0 flex-1">
       <Sidebar
         connected={connected}
         timers={timers}
@@ -1238,7 +1253,8 @@ export default function ChatPage() {
         onToggleSchedule={handleToggleSchedule}
         onDeleteSchedule={handleDeleteSchedule}
       />
-      <main id="main" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col">
+      <div className={`flex min-h-0 min-w-0 flex-1 ${dockPosition === "bottom" ? "flex-col" : ""}`}>
+      <main id="main" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 
       {/* Milestone BH/BK — workspace toolbar in a full-width top bar. Desktop
           height matches the dock header (h-12) so the two read as one
@@ -1587,40 +1603,7 @@ export default function ChatPage() {
             onDrop={handleComposerDrop}
             className={`rounded-[26px] border bg-gradient-to-b from-white/[0.035] to-transparent bg-surface px-3 pb-2.5 pt-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur transition-all focus-within:border-cyan-500/40 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_0_0_3px_rgba(34,211,238,0.07),0_16px_48px_rgba(0,0,0,0.45)] ${composerDragActive ? "border-cyan-500 bg-cyan-950/20" : "border-line"}`}
           >
-            <div className="context-strip mb-1 flex items-center gap-1.5 overflow-x-auto px-2 sm:flex-wrap sm:overflow-visible">
-              <span
-                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500"
-                title="Active provider and resolved LiteLLM model"
-              >
-                Model · {setupStatus ? `${setupStatus.llm.provider}${setupStatus.llm.model ? ` / ${setupStatus.llm.model}` : ""}` : "Loading"}
-              </span>
-              <span
-                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500"
-                title={
-                  setupStatus?.connection?.remote_restrictions
-                    ? "Connected through the public tunnel; remote-restricted tools are blocked"
-                    : "Connection origin for this browser"
-                }
-              >
-                Origin · {setupStatus?.connection
-                  ? setupStatus.connection.origin.charAt(0).toUpperCase() + setupStatus.connection.origin.slice(1)
-                  : "Checking"}
-              </span>
-              <span
-                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500"
-                title={
-                  setupStatus?.connection?.remote_restrictions
-                    ? "Approval gates are active; remote-restricted tools remain blocked"
-                    : "Host-mutating actions pause for your approval"
-                }
-              >
-                Approvals · {setupStatus?.approvals ? (setupStatus.approvals.enabled ? "On" : "Off") : "Checking"}
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500">
-                <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
-                {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
-              </span>
-            </div>
+            {/* Milestone BL — the context chips moved to the status bar. */}
             <div className="flex items-end gap-1">
               <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => attachImage(e.target.files?.[0] ?? null)} />
               <button type="button" onClick={() => fileInputRef.current?.click()} disabled={loading || !!pendingApproval} title="Attach image" aria-label="Attach image" className="rounded-full p-2 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40">
@@ -1671,17 +1654,71 @@ export default function ChatPage() {
       />
       </main>
 
-      {/* Milestone BJ — terminal and browser share a tabbed dock beside the
-          chat column, pushing it over (VS Code style) so chat and panel stay
-          interactive at the same time. */}
+      {/* Milestone BJ/BL — terminal and browser share a tabbed dock, docked
+          beside or under the chat column (position persisted); either way the
+          chat shrinks rather than being covered. Same tree position in both
+          modes, so moving the panel never remounts the PTY. */}
       <WorkspaceDock
         tab={dockTab}
         token={token}
         remote={!!setupStatus?.connection?.remote_restrictions}
+        position={dockPosition}
         onSelectTab={selectDockTab}
+        onTogglePosition={toggleDockPosition}
         onClose={() => setDockTab(null)}
       />
+      </div>{/* end workspace column */}
+      </div>{/* end sidebar + workspace row */}
 
+      <StatusBar
+        connected={connected}
+        setupStatus={setupStatus}
+        alwaysListening={alwaysListening}
+        voiceState={voiceState}
+      />
     </div>
+  );
+}
+
+// Milestone BL — the VS Code-style status bar: environment facts (connection,
+// voice, model, origin, approvals) in one quiet strip, replacing the composer
+// context chips. Pure display; titles carry the explanations the chips had.
+function StatusBar({ connected, setupStatus, alwaysListening, voiceState }: {
+  connected: boolean;
+  setupStatus: SetupStatus | null;
+  alwaysListening: boolean;
+  voiceState: VoiceState;
+}) {
+  return (
+    <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-white/[0.06] bg-[#0a0d13] px-3 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500">
+      <div className="flex min-w-0 shrink-0 items-center gap-4">
+        <span className="flex items-center gap-1.5" title="Backend connection">
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"}`} aria-hidden="true" />
+          {connected ? "Connected" : "Connecting"}
+        </span>
+        <span className="hidden items-center gap-1.5 sm:flex" title="Voice status">
+          <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} aria-hidden="true" />
+          {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
+        </span>
+      </div>
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="hidden min-w-0 truncate md:inline" title="Active provider and resolved LiteLLM model">
+          {setupStatus ? `${setupStatus.llm.provider}${setupStatus.llm.model ? ` · ${setupStatus.llm.model}` : ""}` : "Model · loading"}
+        </span>
+        <span
+          className="shrink-0"
+          title={
+            setupStatus?.connection?.remote_restrictions
+              ? "Connected through the public tunnel; remote-restricted tools are blocked"
+              : "Connection origin for this browser"
+          }
+        >
+          Origin · {setupStatus?.connection ? setupStatus.connection.origin : "…"}
+        </span>
+        <span className="hidden shrink-0 sm:inline" title="Host-mutating actions pause for your approval">
+          Approvals · {setupStatus?.approvals ? (setupStatus.approvals.enabled ? "On" : "Off") : "…"}
+        </span>
+      </div>
+    </footer>
   );
 }

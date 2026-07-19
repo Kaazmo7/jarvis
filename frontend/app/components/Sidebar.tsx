@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Overlay from "@/app/components/Overlay";
 import { groupSessions } from "@/lib/sessions";
+import { loadFlag, loadSize, saveFlag, saveSize } from "@/lib/layoutPrefs";
 
 type Timer = { id: number; label: string; endsAt: string };
 type Session = { id: string; title: string; updated_at: string };
@@ -63,8 +64,64 @@ function NavIcon({ kind }: { kind: "chat" | "settings" | "help" | "activity" | "
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9Z" strokeLinejoin="round" /><path d="M9.5 20h5" strokeLinecap="round" /></svg>;
 }
 
+function PanelLeftIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M10 4v16" />
+    </svg>
+  );
+}
+
+// Milestone BL — icon-rail button styling for the collapsed sidebar.
+function railClass(active: boolean): string {
+  return `flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+    active ? "bg-cyan-400/[0.08] text-cyan-300" : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
+  }`;
+}
+
 export default function Sidebar({ connected, timers, queuedMsgs, sessions, activeSessionId, unreadActivity, runningTasks, scheduledCount, dockedOrb, onHelp, onActivity, onScheduled, onSelectSession, onNewChat, onRenameSession, onDeleteSession, onSearchSessions, onReclaimQueued, onSignOut }: Props) {
   const [open, setOpen] = useState(false);
+  // Milestone BL — VS Code-style sidebar: drag-resizable width, collapsible
+  // to an icon rail, both persisted; Ctrl/Cmd+B toggles like an editor.
+  const [width, setWidth] = useState(() => loadSize("jarvis.sidebarWidth", 190, 400, 240));
+  const [collapsed, setCollapsed] = useState(() => loadFlag("jarvis.sidebarCollapsed"));
+  const [resizing, setResizing] = useState(false);
+
+  useEffect(() => {
+    if (!resizing) return;
+    const move = (event: PointerEvent) => {
+      setWidth(Math.max(190, Math.min(400, event.clientX)));
+    };
+    const stop = () => setResizing(false);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", stop, { once: true });
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", stop);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [resizing]);
+
+  useEffect(() => { saveSize("jarvis.sidebarWidth", width); }, [width]);
+  useEffect(() => { saveFlag("jarvis.sidebarCollapsed", collapsed); }, [collapsed]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b") return;
+      // Never steal the chord from text inputs or the terminal (Ctrl+B is
+      // the tmux prefix — the shell owns it there).
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable], .xterm")) return;
+      event.preventDefault();
+      setCollapsed((value) => !value);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   // Milestone BE — conversation management: search, inline rename, delete.
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Session[] | null>(null);
@@ -177,11 +234,20 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
   };
 
   const content = (
-    <aside className="flex h-full w-[240px] flex-col border-r border-white/[0.06] bg-gradient-to-b from-[#0b0f16] to-[#080b11] px-3 py-3 text-zinc-300">
+    <aside className="flex h-full w-full flex-col border-r border-white/[0.06] bg-gradient-to-b from-[#0b0f16] to-[#080b11] px-3 py-3 text-zinc-300">
       <div className="flex h-10 items-center justify-between px-2">
         <span className="font-orbitron text-sm font-semibold tracking-[0.18em] text-zinc-100">
           JARVIS<span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-cyan-400 align-middle shadow-[0_0_8px_rgba(34,211,238,0.9)]" aria-hidden="true" />
         </span>
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar (Ctrl+B)"
+          className="hidden h-7 w-7 items-center justify-center rounded-md text-zinc-600 hover:bg-white/[0.06] hover:text-zinc-200 sm:flex"
+        >
+          <PanelLeftIcon />
+        </button>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close navigation" className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 sm:hidden">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" /></svg>
         </button>
@@ -298,7 +364,49 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
       <button type="button" onClick={() => setOpen(true)} aria-label="Open navigation" className="fixed left-3 top-3 z-30 flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-line bg-zinc-900 text-zinc-300 shadow-lg sm:hidden">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-5 w-5"><path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" /></svg>
       </button>
-      <div className="hidden h-full shrink-0 sm:block">{content}</div>
+      {collapsed ? (
+        <div className="hidden h-full w-12 shrink-0 flex-col items-center border-r border-white/[0.06] bg-gradient-to-b from-[#0b0f16] to-[#080b11] py-3 sm:flex">
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            aria-label="Expand sidebar"
+            title="Expand sidebar (Ctrl+B)"
+            className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-white/[0.06] hover:text-cyan-300"
+          >
+            <PanelLeftIcon />
+          </button>
+          <div className="mb-2 h-px w-6 bg-white/[0.08]" aria-hidden="true" />
+          <Link href="/" aria-label="Chat" title="Chat" className={railClass(pathname === "/")}><NavIcon kind="chat" /></Link>
+          <button type="button" onClick={onNewChat} aria-label="New chat" title="New chat" className={railClass(false)}><NavIcon kind="newchat" /></button>
+          <Link href="/settings" aria-label="Settings" title="Settings" className={railClass(Boolean(pathname?.startsWith("/settings")))}><NavIcon kind="settings" /></Link>
+          <button type="button" onClick={onActivity} aria-label="Activity" title="Activity" className={`relative ${railClass(false)}`}>
+            <NavIcon kind="activity" />
+            {(unreadActivity > 0 || runningTasks > 0) && (
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.9)]" aria-hidden="true" />
+            )}
+          </button>
+          <button type="button" onClick={onScheduled} aria-label="Scheduled" title="Scheduled" className={railClass(false)}><NavIcon kind="scheduled" /></button>
+          <button type="button" onClick={onHelp} aria-label="What can Jarvis do?" title="What can Jarvis do?" className={railClass(false)}><NavIcon kind="help" /></button>
+          <span
+            className={`mt-auto h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`}
+            role="status"
+            aria-label={connected ? "Connected" : "Connecting"}
+            title={connected ? "Connected" : "Connecting"}
+          />
+        </div>
+      ) : (
+        <div className="relative hidden h-full shrink-0 sm:block" style={{ width }}>
+          {content}
+          <button
+            type="button"
+            aria-label="Resize sidebar"
+            onPointerDown={(event) => { event.preventDefault(); setResizing(true); }}
+            className="group absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize"
+          >
+            <span className="absolute right-0 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-transparent transition-colors group-hover:bg-cyan-500" />
+          </button>
+        </div>
+      )}
       <Overlay
         open={open}
         onClose={() => setOpen(false)}

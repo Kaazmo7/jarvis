@@ -2368,6 +2368,38 @@ badges, cards), `login/page.tsx` (stage-light lockup). In-bubble edit
 controls restyled for the dark bubble. Gates: tsc + static build, vitest 61,
 pytest 490, live screenshots of chat/welcome/login at desktop width.
 
+## Milestone BL (added 2026-07-19, user request) — DONE
+
+### BL — VS Code-style workspace sectioning and layout customization — DONE (2026-07-19)
+
+The screen becomes composable sections the user arranges, VS Code style —
+[sidebar | editor + panel] over a full-width status bar:
+
+- **Sidebar**: drag-resizable width (190–400px, `jarvis.sidebarWidth`) and
+  collapsible to a 48px icon rail (`jarvis.sidebarCollapsed`) with all nav
+  actions, an activity dot, and the connection dot; Ctrl/Cmd+B toggles it
+  (guarded so inputs and the terminal — tmux prefix — never lose the chord).
+  Implemented inside `Sidebar.tsx`, so Settings gets it for free; mobile
+  keeps the drawer.
+- **Movable workspace dock**: the terminal/browser dock docks right (width
+  drag) or bottom (height drag, `jarvis.dockHeight`), toggled from a header
+  button and persisted (`jarvis.dockPosition`). Both modes keep the same
+  React tree position (the dock is always the second child of the workspace
+  column, which just flips flex direction), so moving the panel never
+  remounts the PTY — verified live: run a command, move the panel, same
+  shell and scrollback both ways.
+- **Status bar**: a 24px full-width strip (connection, voice state, model,
+  origin, approvals — the old composer context chips, relocated), so the
+  composer is just the input again.
+- **`lib/layoutPrefs.ts`**: the persistence/clamping helpers, unit-tested
+  (5 cases; parseFloat semantics so stored junk falls back instead of
+  clamping to min).
+
+**Delivered:** frontend-only. Gates: tsc + static build, vitest 66, pytest
+490, live browser verification of collapse/expand, both dock positions with
+a surviving PTY, and the status bar. Known cosmetic remainder: the top-bar
+buttons stay top-right in bottom-dock mode (dock toggle reachable there).
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

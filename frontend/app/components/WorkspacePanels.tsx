@@ -12,6 +12,7 @@ import {
   type WorkspaceEdit,
 } from "@/lib/api";
 import Overlay from "@/app/components/Overlay";
+import { clampSize, loadSize, saveSize, type DockPosition } from "@/lib/layoutPrefs";
 
 // Milestone BH/BJ/BK — the workspace toolbar: terminal, browser view, session
 // diffs, and the overflow menu, rendered inside the page's top bar.
@@ -153,38 +154,48 @@ function ToolButton({ label, dot, active, onClick, children }: {
 
 // --- Workspace dock ----------------------------------------------------------
 
-// Milestone BJ — one right-hand dock hosts the terminal and browser panes as
-// tabs sharing a single drag-resizable width. The terminal pane stays mounted
-// while the dock is open (even on the browser tab) so switching tabs never
-// drops the PTY socket; the browser pane is cheap and remounts per view.
-export function WorkspaceDock({ tab, token, remote, onSelectTab, onClose }: {
+// Milestone BJ — one dock hosts the terminal and browser panes as tabs.
+// Milestone BL — the dock is placeable VS Code style: a right side panel
+// (drag-resizable width) or a bottom panel (drag-resizable height), toggled
+// from the header and persisted. The terminal pane stays mounted while the
+// dock is open (even on the browser tab) so switching tabs never drops the
+// PTY socket; the browser pane is cheap and remounts per view.
+export function WorkspaceDock({ tab, token, remote, position, onSelectTab, onTogglePosition, onClose }: {
   tab: DockTab | null;
   token: string;
   remote: boolean;
+  position: DockPosition;
   onSelectTab: (tab: DockTab) => void;
+  onTogglePosition: () => void;
   onClose: () => void;
 }) {
   const [width, setWidth] = useState(() => {
     if (typeof window === "undefined") return 500;
-    const saved = Number(
-      window.localStorage.getItem("jarvis.dockWidth")
-      ?? window.localStorage.getItem("jarvis.terminalWidth")
-    );
-    return Number.isFinite(saved) && saved >= 320 ? saved : 500;
+    // jarvis.dockWidth, migrating the pre-BJ jarvis.terminalWidth value.
+    const raw = window.localStorage.getItem("jarvis.dockWidth")
+      ?? window.localStorage.getItem("jarvis.terminalWidth");
+    return clampSize(raw ?? undefined, 320, 4000, 500);
   });
-  const [resizing, setResizing] = useState(false);
+  const [height, setHeight] = useState(() => loadSize("jarvis.dockHeight", 180, 2000, 320));
+  const [resizing, setResizing] = useState<"width" | "height" | null>(null);
 
   useEffect(() => {
     if (!resizing) return;
     const move = (event: PointerEvent) => {
-      // Keep enough of the chat column usable while dragging wider.
-      const max = Math.max(320, window.innerWidth - 420);
-      setWidth(Math.max(320, Math.min(max, window.innerWidth - event.clientX)));
+      if (resizing === "width") {
+        // Keep enough of the chat column usable while dragging wider.
+        const max = Math.max(320, window.innerWidth - 420);
+        setWidth(Math.max(320, Math.min(max, window.innerWidth - event.clientX)));
+      } else {
+        // Keep the transcript + composer usable while dragging taller.
+        const max = Math.max(180, window.innerHeight - 260);
+        setHeight(Math.max(180, Math.min(max, window.innerHeight - event.clientY)));
+      }
     };
-    const stop = () => setResizing(false);
+    const stop = () => setResizing(null);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", stop, { once: true });
-    document.body.style.cursor = "col-resize";
+    document.body.style.cursor = resizing === "width" ? "col-resize" : "row-resize";
     document.body.style.userSelect = "none";
     return () => {
       document.removeEventListener("pointermove", move);
@@ -194,27 +205,37 @@ export function WorkspaceDock({ tab, token, remote, onSelectTab, onClose }: {
     };
   }, [resizing]);
 
-  useEffect(() => {
-    window.localStorage.setItem("jarvis.dockWidth", String(width));
-  }, [width]);
+  useEffect(() => { saveSize("jarvis.dockWidth", width); }, [width]);
+  useEffect(() => { saveSize("jarvis.dockHeight", height); }, [height]);
 
   if (tab === null) return null;
   // Defensive: remote origins have no terminal tab to select.
   const active = remote && tab === "terminal" ? "browser" : tab;
+  const onRight = position === "right";
 
   return (
     <section
       aria-label="Workspace panel"
-      className="relative flex h-full max-w-[85vw] shrink-0 flex-col overflow-hidden border-l border-cyan-950/80 bg-[#080a0f] shadow-[-14px_0_40px_rgba(0,0,0,0.28)]"
-      style={{ width }}
+      className={`relative flex shrink-0 flex-col overflow-hidden bg-[#080a0f] ${
+        onRight
+          ? "h-full max-w-[85vw] border-l border-cyan-950/80 shadow-[-14px_0_40px_rgba(0,0,0,0.28)]"
+          : "max-h-[75vh] w-full border-t border-cyan-950/80 shadow-[0_-14px_40px_rgba(0,0,0,0.28)]"
+      }`}
+      style={onRight ? { width } : { height }}
     >
       <button
         type="button"
         aria-label="Resize panel"
-        onPointerDown={(event) => { event.preventDefault(); setResizing(true); }}
-        className="group absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize"
+        onPointerDown={(event) => { event.preventDefault(); setResizing(onRight ? "width" : "height"); }}
+        className={`group absolute z-10 ${
+          onRight ? "inset-y-0 left-0 w-2 cursor-col-resize" : "inset-x-0 top-0 h-2 cursor-row-resize"
+        }`}
       >
-        <span className="absolute left-0.5 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+        <span
+          className={`absolute rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500 ${
+            onRight ? "left-0.5 top-1/2 h-12 w-0.5 -translate-y-1/2" : "left-1/2 top-0.5 h-0.5 w-12 -translate-x-1/2"
+          }`}
+        />
       </button>
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-3 pr-2">
         <div role="tablist" aria-label="Workspace panes" className="flex h-full min-w-0 items-center">
@@ -227,7 +248,17 @@ export function WorkspaceDock({ tab, token, remote, onSelectTab, onClose }: {
             <GlobeIcon />
           </DockTabButton>
         </div>
-        <button onClick={onClose} aria-label="Close panel" className="min-h-9 min-w-9 shrink-0 rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200">✕</button>
+        <div className="flex shrink-0 items-center">
+          <button
+            onClick={onTogglePosition}
+            aria-label={onRight ? "Move panel to bottom" : "Move panel to right"}
+            title={onRight ? "Move panel to bottom" : "Move panel to right"}
+            className="flex min-h-9 min-w-9 items-center justify-center rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200"
+          >
+            {onRight ? <PanelBottomIcon /> : <PanelRightIcon />}
+          </button>
+          <button onClick={onClose} aria-label="Close panel" className="min-h-9 min-w-9 shrink-0 rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200">✕</button>
+        </div>
       </header>
       {!remote && (
         <div className={active === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
@@ -672,6 +703,24 @@ function KebabIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
       <circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" />
+    </svg>
+  );
+}
+
+function PanelRightIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M14 4v16" />
+    </svg>
+  );
+}
+
+function PanelBottomIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 14h18" />
     </svg>
   );
 }

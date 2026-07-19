@@ -13,8 +13,9 @@ import {
 } from "@/lib/api";
 import Overlay from "@/app/components/Overlay";
 
-// Milestone BH/BJ — the workspace toolbar: terminal, browser view, session
-// diffs, and the overflow menu. Terminal and browser live in a shared
+// Milestone BH/BJ/BK — the workspace toolbar: terminal, browser view, session
+// diffs, and the overflow menu, rendered inside the page's top bar.
+// Terminal and browser live in a shared
 // full-height dock beside the chat column (VS Code style — the chat shrinks
 // rather than being covered, so chat and panel stay interactive at once),
 // switchable via tabs; diff stays a top-right drawer. Dots are set by the
@@ -52,7 +53,7 @@ export default function WorkspacePanels({
 
   return (
     <>
-      <div className="pointer-events-auto flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         {!remote && (
           <ToolButton
             label={dockTab === "terminal" ? "Close terminal" : "Open terminal"}

@@ -1267,9 +1267,20 @@ export default function ChatPage() {
       />
       <main id="main" tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col">
 
-      {/* Milestone BH — workspace toolbar, mirroring the mobile hamburger's
-          floating position on the opposite corner. */}
-      <div className="absolute right-3 top-3 z-30 sm:right-4">
+      {/* Milestone BH/BK — workspace toolbar in a full-width top bar. Desktop
+          height matches the dock header (h-12) so the two read as one
+          continuous strip; mobile is taller with left padding to clear the
+          sidebar's floating hamburger. */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-16 pr-2 sm:h-12 sm:pl-5 sm:pr-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              loading || pendingApproval ? "animate-pulse bg-amber-400" : connected ? "bg-emerald-400" : "bg-zinc-600"
+            }`}
+            aria-hidden="true"
+          />
+          <p className="truncate font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-600">{currentChatStatus}</p>
+        </div>
         <WorkspacePanels
           token={token}
           remote={!!setupStatus?.connection?.remote_restrictions}
@@ -1282,7 +1293,7 @@ export default function ChatPage() {
           onScheduled={openScheduled}
           onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
         />
-      </div>
+      </header>
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (

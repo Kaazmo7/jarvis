@@ -1137,6 +1137,15 @@ the overlapped windows may fight the LLM for cores.
 **Verify:** perceived wake→first-spoken-token latency drops measurably; no
 transcript quality regression on the standard test phrases.
 
+**Measured — PARKED (2026-07-19).** `evals/stt_benchmark.py` (committed; Kokoro
+synthesizes a 7.4s utterance, faster-whisper base/int8 transcribes it whole vs
+rolling 1s windows, on the Mac Mini's i7-8700B): full-buffer transcribe 1.76s;
+every intermediate window 1.4–2.9s — all over the 1s real-time budget, so
+windows pile up; final window 1.73s, i.e. **0.03s saved** for **8.2x total
+transcription CPU**. (Run alongside a live-model eval, so absolute numbers are
+slightly inflated — the margin isn't.) Per this milestone's own gate: parked
+until Milestone P, where the GPU re-baseline re-runs this script.
+
 **Validated by this review (no action):** single continuous session across
 origins (OpenClaw scopes sessions per chat — Jarvis's one-history design is
 deliberate: one Jarvis, everywhere); facts-in-prompt ≈ Letta memory blocks;

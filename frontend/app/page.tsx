@@ -1324,15 +1324,15 @@ export default function ChatPage() {
               <div className="orb-glow mb-7 rounded-full">
                 <JarvisOrb state={orbState} analyser={orbAnalyser} size={150} />
               </div>
-              <h1 className="text-2xl font-medium tracking-tight text-zinc-100 sm:text-3xl">What should we do, sir?</h1>
-              <p className="mt-2 text-sm text-zinc-500">Choose a place to start, or ask anything below.</p>
+              <h1 className="text-hero text-[1.7rem] font-semibold tracking-tight sm:text-4xl">What should we do, sir?</h1>
+              <p className="mt-2.5 text-sm text-zinc-500">Choose a place to start, or ask anything below.</p>
               <div className="mt-8 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
                 {SUGGESTIONS.slice(0, 4).map((suggestion) => (
                   <button
                     key={suggestion}
                     onClick={() => sendUserMessage(suggestion)}
                     disabled={loading || !!pendingApproval}
-                    className="surface-card min-h-20 px-4 py-3 text-left text-sm text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+                    className="surface-card min-h-20 px-4 py-3 text-left text-sm text-zinc-300 transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-500/30 hover:text-white hover:shadow-[0_0_24px_rgba(34,211,238,0.07),0_10px_28px_rgba(0,0,0,0.35)] disabled:opacity-40"
                   >
                     {suggestion}
                   </button>
@@ -1374,10 +1374,10 @@ export default function ChatPage() {
                   <ToolCallsBadge tools={msg.tools} details={msg.toolDetails} />
                 )}
                 <div
-                  className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  className={`px-4 py-2.5 text-sm leading-relaxed ${
                     msg.role === "user"
-                      ? "whitespace-pre-wrap bg-zinc-100 text-zinc-900"
-                      : "border border-line bg-surface text-zinc-100"
+                      ? "bubble-user whitespace-pre-wrap rounded-2xl rounded-br-md"
+                      : "bubble-jarvis rounded-2xl rounded-bl-md text-zinc-100"
                   } ${isEditing ? "w-full" : ""}`}
                 >
                   {msg.imageUrl && (
@@ -1410,7 +1410,7 @@ export default function ChatPage() {
                         <button
                           type="button"
                           onClick={() => setEditing(null)}
-                          className="rounded-md px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-zinc-200"
+                          className="rounded-md px-2 py-1 text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-200"
                         >
                           Cancel
                         </button>
@@ -1418,7 +1418,7 @@ export default function ChatPage() {
                           type="button"
                           onClick={() => void submitEdit()}
                           disabled={!editing.text.trim() || busy}
-                          className="rounded-md bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-100 transition-colors hover:bg-zinc-700 disabled:opacity-40"
+                          className="button-primary px-2.5 py-1 text-xs"
                         >
                           Send
                         </button>
@@ -1585,17 +1585,17 @@ export default function ChatPage() {
             onDragOver={(e) => e.preventDefault()}
             onDragLeave={handleComposerDragLeave}
             onDrop={handleComposerDrop}
-            className={`rounded-[26px] border bg-surface px-3 pb-2.5 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] transition-colors focus-within:border-zinc-600 ${composerDragActive ? "border-cyan-500 bg-cyan-950/20" : "border-line"}`}
+            className={`rounded-[26px] border bg-gradient-to-b from-white/[0.035] to-transparent bg-surface px-3 pb-2.5 pt-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur transition-all focus-within:border-cyan-500/40 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_0_0_3px_rgba(34,211,238,0.07),0_16px_48px_rgba(0,0,0,0.45)] ${composerDragActive ? "border-cyan-500 bg-cyan-950/20" : "border-line"}`}
           >
             <div className="context-strip mb-1 flex items-center gap-1.5 overflow-x-auto px-2 sm:flex-wrap sm:overflow-visible">
               <span
-                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500"
                 title="Active provider and resolved LiteLLM model"
               >
                 Model · {setupStatus ? `${setupStatus.llm.provider}${setupStatus.llm.model ? ` / ${setupStatus.llm.model}` : ""}` : "Loading"}
               </span>
               <span
-                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500"
                 title={
                   setupStatus?.connection?.remote_restrictions
                     ? "Connected through the public tunnel; remote-restricted tools are blocked"
@@ -1607,7 +1607,7 @@ export default function ChatPage() {
                   : "Checking"}
               </span>
               <span
-                className="shrink-0 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500"
+                className="shrink-0 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500"
                 title={
                   setupStatus?.connection?.remote_restrictions
                     ? "Approval gates are active; remote-restricted tools remain blocked"
@@ -1616,7 +1616,7 @@ export default function ChatPage() {
               >
                 Approvals · {setupStatus?.approvals ? (setupStatus.approvals.enabled ? "On" : "Off") : "Checking"}
               </span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
+              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500">
                 <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
                 {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
               </span>
@@ -1652,7 +1652,7 @@ export default function ChatPage() {
                 disabled={!(loading && abortRef.current) && !input.trim() && !attachedImage}
                 title={loading && abortRef.current ? "Stop the reply (Esc)" : loading || pendingApproval ? "Queue message" : "Send"}
                 aria-label={loading && abortRef.current ? "Stop the reply" : loading || pendingApproval ? "Queue message" : "Send"}
-                className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-900 transition-colors hover:bg-white disabled:bg-zinc-700 disabled:text-zinc-500"
+                className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-cyan-300 to-cyan-500 text-[#04121a] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_2px_10px_rgba(34,211,238,0.35)] transition-all hover:brightness-110 disabled:bg-none disabled:bg-zinc-800 disabled:text-zinc-600 disabled:shadow-none"
               >
                 {loading && abortRef.current ? <StopIcon /> : <SendIcon />}
               </button>

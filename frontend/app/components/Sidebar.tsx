@@ -96,7 +96,11 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
   // hardcoded active, even on Settings).
   const pathname = usePathname();
   const navClass = (active: boolean) =>
-    `flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 ${active ? "bg-zinc-800/80 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"}`;
+    `relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 transition-colors ${
+      active
+        ? "bg-cyan-400/[0.08] text-zinc-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-cyan-400 before:shadow-[0_0_8px_rgba(34,211,238,0.8)]"
+        : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+    }`;
   // Re-render each second while timers count down (previously the chat page's
   // job — Settings renders this sidebar too now).
   const [, tick] = useState(0);
@@ -142,7 +146,7 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
           type="button"
           onClick={() => { setOpen(false); onSelectSession(session.id); }}
           aria-current={session.id === activeSessionId ? "true" : undefined}
-          className={`min-w-0 flex-1 truncate rounded-lg px-3 py-1.5 text-left text-xs content-center min-h-11 sm:min-h-0 ${session.id === activeSessionId ? "bg-zinc-800/80 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"}`}
+          className={`min-w-0 flex-1 truncate rounded-lg px-3 py-1.5 text-left text-xs content-center min-h-11 sm:min-h-0 ${session.id === activeSessionId ? "bg-cyan-400/[0.08] text-zinc-100" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"}`}
         >
           {displayTitle}
         </button>
@@ -152,7 +156,7 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
             aria-label={`Rename ${displayTitle}`}
             title="Rename"
             onClick={() => { cancelEditRef.current = false; setEditingValue(session.title); setEditingId(session.id); }}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5"><path d="M16.5 4.5 19.5 7.5 8 19l-4 1 1-4L16.5 4.5Z" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
@@ -162,7 +166,7 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
               aria-label={`Delete ${displayTitle}`}
               title="Delete"
               onClick={() => { setOpen(false); setConfirmDelete(session); }}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-red-300 sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-red-300 sm:min-h-0 sm:min-w-0 sm:h-6 sm:w-6"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5"><path d="M4 7h16M9 7V5h6v2M6.5 7 7.5 20h9L17.5 7M10 11v5M14 11v5" strokeLinecap="round" strokeLinejoin="round" /></svg>
             </button>
@@ -173,30 +177,32 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
   };
 
   const content = (
-    <aside className="flex h-full w-[240px] flex-col border-r border-line bg-sidebar px-3 py-3 text-zinc-300">
+    <aside className="flex h-full w-[240px] flex-col border-r border-white/[0.06] bg-gradient-to-b from-[#0b0f16] to-[#080b11] px-3 py-3 text-zinc-300">
       <div className="flex h-10 items-center justify-between px-2">
-        <span className="font-orbitron text-sm font-semibold tracking-[0.18em] text-zinc-100">JARVIS</span>
-        <button type="button" onClick={() => setOpen(false)} aria-label="Close navigation" className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 sm:hidden">
+        <span className="font-orbitron text-sm font-semibold tracking-[0.18em] text-zinc-100">
+          JARVIS<span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-cyan-400 align-middle shadow-[0_0_8px_rgba(34,211,238,0.9)]" aria-hidden="true" />
+        </span>
+        <button type="button" onClick={() => setOpen(false)} aria-label="Close navigation" className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 sm:hidden">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4"><path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" /></svg>
         </button>
       </div>
       {dockedOrb && <div className="my-2 flex justify-center">{dockedOrb}</div>}
       <nav className="mt-3 space-y-1 text-sm">
         <Link href="/" aria-current={pathname === "/" ? "page" : undefined} className={navClass(pathname === "/")}><NavIcon kind="chat" /> Chat</Link>
-        <button type="button" onClick={() => { setOpen(false); onNewChat(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+        <button type="button" onClick={() => { setOpen(false); onNewChat(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100">
           <NavIcon kind="newchat" /> New chat
         </button>
         <Link href="/settings" aria-current={pathname?.startsWith("/settings") ? "page" : undefined} className={navClass(Boolean(pathname?.startsWith("/settings")))}><NavIcon kind="settings" /> Settings</Link>
-        <button type="button" onClick={() => { setOpen(false); onActivity(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+        <button type="button" onClick={() => { setOpen(false); onActivity(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100">
           <NavIcon kind="activity" /> <span className="flex-1">Activity</span>
           {runningTasks > 0 && <span className="rounded-full bg-cyan-950 px-1.5 py-0.5 text-[10px] text-cyan-300" aria-label={`${runningTasks} running tasks`}>{runningTasks}</span>}
-          {unreadActivity > 0 && <span className="min-w-5 rounded-full bg-zinc-100 px-1.5 py-0.5 text-center text-[10px] text-zinc-900" aria-label={`${unreadActivity} unread activity items`}>{unreadActivity > 99 ? "99+" : unreadActivity}</span>}
+          {unreadActivity > 0 && <span className="min-w-5 rounded-full bg-cyan-400 px-1.5 py-0.5 text-center text-[10px] font-semibold text-[#04121a] shadow-[0_0_10px_rgba(34,211,238,0.5)]" aria-label={`${unreadActivity} unread activity items`}>{unreadActivity > 99 ? "99+" : unreadActivity}</span>}
         </button>
-        <button type="button" onClick={() => { setOpen(false); onScheduled(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+        <button type="button" onClick={() => { setOpen(false); onScheduled(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100">
           <NavIcon kind="scheduled" /> <span className="flex-1">Scheduled</span>
           {scheduledCount > 0 && <span className="min-w-5 rounded-full bg-zinc-800 px-1.5 py-0.5 text-center text-[10px] text-zinc-300" aria-label={`${scheduledCount} scheduled items`}>{scheduledCount > 99 ? "99+" : scheduledCount}</span>}
         </button>
-        <button type="button" onClick={() => { setOpen(false); onHelp(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100">
+        <button type="button" onClick={() => { setOpen(false); onHelp(); }} className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100">
           <NavIcon kind="help" /> What can Jarvis do?
         </button>
       </nav>
@@ -211,14 +217,14 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
                 onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); updateQuery(""); } }}
                 placeholder="Search conversations"
                 aria-label="Search conversations"
-                className="w-full min-h-11 rounded-lg border border-line bg-zinc-900 px-3 py-1.5 pr-8 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-zinc-600 sm:min-h-0"
+                className="w-full min-h-11 rounded-lg border border-line bg-black/30 px-3 py-1.5 pr-8 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-zinc-600 sm:min-h-0"
               />
               {query && (
                 <button
                   type="button"
                   aria-label="Clear search"
                   onClick={() => updateQuery("")}
-                  className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                  className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-3.5 w-3.5"><path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" /></svg>
                 </button>
@@ -254,7 +260,7 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
                 const mm = Math.floor(remaining / 60);
                 const ss = String(remaining % 60).padStart(2, "0");
                 return (
-                  <div key={timer.id} className="rounded-lg border border-line bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
+                  <div key={timer.id} className="surface-card rounded-lg px-3 py-2 text-xs text-zinc-300">
                     <div className="truncate text-zinc-500">{timer.label || "Timer"}</div>
                     <div className="mt-0.5 font-hudmono tabular-nums text-zinc-200">{mm}:{ss}</div>
                   </div>
@@ -268,7 +274,7 @@ export default function Sidebar({ connected, timers, queuedMsgs, sessions, activ
             <p className="mb-2 px-2 text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-600">Queued</p>
             <div className="space-y-1.5">
               {queuedMsgs.map((message, index) => (
-                <button key={`${index}-${message}`} type="button" onClick={() => onReclaimQueued(index)} title="Tap to edit — moves it back into the input" className="block min-h-11 w-full truncate rounded-lg border border-line bg-zinc-900 px-3 py-2 text-left text-xs text-zinc-400 content-center hover:bg-zinc-800 hover:text-zinc-100 sm:min-h-0">
+                <button key={`${index}-${message}`} type="button" onClick={() => onReclaimQueued(index)} title="Tap to edit — moves it back into the input" className="block min-h-11 w-full truncate surface-card rounded-lg px-3 py-2 text-left text-xs text-zinc-400 content-center transition-colors hover:border-cyan-500/30 hover:text-zinc-100 sm:min-h-0">
                   {message}
                 </button>
               ))}

@@ -58,8 +58,13 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-app-bg px-4 py-10">
-      <div className="w-full max-w-sm space-y-6">
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
+      {/* Ambient stage light behind the orb — pure decoration. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-[16%] h-80 w-80 -translate-x-1/2 rounded-full bg-cyan-500/[0.07] blur-3xl"
+      />
+      <div className="relative w-full max-w-sm space-y-6">
         <div className="flex justify-center">
           <div className="orb-glow rounded-full">
             <JarvisOrb state={loading ? "thinking" : "idle"} analyser={null} size={104} />
@@ -67,8 +72,8 @@ export default function LoginPage() {
         </div>
 
         <div className="text-center">
-          <h1 className="text-2xl font-medium tracking-tight text-zinc-100">Jarvis</h1>
-          <p className="mt-2 text-sm text-zinc-500">Personal AI assistant</p>
+          <h1 className="font-orbitron text-xl font-semibold tracking-[0.3em] text-zinc-100">JARVIS</h1>
+          <p className="mt-2 font-hudmono text-[11px] uppercase tracking-[0.2em] text-zinc-500">Personal AI assistant</p>
         </div>
 
         <form

@@ -2337,6 +2337,37 @@ backend), and a live localhost smoke: open terminal → run commands → switch
 to browser tab (empty state + poll) → switch back → same shell process,
 buffer, and focus; toolbar toggles and drag-resize verified in both tabs.
 
+## Milestone BK (added 2026-07-19, user request) — DONE
+
+### BK — Visual overhaul: depth, blue-black palette, accent conviction — DONE (2026-07-19)
+
+The user's verdict on the AX-era look: "cheapy and weak." Root causes: flat
+neutral-zinc surfaces with hairline borders, a colorless white primary button,
+and the cyan brand accent used only as trim. Visual-only redesign — no layout,
+route, or behavior changes:
+
+- **One blue-black surface family** (`globals.css` tokens): app bg `#07090e`
+  with fixed ambient radial glows (faint cyan bloom top-center, cool wash at
+  the edges), sidebar/surface/raised in the same hue ramp, slate-tinted
+  hairlines. Everything (chat, dock, login, settings via shared tokens) sits
+  in one atmosphere instead of gray boxes on black.
+- **Depth as a system**: `surface-card`/`surface-raised` get a 1px inner top
+  highlight + layered shadow + subtle vertical sheen; inputs are inset-dark
+  (`field-calm`); quiet thin scrollbars app-wide (the terminal's treatment,
+  generalized).
+- **Accent with conviction**: primary button and send button are lit cyan
+  gradients with glow; user messages are `bubble-user` (cyan-tinted panel,
+  asymmetric corner) replacing the flat white block; active nav/session rows
+  get a glowing cyan rail; unread badge is cyan.
+- **Typography**: hero heading in a white→slate gradient (`text-hero`),
+  Orbitron+HUD-mono login lockup, HUD-mono uppercase context chips.
+
+**Delivered:** `globals.css` (tokens + primitives), `page.tsx` (bubbles,
+composer, chips, send, welcome), `Sidebar.tsx` (shell gradient, nav rail,
+badges, cards), `login/page.tsx` (stage-light lockup). In-bubble edit
+controls restyled for the dark bubble. Gates: tsc + static build, vitest 61,
+pytest 490, live screenshots of chat/welcome/login at desktop width.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

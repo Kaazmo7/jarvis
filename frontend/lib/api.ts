@@ -808,6 +808,30 @@ export async function getBrowserState(token: string): Promise<BrowserState> {
   return (await getAuthed("/workspace/browser", token)).json();
 }
 
+// Milestone BN — user-driven actions against the agent's browser session.
+export type BrowserAction =
+  | { kind: "navigate"; url: string }
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "press"; key: string }
+  | { kind: "scroll"; dy: number }
+  | { kind: "back" }
+  | { kind: "reload" };
+
+export async function sendBrowserAction(
+  action: BrowserAction,
+  token: string
+): Promise<{ result: string; state: BrowserState }> {
+  const res = await fetch(`${apiBase()}/workspace/browser/action`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Browser action failed");
+  return res.json();
+}
+
 export async function runWorkspaceCommand(
   command: string,
   token: string

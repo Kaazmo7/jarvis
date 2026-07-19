@@ -193,6 +193,66 @@ def test_browser_state_inactive_without_session():
     assert resp.json() == {"active": False}
 
 
+# --- Milestone BN — user-driven browser actions ------------------------------
+
+
+def test_browser_action_dispatches_and_returns_state(monkeypatch):
+    import tools.browser_automation as ba
+
+    seen = []
+
+    async def fake_action(action):
+        seen.append(action)
+        return {"result": "ok", "state": {"active": True, "url": "https://example.com", "title": "E", "screenshot": ""}}
+
+    monkeypatch.setattr(ba, "browser_user_action", fake_action)
+    with TestClient(main.app) as client:
+        resp = client.post(
+            "/workspace/browser/action",
+            json={"kind": "navigate", "url": "example.com"},
+            headers=_auth(),
+        )
+    assert resp.status_code == 200
+    assert resp.json()["state"]["url"] == "https://example.com"
+    assert seen[0]["kind"] == "navigate" and seen[0]["url"] == "example.com"
+
+
+def test_browser_action_blocked_over_tunnel(monkeypatch):
+    import tools.browser_automation as ba
+
+    async def fake_action(action):  # must never be reached
+        raise AssertionError("browser action ran despite tunnel origin")
+
+    monkeypatch.setattr(ba, "browser_user_action", fake_action)
+    with TestClient(main.app) as client:
+        resp = client.post(
+            "/workspace/browser/action",
+            json={"kind": "click", "x": 1, "y": 2},
+            headers={**_auth(), "CF-Connecting-IP": "203.0.113.9"},
+        )
+    assert resp.status_code == 403
+
+
+def test_browser_action_rejects_unknown_kind():
+    with TestClient(main.app) as client:
+        resp = client.post(
+            "/workspace/browser/action", json={"kind": "detonate"}, headers=_auth()
+        )
+    assert resp.status_code == 400
+
+
+def test_browser_action_sync_guards():
+    """Model-free checks on the sync dispatcher itself: no session → calm
+    result; unsupported key names are refused, not guessed."""
+    import tools.browser_automation as ba
+
+    assert ba._page_instance is None
+    out = ba._browser_user_action_sync({"kind": "click", "x": 5, "y": 5})
+    assert out["result"] == "No active browser session."
+    assert out["state"] == {"active": False}
+    assert "Unknown action" in ba._browser_user_action_sync({"kind": "wat"})["result"]
+
+
 def test_record_edit_renders_unified_diff_newest_first():
     workspace.reset()
     workspace.record_edit("/tmp/a.txt", None, "hello\n")

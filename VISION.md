@@ -2434,6 +2434,39 @@ own panel with its own zone (right or bottom edge of the workspace area):
 490, live verification of both-open stacking, both drags, both split
 dividers, and shell survival throughout.
 
+## Milestone BN (added 2026-07-19, user request) — DONE
+
+### BN — The browser panel becomes a usable browser (shared with the agent) — DONE (2026-07-19)
+
+The panel was a read-only screenshot of the agent's Playwright session; now
+the user can drive it like a normal browser — same page, same session, so
+human and agent hand the browser back and forth:
+
+- **Backend** — `POST /workspace/browser/action` (`workspace.py`):
+  navigate / click(x,y) / type / press / scroll / back / reload against the
+  same `_page_instance` the `browser_*` tools use; every response returns
+  `{result, state}` so the panel repaints immediately. Terminal doctrine
+  applies: the user acting IS the approval, tunnel origins 403, navigations
+  land in the audit log (`browser_user`), keystrokes deliberately don't
+  (sensitive + flood). Special keys are allowlisted; navigate from the URL
+  bar may start the session; schemeless URLs get https://.
+- **Thread-affinity fix (pre-existing latent bug)** — Playwright's sync API
+  is greenlet-bound to its starting thread, but `asyncio.to_thread` rotates
+  pool threads; under the live server the second call died with "Cannot
+  switch to a different thread". All browser calls (the agent tools too)
+  now run on one dedicated single-thread executor.
+- **Frontend** (`BrowserPane`) — URL bar (mirrors the live page unless
+  focused), back/reload, busy/active dot; clicks on the screenshot scale
+  display→page coordinates; typing and allowlisted keys forward while the
+  view is focused; wheel deltas batch (120ms) into scroll actions; poll
+  tightened to 3s with immediate repaint after each action.
+
+**Delivered.** Gates: pytest 494 (4 new: dispatch, tunnel 403, unknown-kind
+400, sync guards), vitest 74, tsc/build, and a live end-to-end drive:
+URL-bar navigate to example.com (session started from the panel),
+click-through on a link (→ iana.org), Back (→ example.com), with the real
+Chromium window following along.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

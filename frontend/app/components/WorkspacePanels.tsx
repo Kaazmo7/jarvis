@@ -8,6 +8,8 @@ import {
   getBrowserState,
   getWorkspaceDiffs,
   runWorkspaceCommand,
+  sendBrowserAction,
+  type BrowserAction,
   type BrowserState,
   type WorkspaceEdit,
 } from "@/lib/api";
@@ -699,10 +701,19 @@ function OneShotTerminal({ token, reason, onRetry }: { token: string; reason: st
 
 // --- Browser view -----------------------------------------------------------
 
-// Read-only view of what the browser-automation tools see, as a dock pane.
-// Mounted only while its tab is active, so polling stops on switch/close.
+// Milestone BN — the panel is a drivable browser sharing the agent's
+// Playwright session: URL bar, back/reload, click-through on the screenshot
+// (coordinates scaled to the page), typing and special keys while the view
+// is focused, wheel scrolling. Remote origins get the read-only view (the
+// backend 403s control there).
 function BrowserPane({ token }: { token: string }) {
   const [state, setState] = useState<BrowserState | null>(null);
+  const [urlInput, setUrlInput] = useState("");
+  const [urlFocused, setUrlFocused] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const scrollBuffer = useRef(0);
+  const scrollTimer = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -715,38 +726,124 @@ function BrowserPane({ token }: { token: string }) {
   // Fetch on mount, then poll — the agent may be mid-browse.
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 4000);
+    const timer = window.setInterval(() => void refresh(), 3000);
     return () => clearInterval(timer);
   }, [refresh]);
 
+  // Keep the URL bar mirroring the live page unless the user is editing it.
+  useEffect(() => {
+    if (!urlFocused) setUrlInput(state?.active ? state.url : "");
+  }, [state, urlFocused]);
+
+  const act = useCallback(async (action: BrowserAction) => {
+    setBusy(true);
+    try {
+      const res = await sendBrowserAction(action, token);
+      setState(res.state);
+    } catch {
+      // Poll picks reality back up; control errors are non-fatal.
+    } finally {
+      setBusy(false);
+    }
+  }, [token]);
+
+  const handleScreenshotClick = (event: React.MouseEvent<HTMLImageElement>) => {
+    const img = imgRef.current;
+    if (!img) return;
+    const rect = img.getBoundingClientRect();
+    // Screenshot pixels are page CSS pixels — scale display coords up.
+    const x = ((event.clientX - rect.left) / rect.width) * img.naturalWidth;
+    const y = ((event.clientY - rect.top) / rect.height) * img.naturalHeight;
+    void act({ kind: "click", x: Math.round(x), y: Math.round(y) });
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.length === 1) {
+      event.preventDefault();
+      void act({ kind: "type", text: event.key });
+    } else if (BROWSER_KEYS.has(event.key)) {
+      event.preventDefault();
+      event.stopPropagation(); // Escape here edits the page, not the chat stream
+      void act({ kind: "press", key: event.key });
+    }
+  };
+
+  const handleWheel = (event: React.WheelEvent) => {
+    scrollBuffer.current += event.deltaY;
+    if (scrollTimer.current === null) {
+      scrollTimer.current = window.setTimeout(() => {
+        const dy = scrollBuffer.current;
+        scrollBuffer.current = 0;
+        scrollTimer.current = null;
+        if (dy !== 0) void act({ kind: "scroll", dy });
+      }, 120);
+    }
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-white/[0.05] px-4">
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${state?.active ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-zinc-600"}`} />
-        <p className="truncate font-hudmono text-[10px] text-zinc-600">
-          {state?.active ? state.url : "AGENT BROWSER · READ-ONLY"}
-        </p>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (urlInput.trim()) void act({ kind: "navigate", url: urlInput.trim() });
+        }}
+        className="flex h-10 shrink-0 items-center gap-1 border-b border-white/[0.05] px-2"
+      >
+        <button type="button" onClick={() => void act({ kind: "back" })} disabled={!state?.active || busy} aria-label="Back" title="Back" className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200 disabled:opacity-30">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5"><path d="M14 6l-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+        <button type="button" onClick={() => void act({ kind: "reload" })} disabled={!state?.active || busy} aria-label="Reload" title="Reload" className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200 disabled:opacity-30">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+        <input
+          value={urlInput}
+          onChange={(event) => setUrlInput(event.target.value)}
+          onFocus={() => setUrlFocused(true)}
+          onBlur={() => setUrlFocused(false)}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); event.currentTarget.blur(); } }}
+          placeholder="Enter a URL — you and Jarvis share this browser"
+          aria-label="Address bar"
+          autoComplete="off"
+          spellCheck={false}
+          className="field-calm h-7 min-w-0 flex-1 px-2.5 font-hudmono text-[11px] text-zinc-200"
+        />
+        <span className={`ml-1 h-1.5 w-1.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-amber-400" : state?.active ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" : "bg-zinc-600"}`} aria-hidden="true" />
+      </form>
+      <div
+        tabIndex={0}
+        role="application"
+        aria-label="Interactive browser view — click to focus, then type"
+        onKeyDown={handleKeyDown}
+        onWheel={handleWheel}
+        className="min-h-0 flex-1 overflow-y-auto p-2 outline-none focus:ring-1 focus:ring-inset focus:ring-cyan-500/40"
+      >
         {state?.active ? (
-          <>
-            <p className="truncate text-sm text-zinc-200">{state.title || "(untitled page)"}</p>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`data:image/png;base64,${state.screenshot}`}
-              alt={`Screenshot of ${state.title || state.url}`}
-              className="mt-3 w-full rounded-lg border border-line"
-            />
-          </>
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            ref={imgRef}
+            src={`data:image/png;base64,${state.screenshot}`}
+            alt={`Interactive view of ${state.title || state.url} — clicks pass through`}
+            onClick={handleScreenshotClick}
+            draggable={false}
+            className="w-full cursor-pointer select-none rounded-md border border-line"
+          />
         ) : (
-          <p className="surface-card p-5 text-center text-sm text-zinc-500">
-            {state === null ? "Loading…" : "No active browser session. It appears here when Jarvis uses a browser tool."}
+          <p className="surface-card m-2 p-5 text-center text-sm text-zinc-500">
+            {state === null
+              ? "Loading…"
+              : "No active browser session. Enter a URL above to start one — Jarvis sees and shares whatever you browse here."}
           </p>
         )}
       </div>
     </div>
   );
 }
+
+const BROWSER_KEYS = new Set([
+  "Enter", "Backspace", "Tab", "Delete", "Escape", "Home", "End",
+  "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+]);
 
 // --- Diffs ------------------------------------------------------------------
 

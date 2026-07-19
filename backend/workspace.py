@@ -138,6 +138,46 @@ async def workspace_browser(username: Annotated[str, Depends(get_current_user)])
     return await browser_state()
 
 
+class BrowserActionRequest(BaseModel):
+    kind: str
+    url: str | None = None
+    x: float | None = None
+    y: float | None = None
+    text: str | None = None
+    key: str | None = None
+    dy: float | None = None
+
+
+_BROWSER_ACTION_KINDS = {"navigate", "click", "type", "press", "scroll", "back", "reload"}
+
+
+@router.post("/browser/action")
+async def workspace_browser_action(
+    body: BrowserActionRequest,
+    request: Request,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BN — the user drives the agent's browser from the panel.
+    The user acting IS the approval (same doctrine as the terminal), and the
+    same remote rule applies: a stolen token over the tunnel must not become
+    a hand on the local browser."""
+    if came_via_tunnel(request.headers):
+        raise HTTPException(
+            status_code=403, detail="Browser control is not available over a remote connection."
+        )
+    if body.kind not in _BROWSER_ACTION_KINDS:
+        raise HTTPException(status_code=400, detail=f"Unknown action: {body.kind}")
+    # Log navigations to the audit trail like tool-driven browsing; keystrokes
+    # and clicks are deliberately not logged (content may be sensitive, and
+    # per-keypress rows would flood the log).
+    if body.kind in ("navigate", "back", "reload"):
+        detail = f"Browser panel: {body.kind}" + (f" to {body.url}" if body.url else "")
+        await memory.log_tool_call("browser_user", "browser_panel", detail)
+    from tools.browser_automation import browser_user_action
+
+    return await browser_user_action(body.model_dump())
+
+
 @router.websocket("/terminal")
 async def workspace_terminal(websocket: WebSocket):
     """Local-only interactive PTY. Browser WebSockets cannot set an auth

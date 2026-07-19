@@ -14,12 +14,12 @@ Jarvis is a personal AI agent — agentic (takes real actions), persistent memor
 ## Running
 
 ```bash
-cd backend && .venv\Scripts\activate
+cd backend && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 uvicorn main:app --reload        # dev (http://localhost:8000)
 python run_packaged.py           # production run (no reload)
 cd frontend && npm run build     # rebuild static export after frontend changes
-cd backend && pytest             # run before every commit (no CI); ~5 min — run once, log to a file
-cd frontend && npm test          # vitest — pure-logic frontend tests (lib/speakQueue)
+cd backend && pytest             # run before every commit (no CI); ~25s on the Mac Mini
+cd frontend && npm test          # vitest — pure-logic frontend tests
 ```
 
 ## Architecture

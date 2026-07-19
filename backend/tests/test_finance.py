@@ -115,6 +115,20 @@ async def test_categorize_transactions_falls_back_to_other(fake_acompletion, iso
     assert result == ["other", "other"]
 
 
+async def test_categorize_transactions_constrains_ollama_output(fake_acompletion, isolated_db):
+    """Milestone P (CPU half) — the ollama path sends a json_schema
+    response_format matching the parsed shape: an array of category enums,
+    exactly one per transaction in the batch."""
+    fake_acompletion.responses.append(make_text_response('["food", "transport"]'))
+    await agent._categorize_transactions(["COFFEE", "BUS"], isolated_db)
+    rf = fake_acompletion.calls[0]["response_format"]
+    assert rf["type"] == "json_schema"
+    schema = rf["json_schema"]["schema"]
+    assert schema["type"] == "array"
+    assert schema["minItems"] == schema["maxItems"] == 2
+    assert "food" in schema["items"]["enum"] and "income" not in schema["items"]["enum"]
+
+
 # --- agent tool flow ------------------------------------------------------------
 
 async def test_import_transactions_requires_approval(fake_acompletion, tmp_path):

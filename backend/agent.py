@@ -402,6 +402,23 @@ async def _categorize_transactions(descriptions: list[str], settings: Settings) 
             kwargs["think"] = False
             kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
             kwargs["num_ctx"] = settings.ollama_num_ctx
+            # Milestone P (CPU half) — constrain the reply to the exact shape
+            # parsed below. litellm maps json_schema → Ollama's `format`, which
+            # grammar-constrains generation (verified live on qwen2.5:7b).
+            # json_object must NOT be used here: forcing an object breaks
+            # array-shaped output.
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "transaction_categories",
+                    "schema": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": spending_categories},
+                        "minItems": len(batch),
+                        "maxItems": len(batch),
+                    },
+                },
+            }
         response = await llm.acomplete(kwargs, "chat")
         content = response.choices[0].message.content or ""
         # Tolerate code fences / preamble: take the outermost [...] span.

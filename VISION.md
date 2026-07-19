@@ -472,6 +472,20 @@ deferred. When the RTX 3060 is installed:
 **Verify:** "hey jarvis, what's the weather" answers in seconds, not minutes;
 `read_page` is chosen when a URL is given.
 
+**Partial (2026-07-19, CPU-doable half done on the Mac Mini):** addendum item
+(2) is verified and shipped where it fits: litellm 1.92.0 passes
+`response_format` json_schema through to Ollama's grammar-constrained `format`
+(live-tested on qwen2.5:7b-instruct — schema-valid every time; plain
+`json_object` breaks array outputs and must not be used), now wired into
+`_categorize_transactions`. Live re-baseline on this machine
+(`evals/run_evals.py`, i7-8700B): **17/21 (81%)** tool selection, avg **39s**
+per tool round (6–105s). The flakiness class has flipped from llama3.1-era
+over-calling to **under-calling** — "Is it going to rain this afternoon?",
+"Turn off the living room lights", "Set the thermostat", "Note that I'm
+allergic…" all answered in text instead of calling the tool. Items (1) model
+guidance refresh and (3) STT swap remain for the GPU session; Milestone AM's
+streaming-STT benchmark is parked with numbers (see AM).
+
 **Addendum (2026-07-11, from the second external-comparison review):** fold
 three more items into the same GPU session: (1) **refresh the target-model
 guidance** — the qwen2.5:14b pick above predates 2026; evaluate qwen3 (the

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, DeviceMessage, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
+import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
 import { annotateFromServer, hasImageMarker, parseInterrupted, siblingNav } from "@/lib/messages";
 import { firstImage, shouldSubmitComposer } from "@/lib/composer";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
@@ -357,7 +358,7 @@ export default function ChatPage() {
   const composerDragDepthRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const deviceWsRef = useRef<WebSocket | null>(null);
+  const deviceRef = useRef<DeviceSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   // Ref mirror of alwaysListening — the device socket effect runs once per
@@ -506,7 +507,7 @@ export default function ChatPage() {
     // The queue machine (lib/speakQueue.ts, unit-tested) owns ordering and
     // playback_done timing; this wiring supplies the socket and audio callbacks.
     const speakQueue = new SpeakQueue(
-      () => deviceWsRef.current?.send(JSON.stringify({ type: "playback_done" })),
+      () => deviceRef.current?.send(JSON.stringify({ type: "playback_done" })),
       (blob, onEnded) => {
         let audioEl: HTMLAudioElement | null = null;
         playWavBlob(blob, onEnded, (a) => (audioEl = a));
@@ -524,86 +525,58 @@ export default function ChatPage() {
       },
     );
 
-    function handleDeviceMessage(msg: DeviceMessage) {
-      if (
-        msg.type === "reminder" || msg.type === "briefing" || msg.type === "task_result" ||
-        msg.type === "timer_set" || msg.type === "timer_done" || msg.type === "timer_cancelled" ||
-        msg.type === "activity_created" || msg.type === "task_started"
-      ) {
-        handleEvent(msg);
-      } else if (msg.type === "state") {
+    // Socket lifecycle (hello, dispatch, reconnect) lives in
+    // lib/deviceSocket.ts, unit-tested; this wiring is React state only.
+    const device = startDeviceSocket({
+      url: `${apiBase().replace(/^http/, "ws")}/device?token=${token}`,
+      capabilities: ["mic", "speaker", "display"],
+      reconnectMs: DEVICE_RECONNECT_MS,
+      handlers: {
+        onOpen: () => {
+          setConnected(true);
+          void refreshActivity();
+          void refreshScheduled();
+          if (connectedOnceRef.current) toast("Connection restored", "success");
+          connectedOnceRef.current = true;
+        },
+        onClose: () => {
+          setConnected(false);
+          speakQueue.reset();
+        },
+        onEvent: handleEvent,
         // The server sends state transitions whenever a mic is declared —
         // only reflect them in the HUD while the mic toggle is actually on.
-        if (alwaysListeningRef.current) setVoiceState(msg.value);
-      } else if (msg.type === "display") {
+        onState: (value) => {
+          if (alwaysListeningRef.current) setVoiceState(value);
+        },
         // Server-side voice loop: the backend pushes both sides of the exchange.
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: msg.role === "user" ? "user" : "jarvis",
-            text: msg.text,
-            time: Date.now(),
-            tools: msg.tools_used,
-            imageUrl: msg.images?.length ? `data:image/png;base64,${msg.images[0]}` : undefined,
-          },
-        ]);
-      } else if (msg.type === "speak") {
-        const bytes = Uint8Array.from(atob(msg.audio_b64), (c) => c.charCodeAt(0));
-        speakQueue.push(new Blob([bytes], { type: "audio/wav" }));
-      } else if (msg.type === "speak_done") {
-        speakQueue.markDone();
-      } else if (msg.type === "stop_playback") {
-        speakQueue.stopPlayback();
-      } else if (msg.type === "approval") {
-        setPendingApproval({ id: msg.id, description: msg.description, via: "device" });
-      } else if (msg.type === "error") {
-        toast(msg.message, "error");
-        setMessages((prev) => [...prev, { role: "jarvis", text: msg.message, time: Date.now() }]);
-      }
-    }
-
-    let ws: WebSocket | null = null;
-    let retryTimer: number | null = null;
-    let stopped = false;
-
-    function connect() {
-      ws = new WebSocket(`${apiBase().replace(/^http/, "ws")}/device?token=${token}`);
-      // Capabilities are declared once up front — the always-listen toggle
-      // just starts/stops streaming mic frames into this same socket.
-      ws.onopen = () => {
-        setConnected(true);
-        void refreshActivity();
-        void refreshScheduled();
-        if (connectedOnceRef.current) toast("Connection restored", "success");
-        connectedOnceRef.current = true;
-        ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
-      };
-      ws.onmessage = (e) => {
-        try {
-          handleDeviceMessage(JSON.parse(e.data) as DeviceMessage);
-        } catch {
-          // malformed message — skip
-        }
-      };
-      // Reconnect on any drop (backend restart, network blip) — undelivered
-      // events sit in the DB and are flushed on the next connect. The speak
-      // queue resets so a stale reply's speak_done can't send a spurious
-      // playback_done to the next connection.
-      ws.onclose = () => {
-        setConnected(false);
-        deviceWsRef.current = null;
-        speakQueue.reset();
-        if (!stopped) retryTimer = window.setTimeout(connect, DEVICE_RECONNECT_MS);
-      };
-      deviceWsRef.current = ws;
-    }
-    connect();
+        onDisplay: (msg) => {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: msg.role === "user" ? "user" : "jarvis",
+              text: msg.text,
+              time: Date.now(),
+              tools: msg.tools_used,
+              imageUrl: msg.images?.length ? `data:image/png;base64,${msg.images[0]}` : undefined,
+            },
+          ]);
+        },
+        onSpeak: (audio) => speakQueue.push(audio),
+        onSpeakDone: () => speakQueue.markDone(),
+        onStopPlayback: () => speakQueue.stopPlayback(),
+        onApproval: (id, description) => setPendingApproval({ id, description, via: "device" }),
+        onError: (message) => {
+          toast(message, "error");
+          setMessages((prev) => [...prev, { role: "jarvis", text: message, time: Date.now() }]);
+        },
+      },
+    });
+    deviceRef.current = device;
 
     return () => {
-      stopped = true;
-      if (retryTimer !== null) clearTimeout(retryTimer);
-      deviceWsRef.current = null;
-      ws?.close();
+      deviceRef.current = null;
+      device.stop();
     };
   }, [token, refreshActivity, refreshScheduled, setActivityState, toast]);
 
@@ -1020,7 +993,7 @@ export default function ChatPage() {
     if (via === "device") {
       // Socket-origin approval — answer over the socket; the continuation
       // arrives asynchronously as display/speak messages, so no loading state.
-      deviceWsRef.current?.send(JSON.stringify({ type: "approval_response", id, approved }));
+      deviceRef.current?.send(JSON.stringify({ type: "approval_response", id, approved }));
       return;
     }
     setLoading(true);
@@ -1156,7 +1129,7 @@ export default function ChatPage() {
       ]);
       return;
     }
-    if (deviceWsRef.current?.readyState !== WebSocket.OPEN) {
+    if (!deviceRef.current?.isOpen()) {
       setMessages((prev) => [
         ...prev,
         { role: "jarvis", text: "Couldn't start always-listening mode.", time: Date.now() },
@@ -1180,9 +1153,9 @@ export default function ChatPage() {
           const s = Math.max(-1, Math.min(1, float32[i]));
           int16[i] = s < 0 ? s * 32768 : s * 32767;
         }
-        // Read the ref per-frame so a socket reconnect is picked up seamlessly.
-        const ws = deviceWsRef.current;
-        if (ws?.readyState === WebSocket.OPEN) ws.send(int16.buffer);
+        // Read the ref per-frame so a socket reconnect is picked up seamlessly;
+        // send() checks the socket is open and drops the frame otherwise.
+        deviceRef.current?.send(int16.buffer);
       };
       source.connect(workletNode);
 

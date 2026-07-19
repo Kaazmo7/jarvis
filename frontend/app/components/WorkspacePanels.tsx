@@ -12,7 +12,11 @@ import {
   type WorkspaceEdit,
 } from "@/lib/api";
 import Overlay from "@/app/components/Overlay";
-import { clampSize, loadSize, saveSize, type DockPosition } from "@/lib/layoutPrefs";
+import { clampSize, loadDockPosition, loadSize, saveSize } from "@/lib/layoutPrefs";
+import {
+  computeLayout, hitZone, MIN_BOTTOM_HEIGHT, MIN_RIGHT_WIDTH, PANEL_ORDER, SPLIT_MIN,
+  type PanelId, type Zone,
+} from "@/lib/panelLayout";
 
 // Milestone BH/BJ/BK — the workspace toolbar: terminal, browser view, session
 // diffs, and the overflow menu, rendered inside the page's top bar.
@@ -24,7 +28,6 @@ import { clampSize, loadSize, saveSize, type DockPosition } from "@/lib/layoutPr
 // browser_* → browser, write_file → diff) and cleared on open.
 
 export type WorkspaceDots = { terminal: boolean; browser: boolean; diff: boolean };
-export type DockTab = "terminal" | "browser";
 
 type Props = {
   token: string;
@@ -32,8 +35,8 @@ type Props = {
   // (the backend 403s tunnel requests regardless; this mirrors _REMOTE_BLOCKED).
   remote: boolean;
   dots: WorkspaceDots;
-  dockTab: DockTab | null;
-  onDockToggle: (tab: DockTab) => void;
+  openPanels: Record<PanelId, boolean>;
+  onTogglePanel: (id: PanelId) => void;
   onClearDot: (key: keyof WorkspaceDots) => void;
   onHelp: () => void;
   onActivity: () => void;
@@ -46,7 +49,7 @@ type Panel = "diff" | "menu" | null;
 type TermEntry = { command: string; output: string };
 
 export default function WorkspacePanels({
-  token, remote, dots, dockTab, onDockToggle, onClearDot,
+  token, remote, dots, openPanels, onTogglePanel, onClearDot,
   onHelp, onActivity, onScheduled, onSignOut,
 }: Props) {
   const router = useRouter();
@@ -60,19 +63,19 @@ export default function WorkspacePanels({
       <div className="flex shrink-0 items-center gap-1">
         {!remote && (
           <ToolButton
-            label={dockTab === "terminal" ? "Close terminal" : "Open terminal"}
+            label={openPanels.terminal ? "Close terminal" : "Open terminal"}
             dot={dots.terminal}
-            active={dockTab === "terminal"}
-            onClick={() => onDockToggle("terminal")}
+            active={openPanels.terminal}
+            onClick={() => onTogglePanel("terminal")}
           >
             <TerminalIcon />
           </ToolButton>
         )}
         <ToolButton
-          label={dockTab === "browser" ? "Close browser view" : "Browser view"}
+          label={openPanels.browser ? "Close browser view" : "Browser view"}
           dot={dots.browser}
-          active={dockTab === "browser"}
-          onClick={() => onDockToggle("browser")}
+          active={openPanels.browser}
+          onClick={() => onTogglePanel("browser")}
         >
           <GlobeIcon />
         </ToolButton>
@@ -152,50 +155,94 @@ function ToolButton({ label, dot, active, onClick, children }: {
   );
 }
 
-// --- Workspace dock ----------------------------------------------------------
+// --- Workspace area ----------------------------------------------------------
 
-// Milestone BJ — one dock hosts the terminal and browser panes as tabs.
-// Milestone BL — the dock is placeable VS Code style: a right side panel
-// (drag-resizable width) or a bottom panel (drag-resizable height), toggled
-// from the header and persisted. The terminal pane stays mounted while the
-// dock is open (even on the browser tab) so switching tabs never drops the
-// PTY socket; the browser pane is cheap and remounts per view.
-export function WorkspaceDock({ tab, token, remote, position, onSelectTab, onTogglePosition, onClose }: {
-  tab: DockTab | null;
+// Milestone BM — terminal and browser are independent panels docked to the
+// right or bottom edge of the workspace area, each closable, drag-to-dockable
+// (grab the header), and resizable (zone edges + a split divider when two
+// panels share a zone). Geometry comes from lib/panelLayout.ts; panels render
+// as absolutely-positioned boxes at stable tree positions, so re-docking a
+// panel is a style change only and the terminal's PTY never remounts.
+
+type DragState = { id: PanelId; candidate: Zone | null };
+type ResizeTarget = "rightWidth" | "bottomHeight" | "rightSplit" | "bottomSplit";
+
+const PANEL_TITLE: Record<PanelId, string> = { terminal: "Terminal", browser: "Browser" };
+
+export function WorkspaceArea({ open, token, remote, onClose, children }: {
+  open: Record<PanelId, boolean>;
   token: string;
   remote: boolean;
-  position: DockPosition;
-  onSelectTab: (tab: DockTab) => void;
-  onTogglePosition: () => void;
-  onClose: () => void;
+  onClose: (id: PanelId) => void;
+  children: React.ReactNode;
 }) {
-  const [width, setWidth] = useState(() => {
-    if (typeof window === "undefined") return 500;
-    // jarvis.dockWidth, migrating the pre-BJ jarvis.terminalWidth value.
-    const raw = window.localStorage.getItem("jarvis.dockWidth")
-      ?? window.localStorage.getItem("jarvis.terminalWidth");
-    return clampSize(raw ?? undefined, 320, 4000, 500);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [container, setContainer] = useState({ width: 0, height: 0 });
+  const [zones, setZones] = useState<Record<PanelId, Zone>>(() => {
+    // Per-panel zone, seeded from BL's single-dock position on first run.
+    const legacy = loadDockPosition("jarvis.dockPosition");
+    const load = (key: string): Zone =>
+      (typeof localStorage !== "undefined" && localStorage.getItem(key) === "bottom") ? "bottom"
+      : (typeof localStorage !== "undefined" && localStorage.getItem(key) === "right") ? "right"
+      : legacy;
+    return { terminal: load("jarvis.panelZone.terminal"), browser: load("jarvis.panelZone.browser") };
   });
-  const [height, setHeight] = useState(() => loadSize("jarvis.dockHeight", 180, 2000, 320));
-  const [resizing, setResizing] = useState<"width" | "height" | null>(null);
+  const [rightWidth, setRightWidth] = useState(() => {
+    if (typeof localStorage === "undefined") return 500;
+    const raw = localStorage.getItem("jarvis.dockWidth") ?? localStorage.getItem("jarvis.terminalWidth");
+    return clampSize(raw ?? undefined, MIN_RIGHT_WIDTH, 4000, 500);
+  });
+  const [bottomHeight, setBottomHeight] = useState(() => loadSize("jarvis.dockHeight", MIN_BOTTOM_HEIGHT, 2000, 320));
+  // Splits are stored as the first panel's percentage share of the zone.
+  const [rightSplit, setRightSplit] = useState(() => loadSize("jarvis.rightSplit", 20, 80, 50) / 100);
+  const [bottomSplit, setBottomSplit] = useState(() => loadSize("jarvis.bottomSplit", 20, 80, 50) / 100);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [resizing, setResizing] = useState<ResizeTarget | null>(null);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      setContainer({ width: el.clientWidth, height: el.clientHeight });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => { saveSize("jarvis.dockWidth", rightWidth); }, [rightWidth]);
+  useEffect(() => { saveSize("jarvis.dockHeight", bottomHeight); }, [bottomHeight]);
+  useEffect(() => { saveSize("jarvis.rightSplit", rightSplit * 100); }, [rightSplit]);
+  useEffect(() => { saveSize("jarvis.bottomSplit", bottomSplit * 100); }, [bottomSplit]);
+  useEffect(() => {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem("jarvis.panelZone.terminal", zones.terminal);
+    localStorage.setItem("jarvis.panelZone.browser", zones.browser);
+  }, [zones]);
+
+  // Zone-edge and split resizing (document-level pointer tracking, same
+  // pattern the single dock used).
   useEffect(() => {
     if (!resizing) return;
     const move = (event: PointerEvent) => {
-      if (resizing === "width") {
-        // Keep enough of the chat column usable while dragging wider.
-        const max = Math.max(320, window.innerWidth - 420);
-        setWidth(Math.max(320, Math.min(max, window.innerWidth - event.clientX)));
-      } else {
-        // Keep the transcript + composer usable while dragging taller.
-        const max = Math.max(180, window.innerHeight - 260);
-        setHeight(Math.max(180, Math.min(max, window.innerHeight - event.clientY)));
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      if (resizing === "rightWidth") setRightWidth(Math.max(MIN_RIGHT_WIDTH, rect.width - x));
+      else if (resizing === "bottomHeight") setBottomHeight(Math.max(MIN_BOTTOM_HEIGHT, rect.height - y));
+      else if (resizing === "rightSplit") setRightSplit(Math.max(SPLIT_MIN, Math.min(1 - SPLIT_MIN, y / rect.height)));
+      else if (resizing === "bottomSplit") {
+        const zoneWidth = rect.width - (layout.rightZone?.width ?? 0);
+        if (zoneWidth > 0) setBottomSplit(Math.max(SPLIT_MIN, Math.min(1 - SPLIT_MIN, x / zoneWidth)));
       }
     };
     const stop = () => setResizing(null);
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", stop, { once: true });
-    document.body.style.cursor = resizing === "width" ? "col-resize" : "row-resize";
+    document.body.style.cursor = resizing === "rightWidth" ? "col-resize"
+      : resizing === "bottomHeight" ? "row-resize"
+      : resizing === "rightSplit" ? "row-resize" : "col-resize";
     document.body.style.userSelect = "none";
     return () => {
       document.removeEventListener("pointermove", move);
@@ -203,89 +250,182 @@ export function WorkspaceDock({ tab, token, remote, position, onSelectTab, onTog
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resizing]);
 
-  useEffect(() => { saveSize("jarvis.dockWidth", width); }, [width]);
-  useEffect(() => { saveSize("jarvis.dockHeight", height); }, [height]);
+  // Drag-to-dock: grab a panel header, drop on the highlighted edge band.
+  useEffect(() => {
+    if (!drag) return;
+    const move = (event: PointerEvent) => {
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const candidate = hitZone(event.clientX - rect.left, event.clientY - rect.top, {
+        width: rect.width, height: rect.height,
+      });
+      setDrag((current) => (current ? { ...current, candidate } : current));
+    };
+    const stop = () => {
+      setDrag((current) => {
+        if (current?.candidate) {
+          const target = current.candidate;
+          setZones((z) => ({ ...z, [current.id]: target }));
+        }
+        return null;
+      });
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", stop, { once: true });
+    document.body.style.cursor = "grabbing";
+    document.body.style.userSelect = "none";
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", stop);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [drag?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (tab === null) return null;
-  // Defensive: remote origins have no terminal tab to select.
-  const active = remote && tab === "terminal" ? "browser" : tab;
-  const onRight = position === "right";
+  const effectiveOpen: Record<PanelId, boolean> = {
+    terminal: open.terminal && !remote,
+    browser: open.browser,
+  };
+  const measured = container.width > 0 && container.height > 0;
+  const layout = computeLayout({
+    container,
+    panels: {
+      terminal: { open: measured && effectiveOpen.terminal, zone: zones.terminal },
+      browser: { open: measured && effectiveOpen.browser, zone: zones.browser },
+    },
+    rightWidth, bottomHeight, rightSplit, bottomSplit,
+  });
+
+  const zoneMates = (zone: Zone) => PANEL_ORDER.filter((id) => effectiveOpen[id] && zones[id] === zone);
 
   return (
-    <section
-      aria-label="Workspace panel"
-      className={`relative flex shrink-0 flex-col overflow-hidden bg-[#080a0f] ${
-        onRight
-          ? "h-full max-w-[85vw] border-l border-cyan-950/80 shadow-[-14px_0_40px_rgba(0,0,0,0.28)]"
-          : "max-h-[75vh] w-full border-t border-cyan-950/80 shadow-[0_-14px_40px_rgba(0,0,0,0.28)]"
-      }`}
-      style={onRight ? { width } : { height }}
-    >
-      <button
-        type="button"
-        aria-label="Resize panel"
-        onPointerDown={(event) => { event.preventDefault(); setResizing(onRight ? "width" : "height"); }}
-        className={`group absolute z-10 ${
-          onRight ? "inset-y-0 left-0 w-2 cursor-col-resize" : "inset-x-0 top-0 h-2 cursor-row-resize"
-        }`}
+    <div ref={containerRef} className="relative flex min-h-0 min-w-0 flex-1">
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        style={{ paddingRight: layout.mainPad.right, paddingBottom: layout.mainPad.bottom }}
       >
-        <span
-          className={`absolute rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500 ${
-            onRight ? "left-0.5 top-1/2 h-12 w-0.5 -translate-y-1/2" : "left-1/2 top-0.5 h-0.5 w-12 -translate-x-1/2"
-          }`}
-        />
-      </button>
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-3 pr-2">
-        <div role="tablist" aria-label="Workspace panes" className="flex h-full min-w-0 items-center">
-          {!remote && (
-            <DockTabButton id="terminal" label="Terminal" active={active === "terminal"} onSelect={onSelectTab}>
-              <TerminalIcon />
-            </DockTabButton>
-          )}
-          <DockTabButton id="browser" label="Browser" active={active === "browser"} onSelect={onSelectTab}>
-            <GlobeIcon />
-          </DockTabButton>
-        </div>
-        <div className="flex shrink-0 items-center">
-          <button
-            onClick={onTogglePosition}
-            aria-label={onRight ? "Move panel to bottom" : "Move panel to right"}
-            title={onRight ? "Move panel to bottom" : "Move panel to right"}
-            className="flex min-h-9 min-w-9 items-center justify-center rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200"
+        {children}
+      </div>
+
+      {PANEL_ORDER.map((id) => {
+        const rect = layout.rects[id];
+        if (!rect) return null;
+        return (
+          <section
+            key={id}
+            aria-label={`${PANEL_TITLE[id]} panel`}
+            className="absolute z-10 flex flex-col overflow-hidden border border-white/[0.07] bg-[#080a0f] shadow-[0_10px_36px_rgba(0,0,0,0.35)]"
+            style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
           >
-            {onRight ? <PanelBottomIcon /> : <PanelRightIcon />}
-          </button>
-          <button onClick={onClose} aria-label="Close panel" className="min-h-9 min-w-9 shrink-0 rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200">✕</button>
-        </div>
-      </header>
-      {!remote && (
-        <div className={active === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-          <TerminalPane token={token} visible={active === "terminal"} />
-        </div>
+            <header
+              onPointerDown={(event) => {
+                // Buttons inside the header must stay clickable.
+                if ((event.target as HTMLElement).closest("button")) return;
+                event.preventDefault();
+                setDrag({ id, candidate: null });
+              }}
+              title="Drag to dock right or bottom"
+              className="flex h-9 shrink-0 cursor-grab items-center justify-between border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-3 pr-1 active:cursor-grabbing"
+            >
+              <div className="flex min-w-0 items-center gap-2 font-hudmono text-[11px] font-medium uppercase tracking-[0.16em] text-zinc-300">
+                <GripIcon />
+                {id === "terminal" ? <TerminalIcon /> : <GlobeIcon />}
+                {PANEL_TITLE[id]}
+              </div>
+              <div className="flex shrink-0 items-center">
+                <button
+                  onClick={() => setZones((z) => ({ ...z, [id]: z[id] === "right" ? "bottom" : "right" }))}
+                  aria-label={zones[id] === "right" ? "Move panel to bottom" : "Move panel to right"}
+                  title={zones[id] === "right" ? "Move panel to bottom" : "Move panel to right"}
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200"
+                >
+                  {zones[id] === "right" ? <PanelBottomIcon /> : <PanelRightIcon />}
+                </button>
+                <button
+                  onClick={() => onClose(id)}
+                  aria-label={`Close ${PANEL_TITLE[id].toLowerCase()} panel`}
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-600 hover:bg-white/[0.05] hover:text-zinc-200"
+                >
+                  ✕
+                </button>
+              </div>
+            </header>
+            {id === "terminal"
+              ? <TerminalPane token={token} visible />
+              : <BrowserPane token={token} />}
+          </section>
+        );
+      })}
+
+      {/* Zone-edge resize handles */}
+      {layout.rightZone && !drag && (
+        <button
+          type="button"
+          aria-label="Resize right panels"
+          onPointerDown={(event) => { event.preventDefault(); setResizing("rightWidth"); }}
+          className="group absolute z-20 w-2 cursor-col-resize"
+          style={{ left: layout.rightZone.left - 4, top: 0, height: container.height }}
+        >
+          <span className="absolute left-1 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+        </button>
       )}
-      {active === "browser" && <BrowserPane token={token} />}
-    </section>
+      {layout.bottomZone && !drag && (
+        <button
+          type="button"
+          aria-label="Resize bottom panels"
+          onPointerDown={(event) => { event.preventDefault(); setResizing("bottomHeight"); }}
+          className="group absolute z-20 h-2 cursor-row-resize"
+          style={{ top: layout.bottomZone.top - 4, left: 0, width: layout.bottomZone.width }}
+        >
+          <span className="absolute left-1/2 top-1 h-0.5 w-12 -translate-x-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+        </button>
+      )}
+      {/* Split dividers when two panels share a zone */}
+      {zoneMates("right").length === 2 && layout.rects.browser && !drag && zones.browser === "right" && (
+        <button
+          type="button"
+          aria-label="Resize panel split"
+          onPointerDown={(event) => { event.preventDefault(); setResizing("rightSplit"); }}
+          className="group absolute z-20 h-2 cursor-row-resize"
+          style={{ top: layout.rects.browser.top - 4, left: layout.rects.browser.left, width: layout.rects.browser.width }}
+        >
+          <span className="absolute left-1/2 top-1 h-0.5 w-12 -translate-x-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+        </button>
+      )}
+      {zoneMates("bottom").length === 2 && layout.rects.browser && !drag && zones.browser === "bottom" && (
+        <button
+          type="button"
+          aria-label="Resize panel split"
+          onPointerDown={(event) => { event.preventDefault(); setResizing("bottomSplit"); }}
+          className="group absolute z-20 w-2 cursor-col-resize"
+          style={{ left: layout.rects.browser.left - 4, top: layout.rects.browser.top, height: layout.rects.browser.height }}
+        >
+          <span className="absolute left-1 top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full bg-zinc-700 transition-colors group-hover:bg-cyan-500" />
+        </button>
+      )}
+
+      {/* Drop-zone highlight while dragging a panel header */}
+      {drag?.candidate === "right" && (
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-30 border-2 border-cyan-400/50 bg-cyan-400/[0.08]" style={{ width: Math.min(rightWidth, container.width * 0.85) }} aria-hidden="true" />
+      )}
+      {drag?.candidate === "bottom" && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 border-2 border-cyan-400/50 bg-cyan-400/[0.08]" style={{ height: Math.min(bottomHeight, container.height * 0.75) }} aria-hidden="true" />
+      )}
+    </div>
   );
 }
 
-function DockTabButton({ id, label, active, onSelect, children }: {
-  id: DockTab; label: string; active: boolean; onSelect: (tab: DockTab) => void; children: React.ReactNode;
-}) {
+function GripIcon() {
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={() => onSelect(id)}
-      className={`flex h-full shrink-0 items-center gap-2 border-b-2 px-3 font-hudmono text-[11px] font-medium uppercase tracking-[0.16em] transition-colors ${
-        active ? "border-cyan-400 text-zinc-200" : "border-transparent text-zinc-600 hover:text-zinc-300"
-      }`}
-    >
-      {children}
-      {label}
-    </button>
+    <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 text-zinc-600" aria-hidden="true">
+      <circle cx="9" cy="6" r="1.3" /><circle cx="15" cy="6" r="1.3" />
+      <circle cx="9" cy="12" r="1.3" /><circle cx="15" cy="12" r="1.3" />
+      <circle cx="9" cy="18" r="1.3" /><circle cx="15" cy="18" r="1.3" />
+    </svg>
   );
 }
 

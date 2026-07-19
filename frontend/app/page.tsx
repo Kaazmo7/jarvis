@@ -7,7 +7,7 @@ import { apiBase, approveAction, ChatResponse, getChatHistory, getHealth, getSet
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
-import { loadDockPosition, type DockPosition } from "@/lib/layoutPrefs";
+import { type PanelId } from "@/lib/panelLayout";
 import { annotateFromServer, hasImageMarker, parseInterrupted, siblingNav } from "@/lib/messages";
 import { firstImage, shouldSubmitComposer } from "@/lib/composer";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
@@ -15,7 +15,7 @@ import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
 import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
-import WorkspacePanels, { WorkspaceDock, type DockTab, type WorkspaceDots } from "@/app/components/WorkspacePanels";
+import WorkspacePanels, { WorkspaceArea, type WorkspaceDots } from "@/app/components/WorkspacePanels";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
 import HelpModal from "@/app/components/HelpModal";
 import { useShellSurfaces } from "@/app/components/useShellSurfaces";
@@ -301,27 +301,14 @@ export default function ChatPage() {
   // Milestone BH — workspace-panel activity dots, set when matching tools run
   // and cleared when the panel opens.
   const [wsDots, setWsDots] = useState<WorkspaceDots>({ terminal: false, browser: false, diff: false });
-  const [dockTab, setDockTab] = useState<DockTab | null>(null);
-  // Milestone BL — where the workspace dock lives: right side panel or
-  // bottom panel (VS Code style), persisted across sessions.
-  const [dockPosition, setDockPosition] = useState<DockPosition>(() => loadDockPosition("jarvis.dockPosition"));
-  const toggleDockPosition = () => {
-    setDockPosition((current) => {
-      const next = current === "right" ? "bottom" : "right";
-      window.localStorage.setItem("jarvis.dockPosition", next);
-      return next;
-    });
+  // Milestone BM — terminal and browser are independent panels; each can be
+  // open in its own zone (right or bottom edge, owned by WorkspaceArea).
+  const [openPanels, setOpenPanels] = useState<Record<PanelId, boolean>>({ terminal: false, browser: false });
+  const togglePanel = (id: PanelId) => {
+    setWsDots((d) => ({ ...d, [id]: false }));
+    setOpenPanels((current) => ({ ...current, [id]: !current[id] }));
   };
-  // Select clears the tab's dot and switches; the toolbar toggles (same tab
-  // closes the dock), while the dock's own tab strip only ever switches.
-  const selectDockTab = (tab: DockTab) => {
-    setWsDots((d) => ({ ...d, [tab]: false }));
-    setDockTab(tab);
-  };
-  const toggleDockTab = (tab: DockTab) => {
-    setWsDots((d) => ({ ...d, [tab]: false }));
-    setDockTab((current) => (current === tab ? null : tab));
-  };
+  const closePanel = (id: PanelId) => setOpenPanels((current) => ({ ...current, [id]: false }));
   const flagWorkspaceTool = (name: string) =>
     setWsDots((d) => {
       if (name === "run_shell") return { ...d, terminal: true };
@@ -1253,7 +1240,14 @@ export default function ChatPage() {
         onToggleSchedule={handleToggleSchedule}
         onDeleteSchedule={handleDeleteSchedule}
       />
-      <div className={`flex min-h-0 min-w-0 flex-1 ${dockPosition === "bottom" ? "flex-col" : ""}`}>
+      {/* Milestone BM — the workspace area hosts the chat column plus the
+          independent terminal/browser panels (drag-to-dock, resizable). */}
+      <WorkspaceArea
+        open={openPanels}
+        token={token}
+        remote={!!setupStatus?.connection?.remote_restrictions}
+        onClose={closePanel}
+      >
       <main id="main" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 
       {/* Milestone BH/BK — workspace toolbar in a full-width top bar. Desktop
@@ -1274,8 +1268,8 @@ export default function ChatPage() {
           token={token}
           remote={!!setupStatus?.connection?.remote_restrictions}
           dots={wsDots}
-          dockTab={dockTab}
-          onDockToggle={toggleDockTab}
+          openPanels={openPanels}
+          onTogglePanel={togglePanel}
           onClearDot={(key) => setWsDots((d) => ({ ...d, [key]: false }))}
           onHelp={() => setShowHelp(true)}
           onActivity={openActivity}
@@ -1654,20 +1648,7 @@ export default function ChatPage() {
       />
       </main>
 
-      {/* Milestone BJ/BL — terminal and browser share a tabbed dock, docked
-          beside or under the chat column (position persisted); either way the
-          chat shrinks rather than being covered. Same tree position in both
-          modes, so moving the panel never remounts the PTY. */}
-      <WorkspaceDock
-        tab={dockTab}
-        token={token}
-        remote={!!setupStatus?.connection?.remote_restrictions}
-        position={dockPosition}
-        onSelectTab={selectDockTab}
-        onTogglePosition={toggleDockPosition}
-        onClose={() => setDockTab(null)}
-      />
-      </div>{/* end workspace column */}
+      </WorkspaceArea>
       </div>{/* end sidebar + workspace row */}
 
       <StatusBar

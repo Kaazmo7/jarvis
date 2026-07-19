@@ -2400,6 +2400,40 @@ The screen becomes composable sections the user arranges, VS Code style —
 a surviving PTY, and the status bar. Known cosmetic remainder: the top-bar
 buttons stay top-right in bottom-dock mode (dock toggle reachable there).
 
+## Milestone BM (added 2026-07-19, user request) — DONE
+
+### BM — Independent draggable/resizable terminal and browser panels — DONE (2026-07-19)
+
+BL's dock made terminal and browser tabs of one panel; the user wants them
+separate: both open at once, each draggable and resizable. Now each is its
+own panel with its own zone (right or bottom edge of the workspace area):
+
+- **Layout engine** (`lib/panelLayout.ts`, 8 vitest cases): pure geometry —
+  per-zone sizing (right zone full-height, bottom zone left of it, VS Code
+  style), two panels in one zone split it (right: stacked vertically,
+  bottom: side by side) with clamped split ratios, plus the drag-target hit
+  test (generous edge bands).
+- **No-remount invariant**: panels render as absolutely-positioned boxes at
+  stable tree positions (`PANEL_ORDER` map keyed by id) inside
+  `WorkspaceArea`, which wraps the chat column and pads it by the reserved
+  zone space. Re-docking, opening the other panel, or resizing is a style
+  change only — verified live: the same shell survived two drags and a
+  split resize (`pwd` still executed).
+- **Drag-to-dock**: grab a panel header (grip cursor; header buttons
+  excluded), edge bands highlight as drop targets, drop re-docks. A header
+  button toggles right/bottom as the accessible non-drag path.
+- **Resize**: zone edges drag (width for right, height for bottom); shared
+  zones get a split divider. Everything persists: per-panel zone
+  (`jarvis.panelZone.*`, seeded from BL's dock position), zone sizes
+  (`jarvis.dockWidth`/`dockHeight` carried forward), splits
+  (`jarvis.rightSplit`/`bottomSplit`).
+- `page.tsx`: `dockTab` becomes `openPanels` (independent toggles, dots
+  unchanged); toolbar buttons reflect per-panel open state.
+
+**Delivered:** frontend-only. Gates: tsc + static build, vitest 74, pytest
+490, live verification of both-open stacking, both drags, both split
+dividers, and shell survival throughout.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

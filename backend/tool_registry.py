@@ -305,8 +305,10 @@ TOOL_DEFS: dict[str, ToolDef] = {
         group="weather",
         usage=(
             "Use get_weather(location, when) for weather questions — when is 'now', 'today', "
-            "'tomorrow', or 'this week'; omit location to use the user's default. Do not use "
-            "web_search for weather."
+            "'tomorrow', or 'this week'; omit location to use the user's default. Any question "
+            "about rain, snow, temperature, or what to wear outside is a weather question: call "
+            "get_weather, never answer from memory (you have no knowledge of current weather). "
+            "Do not use web_search for weather."
         ),
         schema={
             "type": "function",
@@ -314,7 +316,9 @@ TOOL_DEFS: dict[str, ToolDef] = {
                 "name": "get_weather",
                 "description": (
                     "Get current weather conditions or a forecast for a location. "
-                    "Returns temperature, conditions, high/low, and precipitation chance."
+                    "Returns temperature, conditions, high/low, and precipitation chance. "
+                    "Call for ANY weather-dependent question ('will it rain this afternoon?', "
+                    "'do I need an umbrella?') — never answer such questions without it."
                 ),
                 "parameters": {
                     "type": "object",
@@ -494,7 +498,10 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "save_fact": ToolDef(
         group="core",
         usage=(
-            "When the user tells you something worth remembering, call save_fact."
+            "When the user tells you something worth remembering — 'remember…', 'note that…', "
+            "'keep in mind…', 'don't forget…', or any personal detail like an allergy, "
+            "preference, or important date — call save_fact. Acknowledging without calling it "
+            "means the information is lost."
         ),
         schema={
             "type": "function",
@@ -1701,7 +1708,9 @@ TOOL_DEFS: dict[str, ToolDef] = {
             "get_device_state(entity_id) to check one, control_device(entity_id, "
             "'on'|'off'|'toggle') to switch lights/plugs/etc., set_temperature(entity_id, "
             "temperature) for a thermostat, and set_brightness(entity_id, brightness_pct) to dim "
-            "a light."
+            "a light. Any request to turn something on or off, dim it, or set a temperature MUST "
+            "go through these tools — never reply that it's done (or can't be done) without "
+            "calling them."
         ),
         schema={
             "type": "function",
@@ -1747,7 +1756,9 @@ TOOL_DEFS: dict[str, ToolDef] = {
                 "name": "control_device",
                 "description": (
                     "Turn a smart-home device on or off (or toggle it) by its entity_id. Works for "
-                    "lights, switches, fans, and most controllable devices."
+                    "lights, switches, fans, and most controllable devices. Call this whenever the "
+                    "user asks to turn something on or off ('turn off the living room lights') — "
+                    "if the entity_id is unknown, call list_devices first."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1766,7 +1777,11 @@ TOOL_DEFS: dict[str, ToolDef] = {
             "type": "function",
             "function": {
                 "name": "set_temperature",
-                "description": "Set the target temperature of a climate/thermostat device by its entity_id.",
+                "description": (
+                    "Set the target temperature of a climate/thermostat device by its entity_id. "
+                    "Call this whenever the user asks to set or change the thermostat ('set the "
+                    "thermostat to 70') — if the entity_id is unknown, call list_devices first."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {

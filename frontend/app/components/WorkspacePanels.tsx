@@ -50,6 +50,9 @@ export default function WorkspacePanels({
 }: Props) {
   const router = useRouter();
   const [panel, setPanel] = useState<Panel>(null);
+  // Anchor the overflow menu under its button — a fixed right-edge offset
+  // would miss when the dock pushes the toolbar left.
+  const [menuPos, setMenuPos] = useState({ top: 56, right: 16 });
 
   return (
     <>
@@ -75,7 +78,14 @@ export default function WorkspacePanels({
         <ToolButton label="File changes" dot={dots.diff} onClick={() => { onClearDot("diff"); setPanel("diff"); }}>
           <DiffIcon />
         </ToolButton>
-        <ToolButton label="More" onClick={() => setPanel("menu")}>
+        <ToolButton
+          label="More"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenuPos({ top: rect.bottom + 8, right: window.innerWidth - rect.right });
+            setPanel("menu");
+          }}
+        >
           <KebabIcon />
         </ToolButton>
       </div>
@@ -90,7 +100,8 @@ export default function WorkspacePanels({
         label="More actions"
         backdropLabel="Close menu"
         backdropClassName="bg-transparent"
-        panelClassName="absolute right-4 top-14 w-52 overflow-hidden rounded-lg border border-line bg-sidebar shadow-2xl"
+        panelClassName="absolute w-52 overflow-hidden rounded-lg border border-line bg-sidebar shadow-2xl"
+        panelStyle={{ top: menuPos.top, right: menuPos.right }}
       >
         {(
           [
@@ -118,7 +129,9 @@ export default function WorkspacePanels({
 }
 
 function ToolButton({ label, dot, active, onClick, children }: {
-  label: string; dot?: boolean; active?: boolean; onClick: () => void; children: React.ReactNode;
+  label: string; dot?: boolean; active?: boolean;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  children: React.ReactNode;
 }) {
   return (
     <button

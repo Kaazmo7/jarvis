@@ -176,6 +176,9 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  // A local Ollama round can take minutes on CPU; without this, a newcomer
+  // watching "Thinking..." past ~15s has no way to tell slow from hung.
+  const [slowThinking, setSlowThinking] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   // Milestone BA — the active thread survives reloads; null falls back to the
   // backend's default "main" session, so pre-BA behavior is unchanged until
@@ -356,6 +359,15 @@ export default function ChatPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, setupStatus, brainReady]);
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowThinking(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowThinking(true), 15000);
+    return () => clearTimeout(timer);
+  }, [loading]);
 
   useEffect(() => {
     if (!token) return;
@@ -1384,9 +1396,16 @@ export default function ChatPage() {
           })}
           {loading && (
             <div className="msg-in flex justify-start">
-              <div className="surface-card flex items-center gap-3 px-4 py-2.5" role="status" aria-live="polite">
-                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool}` : "Thinking"}</span>
-                <span className="hud-loader block w-20 h-[3px]" />
+              <div className="surface-card flex flex-col gap-1.5 px-4 py-2.5" role="status" aria-live="polite">
+                <div className="flex items-center gap-3">
+                  <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool}` : "Thinking"}</span>
+                  <span className="hud-loader block w-20 h-[3px]" />
+                </div>
+                {slowThinking && !activeTool && setupStatus?.llm.provider === "ollama" && (
+                  <p className="text-[11px] text-zinc-500">
+                    Still thinking — local models can take a few minutes on this hardware.
+                  </p>
+                )}
               </div>
             </div>
           )}

@@ -20,7 +20,7 @@
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Done via Milestone C — manifest + icons, installable from the phone |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
 | 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
-| 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
+| 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | In progress — base model trained + evaluated (89% recall, 41/hour false-accepts on real speech, as expected before the verifier step); blocked on the user recording their own voice for the personal verifier model. See VISION.md's Phase 11 section and `backend/wakeword_training/`. |
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
 | 13 | Always-on background service — system tray + autostart | Done |
 | 14 | Automated test suite (backend, pytest) | Done |

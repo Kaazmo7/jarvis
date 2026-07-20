@@ -2218,6 +2218,98 @@ validation and the migration checks above).
   `--collect-all` set, torch/image-gen excluded by default (266MB exe / 342MB
   installer, down from 440/518).
 - Spotify/Discord/GitHub need credentials in Settings for live use.
-- Phase 11 (bare "Jarvis" wake word) — custom model training, still deferred.
+- Phase 11 (bare "Jarvis" wake word) — **in progress, see below**, no longer
+  simply deferred.
 - Local-CPU reality: one tool-schema-laden qwen3:8b round ≈ 3.5 min (measured
   221s). Everything above gets dramatically better on GPU or an API model.
+
+## Phase 11 — Custom "Jarvis" wake word (2026-07-20, in progress)
+
+openWakeWord only ships pretrained models for a fixed phrase list
+(`hey_jarvis` among them) — no generic "any word" mode. A bare "Jarvis" wake
+word needs actually training a new classifier. openWakeWord's own maintainer
+recommends a **two-stage approach** for exactly this (single-user) case
+rather than trying to match their production models' >100,000 positive
+examples / 30,000+ hours of negative data: (1) a modest base detector, then
+(2) a small personal "verifier" model trained on the actual user's voice,
+which their reference notebook shows taking the false-accept rate from
+unusable down to <1/hour.
+
+**Stage 1 (base model) — done, `backend/wakeword_training/`:**
+- `01_prepare_negative_speech.py` converts LibriSpeech dev-clean (openslr.org,
+  fully open, no account — swapped in for the reference recipe's Common
+  Voice 11, which turned out to be gated on HuggingFace and would have needed
+  an account, contradicting the project's no-accounts preference) to 16kHz
+  mono WAV.
+- `02_generate_positive_clips.py` synthesizes "Jarvis" via Kokoro TTS across
+  its 28 English (American + British) voices x 3 speeds = 84 clips — real
+  acoustic diversity from voices already on this machine, smaller than the
+  reference recipe's ~3400 (which used a multi-speaker interpolation TTS
+  built for exactly this purpose), deliberately accepted since the verifier
+  step is what actually drives accuracy for a single user.
+- `data_prep.py` reimplements the handful of `openwakeword.data` primitives
+  actually needed (file listing/duration filtering, foreground/background
+  mixing at a random SNR, fixed-window stacking) rather than importing that
+  module directly — it pulls a heavy, unmaintained dependency chain
+  (speechbrain/torchaudio/acoustics/...) that doesn't import cleanly against
+  this project's scipy version (`acoustics` needs the removed
+  `scipy.special.sph_harm`). `openwakeword.utils.AudioFeatures` (the actual
+  frozen feature extractor) has none of that baggage and is used directly.
+- `03_train_base_model.py` computes features for ~2,000 negative clips (fma
+  music + FSD50k noise + LibriSpeech speech, capped small — a couple hours
+  of audio, nowhere near production scale, on purpose) and the 84 positive
+  clips, trains a tiny 32-unit PyTorch FCN (mirrors
+  `openwakeword/notebooks/training_models.ipynb`), and exports to ONNX.
+  Two real bugs found and fixed along the way: `np.save` cannot overwrite a
+  path that's still open as a memmap on Windows (POSIX allows it) — fixed by
+  writing to a separate raw path and releasing the memmap handle first; and
+  copying the reference recipe's fixed "downweight positives 10x" verbatim
+  collapsed the model to a constant output that ignored its input entirely,
+  because that heuristic assumes a dataset shaped like theirs (positive count
+  comparable to negative count) — our positive set is far *smaller* than our
+  negative set (84 vs ~2000), so stacking their 10x on our own ~23x natural
+  imbalance produced a ~235x skew. Fixed with proper inverse-frequency class
+  balancing off the real counts, still modestly favoring negatives (a factor
+  of 2, not blindly inherited) — verified directly (loss curve alone wasn't
+  enough evidence; confirmed predictions actually vary across inputs before
+  trusting the eval numbers below).
+- `04_evaluate.py` measures recall on held-out-style positive clips and the
+  false-accept rate against ~1 hour of real, unrelated speech (the Santa
+  Barbara Corpus test clip openWakeWord's maintainer hosts for exactly this).
+  **Measured result: 89.3% recall, 41.4 false-accepts/hour.** The false-accept
+  rate is genuinely too high for real use — but that matches the reference
+  notebook's own reported result for their base model at this stage almost
+  exactly ("very high... expected, as the model was trained on a very small
+  amount of data"), before their verifier step fixes it. This is the base
+  model behaving as designed, not a broken result.
+- Downloaded corpora, computed features, and the trained model live in
+  `backend/wakeword_training/data/` (~2.2GB), gitignored — not source, and
+  the Common Voice/LibriSpeech data license (non-commercial) doesn't belong
+  in a repo that might ever go public. Extra one-time deps (`soundfile` for
+  FLAC decoding, `onnxscript` for `torch.onnx.export` on this torch version)
+  are in `backend/wakeword_training/requirements.txt`, not the main
+  `requirements.txt` — training-only, not a runtime dependency.
+
+**Stage 2 (personal verifier) — blocked on the user, not code.**
+`05_train_verifier.py` is written and ready: it needs 5-10 recordings of the
+user actually saying "Jarvis" (`data/my_voice/positive/`) and 5-10 recordings
+of unrelated speech (`data/my_voice/negative/`), both 16kHz mono WAV, then
+trains a fast `scikit-learn` logistic regression and produces
+`jarvis_verifier.pkl`. Not started — this is a live-microphone step no
+amount of synthetic data or further code can substitute for.
+
+**Not yet done, waits on stage 2 producing a good number:**
+- Re-run `04_evaluate.py` with the verifier active and confirm the
+  false-accept rate actually drops the way the reference recipe's demo did.
+- Wire the validated `jarvis.onnx` + `jarvis_verifier.pkl` into
+  `voice.py`/`config.py` as a selectable wake-word model (new config field,
+  off/hey_jarvis by default — same OFF-by-default precedent as every other
+  experimental voice feature) across all three wake/silence machines
+  (`device.py`, `local_voice.py`, `satellite/`), mirror-don't-extract per the
+  established convention.
+- A real threshold-tuning pass against live speech, same caveat every voice
+  milestone since Phase 10 has carried.
+**Verify (not yet reached):** false-accept rate with the verifier active is
+comparable to the reference recipe's <1/hour; saying "Jarvis" alone (no
+"hey") reliably wakes the device without materially increasing false wakes
+in normal room conversation.

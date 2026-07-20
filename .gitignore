@@ -25,6 +25,7 @@ backend/calendar_data/
 backend/backups/
 backend/evals/results/
 backend/build_info.json
+backend/wakeword_training/data/
 /skills/
 *.spec
 

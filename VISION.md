@@ -1137,6 +1137,21 @@ the overlapped windows may fight the LLM for cores.
 **Verify:** perceived wake→first-spoken-token latency drops measurably; no
 transcript quality regression on the standard test phrases.
 
+**Measured (2026-07-20), parked — do not implement on CPU.**
+`backend/evals/run_stt_streaming_eval.py` benchmarks the naive rolling
+approach faster-whisper actually supports (no incremental decoder — "rolling"
+means repeated full re-transcription of a growing prefix, the worst case the
+spec above already flagged as the risk): three synthesized command-length
+utterances (3.1–4.4s) re-transcribed every 1s of growing buffer vs. today's
+single call on the full utterance, on this machine's `base`/cpu/int8 model.
+Result: **3.77x the total CPU time** for identical transcripts (no accuracy
+difference at any window length) — confirms the milestone's own hypothesis
+("overlapped windows may fight the LLM for cores") rather than the optimistic
+case. Per AM's own measure-first clause: parked until Milestone P's GPU
+re-baseline, where the addendum's Voxtral-Realtime-class streaming models are
+already the planned alternative to hand-rolled rolling faster-whisper. No
+`device.py`/`local_voice.py` changes made.
+
 **Validated by this review (no action):** single continuous session across
 origins (OpenClaw scopes sessions per chat — Jarvis's one-history design is
 deliberate: one Jarvis, everywhere); facts-in-prompt ≈ Letta memory blocks;
@@ -2113,7 +2128,29 @@ Deliberately not included: folders/pinning, bulk actions, semantic search,
 soft-delete on the server. Gate: backend pytest, `tsc --noEmit`, vitest,
 production build, plus a live check of rename/delete/undo/search/grouping.
 
-### BF — Settings and onboarding simplification
+### BF — Settings and onboarding simplification — DONE (2026-07-16)
+
+Delivered in frontend commit `acc375c` (`frontend/app/settings/page.tsx`,
+`frontend/app/setup/page.tsx`). Settings gained URL-backed category tabs
+(`?tab=`, with history sync), a settings search box that jumps to matching
+sections, a persistent unsaved-changes bar with dirty-navigation protection
+(`beforeunload` plus an in-app link guard — the App Router consumes
+cross-page `popstate` before page listeners run, so that guard was dropped
+rather than shipped broken; back-button leaves stay unguarded by design), one
+consolidated restart-required summary replacing the old per-field hints, and
+an optional-setup checklist on the Integrations tab. The setup wizard was
+reframed around two required outcomes (secure the account; choose and test a
+brain) plus the same resumable optional checklist, with step deep links via
+`?step=` guarded so they can never bypass the required outcomes, and the
+brain step now requires a passing test call before advancing (the old skip
+option was removed). Two fixes surfaced in the post-implementation smoke
+pass: refreshing setup status before advancing past the account step (stale
+`needs_onboarding` was bouncing the wizard back to step 0), and dropping the
+popstate guard noted above. No integration behavior or config schema
+changes. Gate: backend pytest, vitest, `tsc --noEmit` + production build, and
+a 17-point headless Playwright smoke of both pages (tab URL/history sync,
+search jump, dirty guards, restart banner, checklist, wizard deep-link
+guard).
 
 Make the 1,700-line settings surface easier to navigate: URL-backed tabs,
 settings search, a persistent unsaved-change bar, navigation protection for

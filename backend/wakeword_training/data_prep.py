@@ -9,10 +9,40 @@ import random
 import wave
 from pathlib import Path
 
+import av
 import numpy as np
 import soundfile as sf
 
 SR = 16000
+
+
+def decode_any_audio_16k_mono(path: str) -> np.ndarray:
+    """Decodes any container/codec PyAV's bundled ffmpeg supports (m4a, mp3,
+    wav, ogg, ...) to mono float32 samples at 16kHz -- no system ffmpeg
+    needed, same trick voice.py's transcribe() already relies on for
+    browser-recorded webm/opus. Lets a user hand off whatever their phone or
+    Windows' Voice Recorder actually produced without converting anything
+    themselves first."""
+    container = av.open(path)
+    stream = container.streams.audio[0]
+    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=SR)
+    chunks = []
+    for frame in container.decode(stream):
+        for resampled in resampler.resample(frame):
+            chunks.append(resampled.to_ndarray())
+    container.close()
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    pcm16 = np.concatenate(chunks, axis=1).flatten()
+    return (pcm16.astype(np.float32) / 32768.0)
+
+
+def convert_to_wav16k(src_path: str, dst_path: str) -> None:
+    import scipy.io.wavfile
+
+    samples = decode_any_audio_16k_mono(src_path)
+    pcm16 = (samples * 32767).clip(-32768, 32767).astype(np.int16)
+    scipy.io.wavfile.write(dst_path, SR, pcm16)
 
 
 def list_wav_paths(dirs: list[str], min_secs: float, max_secs: float, limit_per_dir: int | None = None) -> list[tuple[str, float]]:

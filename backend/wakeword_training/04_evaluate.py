@@ -25,12 +25,21 @@ MODEL_PATH = DATA_DIR / "jarvis.onnx"
 
 
 def load_model() -> "openwakeword.Model":
+    verifier_path = DATA_DIR / "jarvis_verifier.pkl"
+    kwargs = {}
+    if verifier_path.is_file():
+        print(f"Found {verifier_path} -- evaluating WITH the personal verifier active.")
+        kwargs["custom_verifier_models"] = {"jarvis": str(verifier_path)}
+        kwargs["custom_verifier_threshold"] = 0.3  # matches the reference recipe's demo
+    else:
+        print("No verifier found yet -- evaluating the base model alone (run 05_train_verifier.py first for the real number).")
     return openwakeword.Model(
         wakeword_model_paths=[str(MODEL_PATH)],
         melspec_model_path=str(VOICE_MODELS_DIR / "melspectrogram.onnx"),
         embedding_model_path=str(VOICE_MODELS_DIR / "embedding_model.onnx"),
         inference_framework="onnx",
         vad_threshold=0.0,  # no VAD gate for this raw evaluation
+        **kwargs,
     )
 
 

@@ -37,6 +37,13 @@ _TOOL_INSTRUCTIONS = " ".join(
     [INSTRUCTIONS_PREAMBLE] + [d.usage for d in TOOL_DEFS.values() if d.usage]
 )
 
+# Milestone U follow-up (live-verified 2026-07-20): with the persona prompt
+# attached but no explicit mention of vision, llava reliably deflects
+# ("I don't have the capability to view images") instead of describing an
+# attached screenshot/image — confirmed with and without this note in place.
+# One line, appended only to vision rounds, persona text itself untouched.
+_VISION_NOTE = "You can see images attached to this conversation — describe what's actually in them."
+
 _PROVIDER_MODELS: dict[str, str] = {
     "openai": "gpt-4o",
     "gemini": "gemini/gemini-1.5-pro",
@@ -876,6 +883,11 @@ def _append_tool_result(state: _ChatState, tc, name: str, result: str) -> None:
         sys_msg = state.kwargs["messages"][0]
         if isinstance(sys_msg.get("content"), str):
             sys_msg["content"] = sys_msg["content"].replace("\n\n" + _TOOL_INSTRUCTIONS, "")
+            # Live-verified 2026-07-20 (Milestone U follow-up): without an
+            # explicit mention of vision, llava deflects ("I don't have the
+            # capability to view images") instead of describing the
+            # screenshot even with the tool instructions already stripped.
+            sys_msg["content"] += "\n\n" + _VISION_NOTE
         return
     state.kwargs["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": result})
 
@@ -947,10 +959,12 @@ async def _maybe_title(session_id: str, settings: Settings) -> None:
         await memory.set_session_title(session_id, title[:_TITLE_MAX_CHARS])
 
 
-async def _build_system_prompt(session_id: str, include_tools: bool = True) -> str:
+async def _build_system_prompt(session_id: str, include_tools: bool = True, vision: bool = False) -> str:
     facts = await memory.get_facts()
     summary = await memory.get_summary(session_id)
     parts = [_BASE_SYSTEM_PROMPT]
+    if vision:
+        parts.append(_VISION_NOTE)
     if include_tools:
         parts.append(_TOOL_INSTRUCTIONS)
         # Milestone AH — advertise saved skills by name+description so the model
@@ -1166,7 +1180,7 @@ async def _turn_events(
     # LLM-facing text (no read_skill round); history keeps the slash text.
     message = skills.expand_slash(message) or message
     await _maybe_summarize(session_id, settings)
-    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
+    system = await _build_system_prompt(session_id, include_tools=image_b64 is None, vision=image_b64 is not None)
 
     if image_b64:
         user_content = [

@@ -566,6 +566,25 @@ prompt remains. Committed 2026-07-10; full suite **187 passed**. Full
 behavioral confirmation (llava describing vs hallucinating) still needs
 `ollama pull llava` — folded into P. Write-up in `docs/agent.md`.
 
+**Follow-up, live-verified (2026-07-20):** with llava now pulled, ran the
+actual vision round against the real model (bypassing the LLM's tool choice,
+same convention as HANDOFF.md's direct-tool-testing). This milestone's fix
+holds — no more hallucinated tool-call JSON — but with the persona prompt
+still attached and no mention of vision, llava reliably **deflected**
+instead ("I don't have the capability to view images"), reproduced twice.
+With a minimal system prompt the same model accurately described the same
+screenshot in detail, isolating the cause to the persona prompt overwhelming
+a small vision model rather than the tool-instructions residue this
+milestone already fixed. Fixed by a new one-line `_VISION_NOTE` ("You can
+see images attached to this conversation — describe what's actually in
+them.") appended only to vision rounds — `_build_system_prompt`'s new
+`vision` param for `chat()`'s image-upload path, and a direct append in
+`_append_tool_result`'s screenshot branch — leaving the protected persona
+text itself untouched. Re-ran the same live check after the fix: llava now
+accurately describes the real screenshot content. `test_agent_chat.py` and
+`test_agent_screenshot.py` extended to assert the note is present; full
+suite 472 passed.
+
 ### V — De-brittle the packaging (two independent items)
 1. **Hardcoded `.env` path — DONE.** `config.py` and `voice.py` shared the
    fixed `C:\Users\dudle\Projects\jarvis` fallback for frozen builds. Extracted

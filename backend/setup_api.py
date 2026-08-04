@@ -61,6 +61,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     "anthropic_model": _FieldMeta(),
     "openai_api_key": _FieldMeta(secret=True),
     "google_api_key": _FieldMeta(secret=True),
+    "nvidia_nim_api_key": _FieldMeta(secret=True),
+    "nvidia_nim_model": _FieldMeta(),
     "ollama_base_url": _FieldMeta(),
     "ollama_model": _FieldMeta(),
     "ollama_vision_model": _FieldMeta(),
@@ -148,6 +150,8 @@ _LLM_FIELDS = {
     "anthropic_model",
     "openai_api_key",
     "google_api_key",
+    "nvidia_nim_api_key",
+    "nvidia_nim_model",
     "ollama_base_url",
     "ollama_model",
     "ollama_vision_model",
@@ -158,6 +162,7 @@ _PROVIDER_KEY_FIELDS = {
     "claude": "anthropic_api_key",
     "openai": "openai_api_key",
     "gemini": "google_api_key",
+    "nvidia_nim": "nvidia_nim_api_key",
 }
 
 

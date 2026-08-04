@@ -88,7 +88,7 @@ const SECTIONS: SectionDef[] = [
   {
     title: "LLM",
     fields: [
-      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "ollama"] },
+      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "nvidia_nim", "ollama"] },
       { name: "anthropic_api_key", label: "Anthropic API key", kind: "password", providers: ["claude"] },
       {
         name: "anthropic_model",
@@ -99,6 +99,8 @@ const SECTIONS: SectionDef[] = [
       },
       { name: "openai_api_key", label: "OpenAI API key", kind: "password", providers: ["openai"] },
       { name: "google_api_key", label: "Google API key", kind: "password", providers: ["gemini"] },
+      { name: "nvidia_nim_api_key", label: "NVIDIA NIM API key", kind: "password", providers: ["nvidia_nim"] },
+      { name: "nvidia_nim_model", label: "NVIDIA NIM model", kind: "text", providers: ["nvidia_nim"] },
       { name: "ollama_base_url", label: "Ollama base URL", kind: "text", providers: ["ollama"] },
       { name: "ollama_model", label: "Ollama chat model", kind: "text", providers: ["ollama"] },
       { name: "ollama_vision_model", label: "Ollama vision model", kind: "text", providers: ["ollama"] },

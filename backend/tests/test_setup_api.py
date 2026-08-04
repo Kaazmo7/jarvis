@@ -335,6 +335,11 @@ def test_resolve_model_uses_anthropic_model_field():
     assert agent._resolve_model(s) == "claude-haiku-4-5"
 
 
+def test_resolve_model_uses_nvidia_nim_model_field():
+    s = config.Settings(llm_provider="nvidia_nim", nvidia_nim_model="meta/llama-3.1-70b-instruct")
+    assert agent._resolve_model(s) == "nvidia_nim/meta/llama-3.1-70b-instruct"
+
+
 def test_test_endpoint_unknown_and_auth(setup_env, auth_headers):
     with TestClient(main.app) as client:
         assert client.post("/setup/test/llm").status_code == 401

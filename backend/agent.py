@@ -220,6 +220,10 @@ def setup_llm(settings: Settings) -> None:
         os.environ["OPENAI_API_KEY"] = settings.openai_api_key
     if settings.google_api_key:
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
+    if settings.nvidia_api_key:
+        os.environ["NVIDIA_NIM_API_KEY"] = settings.nvidia_api_key
+    if settings.groq_api_key:
+        os.environ["GROQ_API_KEY"] = settings.groq_api_key
 
 
 # Milestone AF — activity clock for the sleep-memory loop. Touched at every
@@ -256,6 +260,10 @@ def _resolve_model(settings: Settings, has_image: bool = False) -> str:
         return f"ollama_chat/{model}"
     if settings.llm_provider == "claude":
         return settings.anthropic_model  # Milestone AC — Settings-editable, like ollama_model
+    if settings.llm_provider == "nvidia":
+        return f"nvidia_nim/{settings.nvidia_model}"
+    if settings.llm_provider == "groq":
+        return f"groq/{settings.groq_model}"
     return _PROVIDER_MODELS.get(settings.llm_provider, settings.anthropic_model)
 
 
@@ -274,6 +282,8 @@ async def _check_screen_condition(condition: str, image_b64: str, settings: Sett
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
@@ -328,6 +338,8 @@ async def _check_system_condition(condition: str, stats: str, settings: Settings
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
@@ -393,6 +405,8 @@ async def _categorize_transactions(descriptions: list[str], settings: Settings) 
             kwargs["api_base"] = settings.ollama_base_url
             kwargs["think"] = False
             kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        elif settings.llm_provider == "nvidia":
+            kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
         response = await llm.acomplete(kwargs, "chat")
         content = response.choices[0].message.content or ""
         # Tolerate code fences / preamble: take the outermost [...] span.
@@ -431,6 +445,8 @@ async def evaluate_condition(condition: str) -> bool:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     for _ in range(3):
         response = await llm.acomplete(kwargs, "monitor")
         msg = response.choices[0].message
@@ -547,6 +563,8 @@ async def _autonomous_task_loop(
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     tainted = False  # Milestone AI — task-scoped, like the message list
     plan: list[dict] = []  # Milestone AS — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
@@ -906,6 +924,8 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     response = await llm.acomplete(kwargs, "chat")
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
@@ -935,6 +955,8 @@ async def _maybe_title(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     try:
         response = await llm.acomplete(kwargs, "chat")
         title = (response.choices[0].message.content or "").strip().strip('"')
@@ -1202,6 +1224,8 @@ async def stream_chat(
             kwargs["api_base"] = settings.ollama_base_url
             kwargs["think"] = False
             kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        elif settings.llm_provider == "nvidia":
+            kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
 
         state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
         async for event in _stream_rounds(state):

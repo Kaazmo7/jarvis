@@ -62,6 +62,10 @@ _FIELDS: dict[str, _FieldMeta] = {
     "ollama_base_url": _FieldMeta(),
     "ollama_model": _FieldMeta(),
     "ollama_vision_model": _FieldMeta(),
+    "nvidia_api_key": _FieldMeta(secret=True),
+    "nvidia_model": _FieldMeta(),
+    "groq_api_key": _FieldMeta(secret=True),
+    "groq_model": _FieldMeta(),
     # Milestone AB — semantic memory: enabling backfills at startup (restart);
     # embedding_model is pulled through the Ollama installer like the others
     "semantic_memory_enabled": _FieldMeta(restart_required=True),
@@ -148,12 +152,18 @@ _LLM_FIELDS = {
     "ollama_base_url",
     "ollama_model",
     "ollama_vision_model",
+    "nvidia_api_key",
+    "nvidia_model",
+    "groq_api_key",
+    "groq_model",
 }
 
 _PROVIDER_KEY_FIELDS = {
     "claude": "anthropic_api_key",
     "openai": "openai_api_key",
     "gemini": "google_api_key",
+    "nvidia": "nvidia_api_key",
+    "groq": "groq_api_key",
 }
 
 

@@ -151,7 +151,7 @@ class Settings(BaseSettings):
     # endpoint for tool-calling (measured ~1-2s vs ~380s) — worth having as a
     # separate cloud option, not just a fallback.
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "qwen/qwen3.6-27b"
 
     # App
     app_port: int = 8000

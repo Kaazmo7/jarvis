@@ -41,7 +41,7 @@ cd frontend && npm test          # vitest — pure-logic frontend tests
 |---|---|
 | `docs/phases.md` | Build-phase table (what exists, status) |
 | `docs/agent.md` | Provider switching, approval-gating state machine, vision/multimodal, tool-selection gating |
-| `docs/tools.md` | Email, browser tools, screen monitoring, file search, browser automation, Home Assistant |
+| `docs/tools.md` | Email, browser tools, screen monitoring, file search, browser automation, Home Assistant, zero-LLM quick commands + custom voice phrases |
 | `docs/voice.md` | STT/TTS, wake word, native local voice loop, streaming + barge-in |
 | `docs/device-protocol.md` | `/events` → `/device` WebSocket protocol, satellites, device tokens |
 | `docs/remote-access.md` | Cloudflare Tunnel, single-origin design, PWA, Telegram bridge |

@@ -11,7 +11,10 @@ LiteLLM maps `LLM_PROVIDER` to the right model automatically:
 | `claude` | claude-sonnet-4-6 | `ANTHROPIC_API_KEY` |
 | `openai` | gpt-4o | `OPENAI_API_KEY` |
 | `gemini` | gemini-1.5-pro | `GOOGLE_API_KEY` |
+| `nvidia_nim` | value of `NVIDIA_NIM_MODEL` | `NVIDIA_NIM_API_KEY` |
 | `ollama` | value of `OLLAMA_MODEL` | none (local) |
+
+`nvidia_nim` routes through litellm's `nvidia_nim/<model>` prefix, which defaults to `https://integrate.api.nvidia.com/v1` — NVIDIA's hosted catalog (Llama, Nemotron, Mistral, etc. served as an OpenAI-compatible API), not the self-hosted NIM container path. `nvidia_nim_model` is a free-text Settings field (like `ollama_model`) rather than a fixed dropdown since the catalog is large and changes often.
 
 `setup_llm()` in `agent.py` is called at app startup and pushes API keys into the environment so LiteLLM picks them up automatically.
 

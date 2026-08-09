@@ -53,12 +53,13 @@ _LLM_ERRORS = (
     litellm.BadRequestError,
 )
 
-_PROVIDER_LABELS = {"claude": "Anthropic", "openai": "OpenAI", "gemini": "Google"}
+_PROVIDER_LABELS = {"claude": "Anthropic", "openai": "OpenAI", "gemini": "Google", "nvidia_nim": "NVIDIA NIM"}
 
 _PROVIDER_KEY_FIELDS = {
     "claude": "anthropic_api_key",
     "openai": "openai_api_key",
     "gemini": "google_api_key",
+    "nvidia_nim": "nvidia_nim_api_key",
 }
 
 

@@ -134,6 +134,10 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-4-6"
     openai_api_key: str = ""
     google_api_key: str = ""
+    nvidia_nim_api_key: str = ""
+    # build.nvidia.com model catalog is large and shifts often, so this stays a
+    # free-text field (like ollama_model) rather than a fixed dropdown.
+    nvidia_nim_model: str = "meta/llama-3.1-70b-instruct"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     ollama_vision_model: str = "llava"

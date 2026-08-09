@@ -11,6 +11,7 @@ import events
 import llm
 import activity
 import memory
+import quick_commands
 import skills
 from config import Settings, get_settings
 from tool_registry import GROUP_KEYWORDS, INSTRUCTIONS_PREAMBLE, TOOL_DEFS
@@ -226,6 +227,8 @@ def setup_llm(settings: Settings) -> None:
         os.environ["OPENAI_API_KEY"] = settings.openai_api_key
     if settings.google_api_key:
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
+    if settings.nvidia_nim_api_key:
+        os.environ["NVIDIA_NIM_API_KEY"] = settings.nvidia_nim_api_key
 
 
 # Milestone AF — activity clock for the sleep-memory loop. Touched at every
@@ -262,6 +265,11 @@ def _resolve_model(settings: Settings, has_image: bool = False) -> str:
         return f"ollama_chat/{model}"
     if settings.llm_provider == "claude":
         return settings.anthropic_model  # Milestone AC — Settings-editable, like ollama_model
+    if settings.llm_provider == "nvidia_nim":
+        # litellm routes nvidia_nim/<model> to https://integrate.api.nvidia.com/v1
+        # by default (NVIDIA_NIM_API_KEY env var, set in setup_llm()) — no api_base
+        # override needed, same as the other cloud providers.
+        return f"nvidia_nim/{settings.nvidia_nim_model}"
     return _PROVIDER_MODELS.get(settings.llm_provider, settings.anthropic_model)
 
 
@@ -1318,6 +1326,29 @@ async def stream_chat(
         else:
             history = await memory.get_history_path(parent_id) if parent_id is not None else []
             await memory.save_message(session_id, "user", saved_text, parent_id=parent_id)
+
+        # Zero-LLM shortcuts: a handful of simple, unambiguous actions (timers,
+        # lights) skip the model entirely — same matcher for typed chat and
+        # transcribed voice, since both arrive here as plain text. Image turns
+        # never match (quick commands are text-only); everything else falls
+        # through to the normal round loop unchanged.
+        quick = None if image_b64 else await quick_commands.match_and_run(message)
+        if quick is not None:
+            await memory.save_message(session_id, "assistant", quick.reply, tools_used=[quick.tool_name])
+            await memory.log_tool_call(quick.tool_name, origin, "", session_id=session_id)
+            # _maybe_title's LLM-generated title would defeat the point of a
+            # zero-LLM turn — name the session from the raw message instead,
+            # same as _maybe_title's own no-LLM fallback.
+            if not await memory.get_session_title(session_id):
+                await memory.set_session_title(session_id, message.strip()[:_TITLE_MAX_CHARS])
+            yield {"type": "token", "text": quick.reply}
+            yield {
+                "type": "done", "session_id": session_id,
+                "tools_used": [quick.tool_name], "tool_details": [quick.reply],
+                "images": [],
+            }
+            return
+
         async for event in _turn_events(message, session_id, history, image_b64, remote, origin):
             yield event
 

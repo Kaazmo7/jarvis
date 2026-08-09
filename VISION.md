@@ -2467,6 +2467,45 @@ URL-bar navigate to example.com (session started from the panel),
 click-through on a link (→ iana.org), Back (→ example.com), with the real
 Chromium window following along.
 
+## Milestone BO (added 2026-08-09, user request) — DONE
+
+### BO — Zero-LLM quick commands + custom voice phrases — DONE (2026-08-09)
+
+The user wants "Alexa-style" instant actions — no model round-trip, no
+tool-selection guesswork, works identically typed or spoken. `backend/quick_commands.py`
+pattern-matches the raw message text and calls the underlying tool function
+directly, hooked into `agent.stream_chat()` right after the user message is
+saved but before any LLM call — the single choke point chat, `/chat/stream`,
+satellite devices, and the native voice loop all already funnel through, so
+one matcher covers typed and spoken input for free.
+
+- **Built-in patterns**: timers (`/timer 5`, "set a timer for 5 minutes",
+  "set a 20 minute timer for the oven", list/cancel) and lights/switches
+  (`/lights off`, "turn off the lights", "turn on the kitchen lights", "turn
+  the living room lights off"). Only tools already ungated and not
+  remote-blocked in `tool_registry.py` are eligible — this bypasses the
+  approval state machine and taint gate entirely, so scope is enforced by a
+  registry-safety test (`test_quick_commands.py`), not a runtime check.
+- **`tools/homeassistant.py` gained `find_and_control(name, action)`** —
+  fuzzy name/entity_id substring match over light/switch entities, controlling
+  every match. Kept separate from the model's own `list_devices` →
+  `control_device(entity_id, ...)` path, which already has an exact id.
+- **Custom phrases** (`memory.custom_phrases` table + `backend/phrases_api.py`):
+  Settings-managed exact-trigger phrases ("daddy's home" → on, filtered to
+  "govee") for things that will never be a generic pattern worth hardcoding.
+  Matched first, before the built-in patterns. Created/deleted via
+  `/phrases` (auth'd); the model never authors one — the whole point is a
+  trigger that never reaches the LLM. Settings → Automation gained a "Custom
+  phrases" panel (add/list/delete) next to Webhooks.
+- A match saves the assistant reply to history and logs the audit entry the
+  same as a normal tool call (`tools_used`/`tool_details` populated), so the
+  HUD's per-message tool badge and the security log both show it happened.
+
+**Delivered.** Gates: pytest 528 (32 new: quick_commands matching + registry-
+safety invariant, custom-phrase CRUD + API round-trip), vitest 74, tsc/build.
+Live HA verification (turning off a physical device) deferred until an HA
+instance exists, same as Milestone H.
+
 ## What NOT to do
 
 - Don't add a queue/broker, an ORM, or a plugin framework — existing patterns

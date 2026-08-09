@@ -102,6 +102,47 @@ async def control_device(entity_id: str, action: str) -> str:
     return f"{entity_id}: {action}."
 
 
+async def find_and_control(name: str | None, action: str) -> str:
+    """Resolve a spoken/typed name (or None for "all lights/switches") against
+    light/switch entities by friendly-name/entity_id substring and control
+    every match. This is the zero-LLM voice/quick-command path
+    (backend/quick_commands.py) — the model's own path goes list_devices then
+    control_device(entity_id, ...) with an exact id, so this stays separate
+    rather than folding fuzzy matching into control_device itself."""
+    cfg = _config()
+    if cfg is None:
+        return _NOT_CONFIGURED
+    base_url, token = cfg
+    try:
+        resp = await _request("GET", "/api/states", token, base_url)
+        states = resp.json()
+    except httpx.HTTPError as e:
+        return f"Home Assistant error: {e}"
+
+    candidates = [e for e in states if e["entity_id"].split(".", 1)[0] in ("light", "switch")]
+    if name:
+        needle = name.lower()
+        candidates = [
+            e for e in candidates
+            if needle in e.get("attributes", {}).get("friendly_name", "").lower()
+            or needle in e["entity_id"].lower()
+        ]
+    if not candidates:
+        scope = f"matching '{name}'" if name else "to control"
+        return f"No lights or switches found {scope}."
+
+    service = {"on": "turn_on", "off": "turn_off", "toggle": "toggle"}[action]
+    candidates = candidates[:_MAX_DEVICES]
+    for e in candidates:
+        try:
+            await _request("POST", f"/api/services/homeassistant/{service}", token, base_url,
+                           json={"entity_id": e["entity_id"]})
+        except httpx.HTTPError as exc:
+            return f"Home Assistant error: {exc}"
+    names = ", ".join(e.get("attributes", {}).get("friendly_name") or e["entity_id"] for e in candidates)
+    return f"{action.capitalize()}: {names}."
+
+
 async def set_temperature(entity_id: str, temperature: float) -> str:
     cfg = _config()
     if cfg is None:

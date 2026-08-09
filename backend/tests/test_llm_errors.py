@@ -110,6 +110,14 @@ def test_cloud_connection_error(use_settings):
     assert "internet" in msg
 
 
+def test_nvidia_nim_missing_key(use_settings):
+    use_settings(llm_provider="nvidia_nim", nvidia_nim_api_key="")
+    e = litellm.AuthenticationError("no api key", llm_provider="nvidia_nim", model="nvidia_nim/m")
+    msg = llm.friendly_error(e)
+    assert "No NVIDIA NIM API key" in msg
+    assert "Settings" in msg
+
+
 # --- Pass-through ---------------------------------------------------------------
 
 

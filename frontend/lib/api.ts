@@ -26,6 +26,7 @@ export type ChatResponse = {
   approval_id?: string | null;
   approval_description?: string | null;
   tools_used?: string[];
+  tool_details?: string[];
   images?: string[];
 };
 
@@ -114,25 +115,25 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
 
 export type StreamEvent =
   | { type: "token"; text: string }
-  | { type: "tool_start"; name: string }
-  | { type: "tool"; name: string }
+  | { type: "tool_start"; name: string; detail?: string }
+  | { type: "tool"; name: string; detail?: string }
   | { type: "approval"; id: string; description: string }
-  | { type: "done"; session_id: string; tools_used: string[]; images?: string[] }
+  | { type: "done"; session_id: string; tools_used: string[]; tool_details?: string[]; images?: string[] }
   | { type: "error"; message: string; session_id: string };
 
-export async function* streamMessage(
-  message: string,
-  sessionId: string | null,
+async function* streamEvents(
+  path: string,
+  payload: object,
   token: string,
   signal?: AbortSignal
 ): AsyncGenerator<StreamEvent> {
-  const res = await fetch(`${apiBase()}/chat/stream`, {
+  const res = await fetch(`${apiBase()}${path}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ message, session_id: sessionId }),
+    body: JSON.stringify(payload),
     signal,
   });
   handleUnauthorized(res);
@@ -162,10 +163,62 @@ export async function* streamMessage(
   }
 }
 
+export function streamMessage(
+  message: string,
+  sessionId: string | null,
+  token: string,
+  signal?: AbortSignal
+): AsyncGenerator<StreamEvent> {
+  return streamEvents("/chat/stream", { message, session_id: sessionId }, token, signal);
+}
+
+// Milestone BG — regenerate a reply as a sibling branch. messageId may be the
+// assistant message to redo or its user message; the original reply survives.
+export function streamRetry(messageId: number, token: string, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+  return streamEvents("/chat/retry", { message_id: messageId }, token, signal);
+}
+
+// Milestone BG — edit-and-resend: the new text forks the conversation at the
+// edited user message; the original message and its replies survive as a branch.
+export function streamEdit(
+  messageId: number,
+  message: string,
+  token: string,
+  signal?: AbortSignal
+): AsyncGenerator<StreamEvent> {
+  return streamEvents("/chat/edit", { message_id: messageId, message }, token, signal);
+}
+
+// Milestone BG — switch the transcript to the branch containing messageId and
+// get back the new active path.
+export async function switchBranch(
+  messageId: number,
+  token: string
+): Promise<{ session_id: string; messages: HistoryMessage[] }> {
+  const res = await fetch(`${apiBase()}/chat/branch`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ message_id: messageId }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Branch switch failed");
+  return res.json();
+}
+
 // Recent turns of one session, persisted server-side — the chat page hydrates
 // its transcript from this on load (so navigation/refresh doesn't blank the
-// conversation) and on click-to-resume (Milestone BA).
-export type HistoryMessage = { role: "user" | "assistant"; content: string; created_at: string };
+// conversation) and on click-to-resume (Milestone BA). Milestone BG adds id and
+// siblings (every message id sharing this one's parent, self included) so the
+// UI can offer retry/edit/branch controls.
+export type HistoryMessage = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+  siblings: number[];
+  // Optional: an older backend (pre-tool-call-visibility) omits this field.
+  tools_used?: string[];
+};
 
 export async function getChatHistory(token: string, limit = 50, sessionId?: string | null): Promise<HistoryMessage[]> {
   const params = new URLSearchParams({ limit: String(limit) });
@@ -180,6 +233,32 @@ export type SessionInfo = { id: string; title: string; updated_at: string };
 export async function getSessions(token: string): Promise<SessionInfo[]> {
   const { sessions } = await (await getAuthed("/sessions", token)).json();
   return sessions;
+}
+
+// Milestone BE — conversation management: search, rename, delete.
+export async function searchSessions(query: string, token: string): Promise<SessionInfo[]> {
+  const params = new URLSearchParams({ q: query });
+  const { sessions } = await (await getAuthed(`/sessions?${params}`, token)).json();
+  return sessions;
+}
+
+export async function renameSession(id: string, title: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/sessions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to rename conversation");
+}
+
+export async function deleteSession(id: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete conversation");
 }
 
 // Milestone AW — skills for the slash-command popup, alongside the built-ins.
@@ -259,7 +338,15 @@ export type DeviceMessage =
 
 export type SetupStatus = {
   needs_onboarding: boolean;
-  llm: { provider: string; credentials: boolean };
+  // model and the two objects below arrived with Milestone BB — a pre-BB
+  // backend (e.g. an installed v1.0.1 exe) omits them, and a newer frontend
+  // must degrade to its loading fallbacks instead of crashing.
+  llm: { provider: string; model?: string; credentials: boolean };
+  connection?: {
+    origin: "local" | "tunnel" | "telegram";
+    remote_restrictions: boolean;
+  };
+  approvals?: { enabled: boolean };
   ollama: { reachable: boolean; chat_model_pulled: boolean; vision_model_pulled: boolean };
   email: { configured: boolean };
   github: { configured: boolean };
@@ -494,6 +581,49 @@ export async function deleteWebhook(id: number, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete webhook");
 }
 
+// Custom zero-LLM voice/chat phrases (backend/quick_commands.py + phrases_api.py):
+// an exact trigger phrase ("daddy's home") mapped to a light/switch action, matched
+// with no model round-trip whether typed or spoken through the wake-word voice loop.
+export type CustomPhrase = {
+  id: number;
+  phrase: string;
+  action: "on" | "off" | "toggle";
+  device_filter: string;
+  created_at: string;
+};
+
+export async function listPhrases(token: string): Promise<CustomPhrase[]> {
+  return (await getAuthed("/phrases", token)).json();
+}
+
+export async function createPhrase(
+  phrase: string,
+  action: string,
+  deviceFilter: string,
+  token: string
+): Promise<{ id: number }> {
+  const res = await fetch(`${apiBase()}/phrases`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ phrase, action, device_filter: deviceFilter }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to create phrase");
+  }
+  return res.json();
+}
+
+export async function deletePhrase(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/phrases/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete phrase");
+}
+
 // Milestone Z — recurring scheduled tasks (created via chat; managed here).
 export type ScheduledTask = {
   id: number;
@@ -704,4 +834,60 @@ export async function disable2FA(code: string, token: string): Promise<void> {
     const detail = (await res.json().catch(() => null))?.detail;
     throw new Error(typeof detail === "string" ? detail : "Failed to disable 2FA");
   }
+}
+
+// Milestone BH — workspace panels (terminal, browser view, session diffs).
+export type WorkspaceEdit = { path: string; ts: number; created: boolean; diff: string };
+
+export type BrowserState =
+  | { active: true; url: string; title: string; screenshot: string }
+  | { active: false; error?: string };
+
+export async function getWorkspaceDiffs(token: string): Promise<WorkspaceEdit[]> {
+  return (await (await getAuthed("/workspace/diffs", token)).json()).edits;
+}
+
+export async function getBrowserState(token: string): Promise<BrowserState> {
+  return (await getAuthed("/workspace/browser", token)).json();
+}
+
+// Milestone BN — user-driven actions against the agent's browser session.
+export type BrowserAction =
+  | { kind: "navigate"; url: string }
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "press"; key: string }
+  | { kind: "scroll"; dy: number }
+  | { kind: "back" }
+  | { kind: "reload" };
+
+export async function sendBrowserAction(
+  action: BrowserAction,
+  token: string
+): Promise<{ result: string; state: BrowserState }> {
+  const res = await fetch(`${apiBase()}/workspace/browser/action`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Browser action failed");
+  return res.json();
+}
+
+export async function runWorkspaceCommand(
+  command: string,
+  token: string
+): Promise<{ output: string; cwd: string }> {
+  const res = await fetch(`${apiBase()}/workspace/shell`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ command }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Command failed");
+  }
+  return res.json();
 }

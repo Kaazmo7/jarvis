@@ -51,3 +51,76 @@ Typing `/` as the first character of the chat input opens a command menu above t
 **Built-ins run locally and never reach the backend**: `/help` renders the command list as a local Jarvis bubble (not saved to history), `/clear` empties the on-screen transcript only (a view reset — reload re-hydrates from `/chat/history`), `/settings` navigates. Built-ins win name collisions with skills. Typed while a turn streams, a built-in queues like any Milestone AU message and the drain runs it locally when the turn ends. An unmatched `/foo` sends as a normal message — a leading slash can be legitimate text.
 
 Skill invocations (`/<slug> args`) are sent as normal chat and expanded server-side — see docs/tools.md "Slash invocation".
+
+## Composer context chips (VISION.md Milestone BB)
+
+The composer status row now carries three read-only runtime chips before the
+existing voice-state chip:
+
+- **Model** — `provider / resolved model`, using `/setup/status.llm` rather than
+  the old hard-coded `default` suffix.
+- **Origin** — Local or Tunnel for the current browser request. Telegram remains
+  an agent/audit origin, but Telegram has its own composer and therefore does not
+  render this web row.
+- **Approvals** — On when the registry-derived host-mutation gate is populated.
+  The tunnel tooltip also explains that remote-blocked tools stay blocked.
+
+They are plain, non-focusable spans with informational `title` text: no links,
+buttons, provider switching, or approval-mode toggle. The row wraps on narrow
+screens so the longer resolved model cannot force the composer wider.
+
+## Chat readability and composer ergonomics (VISION.md Milestone BC)
+
+`MessageContent.tsx` renders assistant text with safe CommonMark/GFM:
+`react-markdown` never uses `dangerouslySetInnerHTML`, `skipHtml` disables raw
+HTML elements, and `remark-gfm` adds tables, task lists, strikethrough and
+autolinks. Custom elements supply zinc-theme typography, horizontally scrollable
+tables, external-link treatment, and fenced code blocks with language labels
+and copy buttons. Assistant messages also expose a whole-reply copy action;
+user messages remain literal text.
+
+The composer is now a one-to-seven-line auto-growing `textarea`. Plain Enter
+sends, Shift+Enter inserts a newline, IME composition never submits, and the
+slash-command popup retains Enter/Tab/Escape priority. The picker, clipboard
+paste, and drag/drop all select the first image and reuse the existing preview,
+remove, and `POST /chat/image` flow; other attachment types are rejected.
+
+On narrow screens the context chips stay on one horizontally scrollable,
+scrollbar-free row. `.app-viewport` uses `100dvh` (with `100vh` fallback),
+and `.composer-safe` applies left/right/bottom safe-area insets so installed
+PWAs and mobile keyboards do not cover the input.
+
+## Unified shell and accessibility (VISION.md Milestone BD)
+
+Settings renders inside the same app shell as chat instead of a standalone
+page. `app/components/useShellSurfaces.ts` holds the sidebar's status
+surfaces — the Recent session list, Activity and Scheduled state, their
+drawers, and every handler — moved verbatim out of `page.tsx`; the chat page
+still owns everything live (device socket, timers, type-ahead queue) and
+feeds events through the hook's setters. On Settings, Recent-click and New
+chat write the `session` localStorage key and navigate to `/`; the sidebar's
+connection dot reflects the page's existing `/health` fetch; sidebar timers
+derive from the scheduled snapshot; the unsaved-changes bar offsets past the
+sidebar on ≥sm and the content column adds mobile top clearance for the
+hamburger.
+
+`app/components/Overlay.tsx` is the one accessible dialog/drawer primitive.
+The Activity and Scheduled drawers, the mobile sidebar, and the
+capability-help modal (extracted to `HelpModal.tsx` — chat passes `onTry`
+for tap-to-try; Settings omits it and examples render as text) all get:
+a named `role="dialog"` panel, initial focus, a Tab trap, Escape to close,
+focus returned to the opener, and body scroll lock. The trap decision is
+pure logic in `lib/overlay.ts` (`trapTabTarget` + `FOCUSABLE_SELECTOR`),
+vitest-tested in `lib/overlay.test.ts`. Overlay's Escape handler calls
+`stopPropagation`, so closing any surface never triggers the chat page's
+global Esc stream-interrupt — the precedence rule the slash menu
+established. (Previously the drawers let Esc fall through to the interrupt.)
+
+Sidebar nav highlighting is `usePathname`-driven with `aria-current="page"`
+(the Chat entry was hardcoded active before), and the 1 Hz timer re-render
+tick moved from `page.tsx` into Sidebar. Both shell pages start with a
+skip-to-main link (`.skip-link`, visually offscreen until focused,
+targeting `main#main`), `globals.css` adds a global `:focus-visible`
+outline (`.field-calm` keeps its own treatment), and interactive sidebar /
+drawer / help-modal controls meet 44px touch minimums — Recent and queued
+rows only below `sm`, keeping desktop density.

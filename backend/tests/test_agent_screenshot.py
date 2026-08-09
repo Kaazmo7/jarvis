@@ -8,7 +8,8 @@ async def test_screenshot_approval_injects_synthetic_image_message(fake_acomplet
     result = await agent.chat("what's on my screen?", session_id="test-session")
 
     assert result.approval is not None
-    assert result.approval.description == "Capture a screenshot of the desktop"
+    # _rich_detail: describer line + exact call signature (tool-call transparency)
+    assert result.approval.description == "Capture a screenshot of the desktop\nscreenshot({})"
     approval_id = result.approval.id
 
     async def fake_run_tool(name, args):

@@ -43,9 +43,12 @@ from config import Settings, get_settings
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
 from memory_api import router as memory_router
+from phrases_api import router as phrases_router
 from schedules_api import router as schedules_router
 from setup_api import router as setup_router
 from webhooks_api import router as webhooks_router
+import workspace
+from workspace import router as workspace_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).
@@ -286,6 +289,7 @@ async def lifespan(app: FastAPI):
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
     events.reset()
+    workspace.reset()
     # Milestone AN — surface any run_task the process died mid-run as an
     # "interrupted" task_result before the delivery loop starts.
     await _sweep_interrupted_tasks()
@@ -343,6 +347,8 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
+    await workspace.shutdown_terminal()
+
     if app.state.radicale is not None:
         app.state.radicale.terminate()
         app.state.radicale.wait()
@@ -366,8 +372,10 @@ app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(devices_router)
 app.include_router(memory_router)
+app.include_router(phrases_router)
 app.include_router(schedules_router)
 app.include_router(webhooks_router)
+app.include_router(workspace_router)
 
 
 class ChatRequest(BaseModel):
@@ -390,6 +398,7 @@ class ChatResponse(BaseModel):
     approval_id: str | None = None
     approval_description: str | None = None
     tools_used: list[str] = []
+    tool_details: list[str] = []  # index-aligned with tools_used; live-session only, never persisted
     images: list[str] = []  # base64 PNGs from generate_image
 
 
@@ -400,10 +409,11 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
             approval_id=result.approval.id,
             approval_description=result.approval.description,
             tools_used=result.tools_used,
+            tool_details=result.tool_details,
         )
     return ChatResponse(
         response=result.reply or "", session_id=result.session_id,
-        tools_used=result.tools_used, images=result.images,
+        tools_used=result.tools_used, tool_details=result.tool_details, images=result.images,
     )
 
 
@@ -532,22 +542,22 @@ async def chat_image(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=llm.friendly_error(e))
 
 
-async def _hud_chat_stream(message: str, session_id: str, remote: bool):
-    """Milestone AU — the /chat/stream event source. Tracks what the client
-    actually saw so an abandoned stream (stop button, closed tab) leaves history
-    matching the screen: the partial reply is saved with the same
+async def _hud_chat_stream(stream, session_id: str):
+    """Milestone AU — the /chat/stream event source (Milestone BG: also serves
+    /chat/retry and /chat/edit, which build their own agent stream). Tracks what
+    the client actually saw so an abandoned stream (stop button, closed tab)
+    leaves history matching the screen: the partial reply is saved with the same
     "[interrupted]" marker the voice barge-in path uses. The finally acloses
-    stream_chat so its turn lock releases now, not at GC time."""
-    stream = agent.stream_chat(
-        message, session_id, remote=remote,
-        origin=("remote" if remote else "local"),
-    )
+    the stream so its turn lock releases now, not at GC time."""
     shown: list[str] = []
+    tools: list[str] = []
     settled = False
     try:
         async for event in stream:
             if event["type"] == "token":
                 shown.append(event["text"])
+            elif event["type"] == "tool":
+                tools.append(event["name"])
             elif event["type"] in ("done", "error", "approval"):
                 settled = True
             yield {"data": json.dumps(event)}
@@ -559,7 +569,10 @@ async def _hud_chat_stream(message: str, session_id: str, remote: bool):
             # own task — immune to the scope — and shield the wait; if the
             # wait is re-cancelled the task still completes on the loop.
             save = asyncio.ensure_future(
-                memory.save_message(session_id, "assistant", "".join(shown) + " [interrupted]")
+                memory.save_message(
+                    session_id, "assistant", "".join(shown) + " [interrupted]",
+                    tools_used=tools or None,
+                )
             )
             try:
                 await asyncio.shield(save)
@@ -581,7 +594,100 @@ async def chat_stream(
 ):
     session_id = body.session_id or DEFAULT_SESSION_ID
     remote = came_via_tunnel(request.headers)
-    return EventSourceResponse(_hud_chat_stream(body.message, session_id, remote))
+    stream = agent.stream_chat(
+        body.message, session_id, remote=remote, origin=("remote" if remote else "local")
+    )
+    return EventSourceResponse(_hud_chat_stream(stream, session_id))
+
+
+class RetryRequest(BaseModel):
+    message_id: int
+
+
+class EditRequest(BaseModel):
+    message_id: int
+    message: str
+
+
+class BranchRequest(BaseModel):
+    message_id: int
+
+
+@app.post("/chat/retry")
+@limiter.limit("30/minute")
+async def chat_retry(
+    request: Request,
+    body: RetryRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BG — regenerate a reply as a sibling branch. message_id may be
+    the assistant message to redo (its parent user message becomes the anchor)
+    or the user message itself; the original reply is preserved off-path."""
+    msg = await memory.get_message(body.message_id)
+    if msg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such message")
+    if msg["role"] == "user":
+        anchor = msg
+    else:
+        anchor = await memory.get_message(msg["parent_id"]) if msg["parent_id"] else None
+        if anchor is None or anchor["role"] != "user":
+            # A proactive push (reminder, briefing) has no user turn to redo.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only replies to a user message can be retried",
+            )
+    remote = came_via_tunnel(request.headers)
+    stream = agent.stream_retry(
+        anchor["id"], msg["session_id"], remote=remote,
+        origin=("remote" if remote else "local"),
+    )
+    return EventSourceResponse(_hud_chat_stream(stream, msg["session_id"]))
+
+
+@app.post("/chat/edit")
+@limiter.limit("30/minute")
+async def chat_edit(
+    request: Request,
+    body: EditRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BG — edit-and-resend: the new text becomes a sibling of the
+    edited user message (same parent), and a fresh reply is generated. The
+    original message and its replies survive as a branch."""
+    text = body.message.strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty")
+    old = await memory.get_message(body.message_id)
+    if old is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such message")
+    if old["role"] != "user":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only user messages can be edited"
+        )
+    remote = came_via_tunnel(request.headers)
+    stream = agent.stream_chat(
+        text, old["session_id"], remote=remote,
+        origin=("remote" if remote else "local"), parent_id=old["parent_id"],
+    )
+    return EventSourceResponse(_hud_chat_stream(stream, old["session_id"]))
+
+
+@app.post("/chat/branch")
+async def chat_branch(
+    body: BranchRequest,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BG — switch the transcript to the branch containing message_id
+    (descending to that branch's newest tip) and return the new active path."""
+    msg = await memory.get_message(body.message_id)
+    if msg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such message")
+    leaf = await memory.resolve_branch_leaf(msg["id"])
+    await memory.set_active_leaf(msg["session_id"], leaf)
+    return {
+        "session_id": msg["session_id"],
+        "messages": await memory.get_history_with_times(msg["session_id"]),
+    }
 
 
 @app.post("/chat/approve", response_model=ChatResponse)
@@ -615,9 +721,48 @@ async def chat_history(
 async def sessions_list(
     username: Annotated[str, Depends(get_current_user)],
     limit: int = 20,
+    q: str | None = None,
 ):
-    """Milestone BA — the sidebar Recent list: sessions by last activity."""
+    """Milestone BA — the sidebar Recent list: sessions by last activity.
+    Milestone BE — with q, a title/content search across all sessions."""
+    if q and q.strip():
+        return {"sessions": await memory.search_sessions(q.strip())}
     return {"sessions": await memory.list_sessions(limit)}
+
+
+class SessionRenameBody(BaseModel):
+    title: str
+
+
+@app.patch("/sessions/{session_id}")
+async def session_rename(
+    session_id: str,
+    body: SessionRenameBody,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BE — rename a conversation (main included)."""
+    title = body.title.strip()[:100]
+    if not title:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Title cannot be empty")
+    if await memory.get_session_title(session_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such session")
+    await memory.set_session_title(session_id, title)
+    return {"id": session_id, "title": title}
+
+
+@app.delete("/sessions/{session_id}")
+async def session_delete(
+    session_id: str,
+    username: Annotated[str, Depends(get_current_user)],
+):
+    """Milestone BE — delete a conversation and its history. main is permanent."""
+    if session_id == DEFAULT_SESSION_ID:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="The main conversation is permanent"
+        )
+    if not await memory.delete_session(session_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such session")
+    return {"deleted": session_id}
 
 
 @app.get("/skills")

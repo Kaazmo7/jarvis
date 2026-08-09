@@ -23,7 +23,7 @@ from typing import Annotated, Any
 import httpx
 import pyotp
 import qrcode
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
 import agent
@@ -32,6 +32,7 @@ import secrets_store
 import voice
 from auth import get_current_user
 from config import Settings, get_settings
+from ratelimit import came_via_tunnel
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 
@@ -48,6 +49,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Security — read per-request via get_settings(), so NOT restart_required
     "remote_tool_restrictions": _FieldMeta(),
     "taint_tool_restrictions": _FieldMeta(),
+    "terminal_enabled": _FieldMeta(restart_required=True),
     # Milestone AP — run_code python sandbox tier (off | docker); read per call
     "code_sandbox": _FieldMeta(),
     # Milestone AR — the one-time secret migration runs at startup, so a restart
@@ -62,6 +64,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     "ollama_base_url": _FieldMeta(),
     "ollama_model": _FieldMeta(),
     "ollama_vision_model": _FieldMeta(),
+    "ollama_num_ctx": _FieldMeta(),
     "nvidia_api_key": _FieldMeta(secret=True),
     "nvidia_model": _FieldMeta(),
     "groq_api_key": _FieldMeta(secret=True),
@@ -152,6 +155,7 @@ _LLM_FIELDS = {
     "ollama_base_url",
     "ollama_model",
     "ollama_vision_model",
+    "ollama_num_ctx",
     "nvidia_api_key",
     "nvidia_model",
     "groq_api_key",
@@ -268,8 +272,12 @@ def _safe(check) -> bool:
 
 
 @router.get("/status")
-async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
+async def setup_status(
+    request: Request,
+    user: Annotated[str, Depends(get_current_user)],
+) -> dict:
     settings = get_settings()
+    connection_origin = "tunnel" if came_via_tunnel(request.headers) else "local"
 
     # Same default-credentials check as main.py's startup warning.
     needs_onboarding = (
@@ -299,8 +307,18 @@ async def setup_status(user: Annotated[str, Depends(get_current_user)]) -> dict:
         "needs_onboarding": needs_onboarding,
         "llm": {
             "provider": settings.llm_provider,
+            "model": agent._resolve_model(settings),
             "credentials": True if key_field is None else bool(getattr(settings, key_field)),
         },
+        "connection": {
+            "origin": connection_origin,
+            "remote_restrictions": (
+                connection_origin == "tunnel" and settings.remote_tool_restrictions
+            ),
+        },
+        # Host-mutating ToolDefs always pause for approval; this is deliberately
+        # read-only status, not a runtime switch.
+        "approvals": {"enabled": bool(agent._APPROVAL_REQUIRED)},
         "ollama": ollama,
         "email": {"configured": bool(settings.gmail_email and settings.gmail_app_password)},
         "github": {"configured": bool(settings.github_token)},
@@ -664,6 +682,8 @@ async def _test_llm() -> str:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     await llm.acomplete(kwargs, "setup")
     return f"Live round-trip OK on {kwargs['model']}"
 

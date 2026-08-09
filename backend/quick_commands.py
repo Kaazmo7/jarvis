@@ -1,0 +1,146 @@
+"""Zero-LLM command shortcuts — deterministic, instant, no model round-trip.
+
+A small, explicitly-curated set of simple, unambiguous actions (timers,
+smart-home on/off) that don't need judgment or tool-selection guesswork:
+match_and_run() pattern-matches the raw message text and calls the
+underlying tool function directly. It runs before anything reaches the LLM,
+at the single choke point both chat and voice funnel through
+(agent.stream_chat) — so a typed "/timer 5" in the HUD and a spoken "set a
+five minute timer" through the wake-word voice loop hit the exact same
+matcher and skip the model entirely. Anything that doesn't match falls
+through to the normal chat path unchanged, so nothing here can break a
+message that was never meant for it.
+
+On top of the built-in patterns, Settings can register arbitrary custom
+phrases (memory.py's custom_phrases table, backend/phrases_api.py) — an
+exact, personal trigger like "daddy's home" mapped to a light/switch group,
+for things that will never be a generic pattern worth hardcoding here.
+
+Scope is deliberately narrow and MUST stay that way: only tools that are
+already ungated (not in agent._APPROVAL_REQUIRED) and not remote-blocked are
+eligible, since this bypasses the approval state machine and taint gate
+entirely — enforced by tests/test_quick_commands.py against the registry,
+not at runtime (the hot path stays a plain function call). Anything that
+mutates the host, reads sensitive local data, or needs judgment belongs in
+the normal tool-calling path, not here.
+"""
+import re
+from dataclasses import dataclass
+
+import memory
+import tools.homeassistant as ha_tool
+import tools.timers as timers_tool
+
+
+@dataclass(frozen=True)
+class QuickResult:
+    reply: str
+    tool_name: str  # the underlying ToolDef name — for tools_used/audit parity with normal tool calls
+
+
+# --- Timers --------------------------------------------------------------
+
+_UNIT_SECONDS = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
+_DURATION_RE = re.compile(
+    r"(?P<num>\d+(?:\.\d+)?)\s*(?P<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?)\b", re.IGNORECASE
+)
+_LABEL_RE = re.compile(r"\b(?:for|named|called)\s+(.+)$", re.IGNORECASE)
+_TIMER_CANCEL_RE = re.compile(r"^(?:/timers?\s+cancel|cancel\s+timer)\s+(?P<id>\d+)$", re.IGNORECASE)
+_TIMER_LIST_PHRASES = {
+    "/timers", "list timers", "list my timers", "what timers", "what timers are running",
+    "show timers", "show my timers", "active timers",
+}
+
+
+def _duration_seconds(match: re.Match) -> int:
+    unit = match.group("unit").lower().rstrip("s")
+    return round(float(match.group("num")) * _UNIT_SECONDS[unit])
+
+
+async def _match_timer_cancel(text: str) -> QuickResult | None:
+    m = _TIMER_CANCEL_RE.match(text.strip())
+    if not m:
+        return None
+    return QuickResult(await timers_tool.cancel_timer(int(m.group("id"))), "cancel_timer")
+
+
+async def _match_timer_list(text: str) -> QuickResult | None:
+    if text.strip().lower().rstrip(".!?") not in _TIMER_LIST_PHRASES:
+        return None
+    return QuickResult(await timers_tool.list_timers(), "list_timers")
+
+
+async def _match_timer_set(text: str) -> QuickResult | None:
+    is_slash = text.startswith("/timer")
+    if not is_slash and not re.search(r"\btimer\b", text, re.IGNORECASE):
+        return None
+    body = text[len("/timer"):].strip() if is_slash else text
+
+    dur = _DURATION_RE.search(body)
+    if dur is not None:
+        seconds = _duration_seconds(dur)
+        label_m = _LABEL_RE.search(body[dur.end():])
+    elif is_slash and body.strip().isdigit():
+        # "/timer 5" — bare number in the compact form defaults to minutes.
+        seconds = int(body.strip()) * 60
+        label_m = None
+    else:
+        return None
+    label = label_m.group(1).strip().rstrip(".!? ") if label_m else ""
+    return QuickResult(await timers_tool.set_timer(seconds, label), "set_timer")
+
+
+# --- Smart-home lights/switches -------------------------------------------
+
+_LIGHTS_PATTERNS = [
+    re.compile(r"^/lights?\s+(?P<action>on|off|toggle)(?:\s+(?P<name>.+))?$", re.IGNORECASE),
+    re.compile(r"^turn\s+(?P<action>on|off)\s+(?:the\s+)?(?P<name>.*?)\s*lights?\.?$", re.IGNORECASE),
+    re.compile(r"^turn\s+(?:the\s+)?(?P<name>.*?)\s*lights?\s+(?P<action>on|off)\.?$", re.IGNORECASE),
+    re.compile(r"^switch\s+(?P<action>on|off)\s+(?:the\s+)?(?P<name>.*?)\s*lights?\.?$", re.IGNORECASE),
+    re.compile(r"^lights?\s+(?P<action>on|off)$", re.IGNORECASE),
+]
+
+
+async def _match_lights(text: str) -> QuickResult | None:
+    stripped = text.strip()
+    for rx in _LIGHTS_PATTERNS:
+        m = rx.match(stripped)
+        if not m:
+            continue
+        name = (m.groupdict().get("name") or "").strip() or None
+        reply = await ha_tool.find_and_control(name, m.group("action").lower())
+        return QuickResult(reply, "control_device")
+    return None
+
+
+# --- Custom user-defined phrases ------------------------------------------
+
+
+async def _match_custom_phrase(text: str) -> QuickResult | None:
+    """Settings-managed exact-phrase triggers ("daddy's home" → the Govee
+    lights on) — checked first since they're a deliberate, specific user
+    config, not a fallback pattern."""
+    row = await memory.find_custom_phrase(text)
+    if row is None:
+        return None
+    reply = await ha_tool.find_and_control(row["device_filter"] or None, row["action"])
+    return QuickResult(reply, "control_device")
+
+
+# Order matters: the user's own custom phrases first, then more specific
+# built-in patterns (cancel/list) before the looser "contains the word timer"
+# set-timer matcher.
+_MATCHERS = [
+    _match_custom_phrase, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
+]
+
+
+async def match_and_run(text: str) -> QuickResult | None:
+    text = text.strip()
+    if not text:
+        return None
+    for matcher in _MATCHERS:
+        result = await matcher(text)
+        if result is not None:
+            return result
+    return None

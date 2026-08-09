@@ -472,6 +472,20 @@ deferred. When the RTX 3060 is installed:
 **Verify:** "hey jarvis, what's the weather" answers in seconds, not minutes;
 `read_page` is chosen when a URL is given.
 
+**Partial (2026-07-19, CPU-doable half done on the Mac Mini):** addendum item
+(2) is verified and shipped where it fits: litellm 1.92.0 passes
+`response_format` json_schema through to Ollama's grammar-constrained `format`
+(live-tested on qwen2.5:7b-instruct — schema-valid every time; plain
+`json_object` breaks array outputs and must not be used), now wired into
+`_categorize_transactions`. Live re-baseline on this machine
+(`evals/run_evals.py`, i7-8700B): **17/21 (81%)** tool selection, avg **39s**
+per tool round (6–105s). The flakiness class has flipped from llama3.1-era
+over-calling to **under-calling** — "Is it going to rain this afternoon?",
+"Turn off the living room lights", "Set the thermostat", "Note that I'm
+allergic…" all answered in text instead of calling the tool. Items (1) model
+guidance refresh and (3) STT swap remain for the GPU session; Milestone AM's
+streaming-STT benchmark is parked with numbers (see AM).
+
 **Addendum (2026-07-11, from the second external-comparison review):** fold
 three more items into the same GPU session: (1) **refresh the target-model
 guidance** — the qwen2.5:14b pick above predates 2026; evaluate qwen3 (the
@@ -1137,6 +1151,15 @@ the overlapped windows may fight the LLM for cores.
 **Verify:** perceived wake→first-spoken-token latency drops measurably; no
 transcript quality regression on the standard test phrases.
 
+**Measured — PARKED (2026-07-19).** `evals/stt_benchmark.py` (committed; Kokoro
+synthesizes a 7.4s utterance, faster-whisper base/int8 transcribes it whole vs
+rolling 1s windows, on the Mac Mini's i7-8700B): full-buffer transcribe 1.76s;
+every intermediate window 1.4–2.9s — all over the 1s real-time budget, so
+windows pile up; final window 1.73s, i.e. **0.03s saved** for **8.2x total
+transcription CPU**. (Run alongside a live-model eval, so absolute numbers are
+slightly inflated — the margin isn't.) Per this milestone's own gate: parked
+until Milestone P, where the GPU re-baseline re-runs this script.
+
 **Validated by this review (no action):** single continuous session across
 origins (OpenClaw scopes sessions per chat — Jarvis's one-history design is
 deliberate: one Jarvis, everywhere); facts-in-prompt ≈ Letta memory blocks;
@@ -1753,9 +1776,16 @@ bubble, `/clear`, and the mid-sentence-slash non-trigger all pass.
 Write-ups: docs/tools.md "Slash invocation", docs/frontend.md
 "Slash commands".
 
-## Queued milestone AX (added 2026-07-15, user request)
+## Milestone AX (added 2026-07-15, user request) — DONE
 
-### AX — Codex-style app shell (calm workspace redesign of the HUD)
+### AX — Codex-style app shell (calm workspace redesign of the HUD) — DONE (2026-07-15)
+
+Delivered in AX1 (`7a90a71`) and AX2 (`d09d869`). AX1 replaced the noisy
+holographic HUD with the calm zinc workspace shell, responsive sidebar, welcome
+state, rounded composer, and flat login treatment. AX2 completed the settings
+and setup token/markup sweep and removed the temporary compatibility aliases.
+Milestones AY–BB subsequently extended this shell with activity, scheduled
+items, conversation history, and runtime context chips.
 
 The Iron-Man holo HUD (Phases 12/25) is atmospheric but noisy: scanlines,
 glitch jitter, chromatic aberration, glowing borders, and all-caps mono text
@@ -1937,9 +1967,544 @@ status chips first (small, no new backend beyond exposing current model/origin);
 a click-through to switch model or toggle approval mode is optional polish, not
 required for the milestone.
 
+Delivered across backend (`78831a5`) and frontend (`e0c88b8`) commits.
+Authenticated `/setup/status` now adds the text model resolved by
+`agent._resolve_model`, the HTTP connection origin from `came_via_tunnel`, the
+effective remote-restriction state, and whether the registry-derived approval
+gate is populated. The composer replaces its old provider/default placeholder
+with passive Model, Origin, and Approvals chips; the existing voice chip stays
+beside them. Browser composers report Local or Tunnel; Telegram turns retain
+their existing `origin="telegram"` audit label but have no browser composer to
+render. There are deliberately no buttons, links, model switching, or approval
+toggles. Backend pytest (439), `tsc --noEmit`, vitest (23), and the production
+build all green. Live-verified on a temporary localhost server: the real
+configured `ollama_chat/qwen3:8b`, local/tunnel origin split, enabled approval
+gate, HTTP 200 shell, and all three labels in the served production assets.
+
 **Delivery (all three):** roadmap, backend, frontend as separate commits per
 milestone; gate each with backend pytest, `tsc --noEmit`, vitest, production
 build, and a live check. AZ has no data-model change; BA carries a migration.
+
+## Queued milestones BC / BD / BE / BF / BG (added 2026-07-16, UX audit)
+
+The AX shell is visually settled; the next UX work targets daily interaction,
+accessibility, and information architecture rather than another reskin.
+Recommended order: **BC → BD → BE → BF → BG**.
+
+### BC — Chat readability and composer ergonomics — DONE (2026-07-16)
+
+Delivered in frontend commit `2916420`. Assistant replies now render safe
+CommonMark/GFM through `react-markdown` + `remark-gfm` (raw HTML disabled),
+with styled headings/lists/tables/inline code, fenced-code language labels and
+copy controls, plus whole-reply copy. The composer is a bounded auto-growing
+textarea with Enter-send, Shift+Enter newline and IME safety; the slash popup
+still owns its keyboard controls. Image picker, paste and drag/drop converge on
+the existing single-image path. Context chips scroll horizontally on phones,
+and the shell/composer use `100dvh` plus safe-area insets.
+
+Backend pytest (439), `tsc --noEmit`, vitest (28, 5 new), and production build
+all green. An authenticated temporary-server check returned the app shell at
+HTTP 200 and confirmed the rebuilt production assets contain the copy controls,
+textarea/paste/drop handlers, Markdown styles, dynamic viewport, safe-area, and
+context-strip rules. The interactive desktop/mobile visual smoke remains
+pending because no browser surface was available in the verification session.
+
+Make the main conversation materially easier to read and write:
+
+- Render assistant Markdown with GFM tables/task lists, safe links, inline code,
+  and fenced code blocks. Raw HTML stays disabled. Code blocks get a visible
+  language label and copy action; every assistant message gets a copy action.
+- Replace the one-line input with an auto-growing textarea (bounded height):
+  Enter sends, Shift+Enter inserts a newline, while the existing slash popup
+  keeps ownership of Enter/Tab/Escape when open.
+- Accept a single pasted or drag-dropped image through the existing
+  `POST /chat/image` path, with the existing preview/remove treatment. Multiple
+  images and non-image attachments stay out of scope.
+- Keep context chips readable on narrow screens via a single-line horizontal
+  strip, and use dynamic viewport/safe-area padding so phone keyboards and
+  notches do not cover the composer.
+
+Deliberately not included: edit/retry/branch semantics (BG), multiple images,
+file attachments, syntax-highlighting packages, or backend/protocol changes.
+Gate: backend pytest, `tsc --noEmit`, vitest, production build, and a live
+desktop/mobile check covering Markdown, copy, multiline send, paste/drop, slash
+commands, image preview, chip overflow, and phone safe areas.
+
+### BD — Unified shell and accessibility — DONE (2026-07-16)
+
+Delivered in frontend commit `930620d`. Settings renders inside the real app
+shell (sidebar, drawers, help modal) via the new `useShellSurfaces` hook; a
+shared `Overlay` primitive gives every modal surface named-dialog semantics,
+initial focus, a Tab trap (pure `lib/overlay.ts`, vitest-covered), Escape,
+focus return, and body scroll lock; nav highlighting is `usePathname`-driven;
+skip-to-main links, a global `:focus-visible` outline, and 44px touch targets
+round it out. Backend pytest (439), `tsc --noEmit`, vitest (35, 7 new), lint
+on touched files (only pre-existing findings remain), and the production
+build all green. A 52-point headless Playwright pass on a temporary
+localhost server verified desktop and mobile-viewport behavior end to end
+(route transitions, drawer/dialog contracts, keyboard-only flows, touch
+sizes, BC composer markers); an interactive visual smoke on a real
+phone/desktop browser remains for the user.
+
+Carry the app shell into Settings instead of swapping to a standalone page;
+preserve the active route and the sidebar's status surfaces. Extract one shared
+dialog/drawer primitive and move the mobile sidebar and capability-help modal
+onto the Activity/Scheduled accessibility standard: role/name, focus trap,
+Escape, return focus, body scroll lock, and 44px touch targets. Add skip-to-main
+and visible keyboard focus treatment. No settings behavior or backend changes.
+Verify keyboard-only navigation and desktop/mobile route transitions.
+
+**Design (2026-07-16):** frontend-only, five pieces.
+
+1. `lib/overlay.ts` — pure `trapTabTarget` + `FOCUSABLE_SELECTOR` (the Tab-wrap
+   logic currently duplicated in both drawers), vitest-tested.
+2. `components/Overlay.tsx` — the shared primitive: backdrop, named
+   `role="dialog"` panel, initial focus, trap, Escape (stopPropagation so the
+   chat page's global Esc stream-interrupt never fires underneath — slash-menu
+   precedence rule), focus return, body scroll lock. Visuals via class props.
+   ActivityCenter, ScheduledCenter, the mobile sidebar drawer, and the help
+   modal all render through it.
+3. `components/HelpModal.tsx` — help panel extracted from `page.tsx` onto
+   Overlay; chat passes `onTry` (tap-to-try), Settings omits it and the
+   examples render as text.
+4. `components/useShellSurfaces.ts` — sessions/activity/scheduled state and
+   handlers moved verbatim out of `page.tsx` so Settings renders the same
+   sidebar and drawers; the chat socket keeps feeding the returned setters.
+   Settings wraps its existing content in the `app-viewport` shell (main
+   column becomes the scroll container; Recent-click/New-chat write the
+   `session` localStorage key and navigate to `/`; the unsaved-changes bar
+   offsets by the sidebar width on ≥sm). Sidebar active styling comes from
+   `usePathname` (today Chat is hardcoded active), and the 1 Hz timer tick
+   moves into Sidebar.
+5. Skip-to-main links (`id="main"`), a global `:focus-visible` outline, and
+   44px touch minimums on the sidebar/help-modal/drawer controls (Recent and
+   queued rows 44px on mobile only, keeping desktop density).
+
+### BE — Conversation management — DONE (2026-07-16)
+
+Delivered in commits `de4a72e` (backend), `2def7cc` (frontend), and `5e10d00`
+(dialog stacking fix). Backend pytest 454 (15 new), vitest 41 (6 new),
+`tsc --noEmit`, lint on touched files (only the pre-existing timers finding),
+and the production build all green. A 25-point headless Playwright pass on a
+temporary localhost server verified grouping, search, rename (commit +
+Escape cancel), delete confirm, undo (both paths, server-side verified),
+main's missing delete control, active-session deletion, and the mobile
+drawer flow — it also caught the dialog-stacking bug before ship. An
+interactive visual smoke on a real phone/desktop browser remains for the
+user.
+
+Turn Recent into a manageable library: rename, delete with confirmation/undo,
+search, and Today/Previous 7 days/Older grouping. Add authenticated session
+rename/delete endpoints over the existing sessions table; deleting a session
+deletes its history transactionally, while `main` remains permanent and can be
+renamed but not deleted. Search is server-backed rather than limited to the
+latest 20 rows. No folders, sharing, multi-user ownership, or semantic index.
+
+**Design (2026-07-16):** thin backend additions, sidebar-local UI.
+
+1. Backend — `memory.delete_session(id)` removes the session's conversations,
+   summary row, and sessions row in one commit (aiosqlite's implicit
+   transaction); `memory.search_sessions(q, limit=50)` LIKE-matches (escaped,
+   case-insensitive) over session titles **and** message content across the
+   whole table, newest first. Routes: `PATCH /sessions/{id}` renames (title
+   stripped, non-empty, capped at 100 chars; 404 unknown; `main` renameable),
+   `DELETE /sessions/{id}` deletes (400 for `main` — permanent; 404 unknown),
+   and `GET /sessions` gains an optional `q=` that switches to search. Tests
+   extend `test_sessions.py`, including "search finds a session outside the
+   Recent top-20".
+2. `lib/sessions.ts` — pure `groupSessions(sessions, now)` → Today / Previous
+   7 days / Older buckets by local calendar day (SQLite UTC timestamps parsed
+   with the existing `replace(" ","T")+"Z"` idiom), empty groups dropped;
+   vitest-tested.
+3. ToastProvider — optional action button (`toast(msg, kind, action?)`);
+   toasts with an action stay 6s instead of 4s. Used for delete undo.
+4. `useShellSurfaces(token, onSessionDeleted?)` — `handleRenameSession`
+   (optimistic list update + PATCH, error toast reverts via refresh) and
+   `handleDeleteSession` (optimistic removal + "Conversation deleted" undo
+   toast; the DELETE fires only after the 6s window, undo restores via
+   refresh; `onSessionDeleted` fires immediately so the chat page can leave a
+   just-deleted active thread — chat starts a new session, Settings clears the
+   `session` localStorage key). `searchSessions(q)` passthrough with token.
+5. Sidebar — search input above Recent (300ms debounce; non-empty query shows
+   flat server results, clearing restores the grouped list); grouped section
+   headers from `groupSessions`; per-row rename (pencil → inline input,
+   Enter/Escape) and delete (trash → small Overlay confirm dialog) controls,
+   hover/focus-revealed on desktop and always visible on mobile; no delete
+   control on `main`. Both pages (chat, Settings) wire the new props.
+
+Deliberately not included: folders/pinning, bulk actions, semantic search,
+soft-delete on the server. Gate: backend pytest, `tsc --noEmit`, vitest,
+production build, plus a live check of rename/delete/undo/search/grouping.
+
+### BF — Settings and onboarding simplification
+
+Make the 1,700-line settings surface easier to navigate: URL-backed tabs,
+settings search, a persistent unsaved-change bar, navigation protection for
+dirty edits, and one consistent restart-required summary. Reframe first-run as
+two required outcomes (secure the account, choose/test a brain) followed by an
+optional integration/component checklist; users can resume the checklist later
+in Settings. No integration behavior or config schema changes.
+
+### BG — Message-level controls — DONE (2026-07-16)
+
+Delivered as backend + frontend commits. Storage got explicit lineage first, as
+specced: `conversations.parent_id` (NULL = root) plus `sessions.active_leaf_id`,
+with a startup migration backfilling every pre-BG transcript into one linear
+chain (verified against a copy of the production DB — 192 rows, zero bad
+chains/leaves). History ordering is the parent chain from the active leaf,
+id-ascending; `save_message` chains onto the leaf and always advances it, so
+existing write paths (voice, Telegram, device, interrupted saves) needed no
+changes. New endpoints: `POST /chat/retry` (sibling regeneration via
+`agent.stream_retry`), `POST /chat/edit` (fork via `stream_chat(parent_id=…)`),
+`POST /chat/branch` (switch path, descending newest children), and
+`/chat/history` now carries `id` + `siblings`. The summarizer and sleep-memory
+deliberately stay on raw table order (documented in `docs/memory.md`). Frontend:
+Retry under replies, inline Edit on user messages (hidden on image turns — the
+image bytes aren't stored), ‹ n/m › branch controls, and interrupted replies
+render a `⚠ interrupted` badge with the marker stripped; server ids/siblings are
+annotated onto the streamed transcript non-destructively (`annotateFromServer`
+in `lib/messages.ts`, unit-tested) so tool badges and error bubbles survive.
+Gates: backend pytest 471, `tsc --noEmit`, vitest 54, production build, and a
+17-point live smoke on a temp localhost server with the real
+`ollama_chat/qwen3:8b` (chat → retry → branch back → edit, plus 404/400
+validation and the migration checks above).
+
+## Milestone BH (added 2026-07-17, user request) — DONE
+
+### BH — Workspace panels: terminal, browser, diff, and overflow menu (the Claude Code chrome) — DONE (2026-07-17)
+
+Give the app shell a top-right toolbar of workspace panels, modeled on the
+Claude Code desktop chrome:
+
+- **Terminal button** (`>_`) — opens a terminal drawer running through the
+  existing `run_shell` path, so every command inherits the current gating:
+  approval-gated on host mutation, and unavailable entirely from remote
+  origins (`_REMOTE_BLOCKED` — the panel simply doesn't render over the
+  tunnel or Telegram). Not a raw PTY to start: command in, output out,
+  scrollback, working directory shown. A real interactive PTY (streaming,
+  ctrl-c) is a stretch goal and needs its own security review.
+- **Browser button** — surfaces what the browser-automation tools are doing:
+  the current page URL/title plus the latest screenshot from the existing
+  browser session, updating as browser tools fire. Read-only view first;
+  interactive control is out of scope.
+- **Diff button** — shows what Jarvis changed on disk this session. Requires
+  capturing a before-snapshot in the `write_file` path (content is already
+  in hand at approval time) and rendering old→new per file; list of touched
+  files with expandable unified diffs.
+- **Three-dot overflow menu** — collects the header's secondary actions
+  (help/capabilities, activity, scheduled, settings shortcuts, sign out)
+  so the toolbar stays icon-only and calm.
+
+Panels are drawers using the existing `Overlay.tsx` primitive (focus trap,
+Esc precedence, body scroll lock). Each button shows a subtle activity dot
+when its panel has something new (a command ran, a page loaded, a file
+changed). Frontend-first milestone; the only backend additions are the
+write_file before-snapshot and a small endpoint/event per panel.
+
+**Delivered:** `backend/workspace.py` (APIRouter `/workspace/*` + the
+session-scoped edit ring buffer): `POST /shell` runs one user-typed command
+through `tools.computer.run_shell` (same timeout/minimal env), audit-logged
+as origin `terminal`, 403 when `came_via_tunnel`; `GET /browser` returns
+url/title/base64 screenshot from the live playwright page via
+`browser_state()` in `browser_automation.py` (never spawns a browser —
+`{active: false}` when idle); `GET /diffs` renders difflib unified diffs
+newest-first (`/dev/null` header marks created files, 20k-char payload cap).
+Capture hooks into `agent._run_tool`'s write_file branch: snapshot before,
+record only after a successful write — every path (chat, stream, approvals,
+autonomous tasks) funnels through it. State is deliberately process-local
+(`workspace.reset()` in lifespan, like `events.reset()`); the durable record
+stays the audit log. Frontend: `WorkspacePanels.tsx` renders the four-button
+toolbar top-right of `main` (terminal button omitted entirely under
+`remote_restrictions`), drawers styled after ActivityCenter; the terminal
+keeps focus on its command input (a TerminalDrawer effect runs after
+Overlay's generic initial-focus, which otherwise lands on ✕ and makes Enter
+close the drawer — found by live-driving it); the browser drawer polls every
+4s while open; dots key off tool names in the existing stream/`tools_used`
+events (`run_shell`/`browser_*`/`write_file`) and clear on open. Overflow
+menu reuses Overlay with a transparent backdrop: Capabilities, Activity,
+Scheduled, Settings, Sign out — all existing handlers. Gates: pytest 483
+(11 new in `test_workspace.py`), tsc, vitest 54, static build, plus a live
+smoke on localhost: terminal round-trip with cwd header, tunnel-header 403,
+browser/diff empty states, overflow → Activity drawer. Known follow-ups:
+populated-diff and live-browser visuals not yet exercised end-to-end in the
+UI (the local qwen model narrated its tool call as text instead of emitting
+one — HANDOFF.md's known flakiness; the capture path is pytest-covered), and
+background-task tool calls don't light dots (no client-side event stream for
+them yet).
+
+## Milestone BI (added 2026-07-17, user request) — DONE
+
+### BI — Real interactive terminal (PTY over WebSocket, the BH stretch goal) — DONE (2026-07-17)
+
+Upgrade BH's one-shot command runner into a fully working terminal: a real
+shell process on a PTY, streamed bidirectionally, so interactive programs,
+line editing, colors, ctrl-c, tab completion, and a persistent working
+directory all just work.
+
+- **Backend:** `WS /workspace/terminal` (JWT on the handshake like `/device`;
+  reject `came_via_tunnel` handshakes outright — the drawer already doesn't
+  render remotely, this enforces it). Spawn the user's real shell on a
+  pseudo-terminal: stdlib `pty` on POSIX, ConPTY via `pywinpty` on Windows
+  (new dep — add its `--collect-all` to the PyInstaller command per
+  docs/desktop.md). Frames: client→server `{input}` keystrokes and
+  `{resize, cols, rows}`; server→client raw output chunks. One session per
+  backend process, kept alive across drawer close/reopen (reattach shows
+  recent scrollback from a ring buffer); explicit kill button + idle timeout.
+- **Environment:** the full user environment, not `_minimal_env()` — this is
+  the user typing in their own shell on their own machine, not the agent
+  running a tool. That asymmetry is deliberate and must stay: `run_shell`
+  (the agent's tool and any BH-style fallback) keeps the trimmed env.
+- **Audit:** session-level, not per-command — log open/close (origin
+  `terminal`) with duration. Raw keystroke logging is off the table
+  (passwords get typed into terminals); note the deliberate trade vs BH's
+  per-command audit rows in docs/security.md.
+- **Frontend:** `xterm.js` + fit addon in the existing terminal drawer —
+  first heavyweight UI dep, scope-confined to the drawer (same deliberate
+  scope-break pattern as vitest in Milestone Q). Feed the socket, forward
+  resize on drawer/viewport changes, keep Overlay's Esc-to-close from
+  swallowing Esc typed into the terminal (xterm gets the keydown first;
+  only an unfocused Esc closes the drawer).
+- **Fallback:** if the PTY dep is unavailable (or the socket drops), the
+  drawer degrades to BH's one-shot POST /workspace/shell mode rather than
+  going dark.
+
+Security review is part of the milestone, not an afterthought: this hands a
+live shell to anyone holding a valid JWT on localhost — document why that's
+equivalent to the existing surface (an approved run_shell already executes
+arbitrary commands; localhost + JWT is the same trust boundary as the
+desktop app itself), confirm the tunnel/Telegram block on the handshake with
+a test, and add the kill-switch setting (`terminal_enabled`, default on,
+restart-required) for users who want the surface gone entirely.
+
+**Delivered:** `backend/terminal.py` owns one process-local terminal session
+with a 100k-character scrollback ring, 30-minute input/attach idle timeout,
+single-client reattachment, resize/input forwarding, explicit kill, and clean
+shutdown. POSIX uses stdlib `pty` with the user's real `$SHELL`, cwd, and full
+environment; Windows uses `pywinpty`/ConPTY (conditional dependency and
+`--collect-all winpty` in the installer). `WS /workspace/terminal` authenticates
+the query-param JWT, rejects tunnel handshakes before accept, and honors the
+restart-required `TERMINAL_ENABLED` kill switch. Audit rows contain only session
+open/close, duration, and close reason—never input. The xterm.js + fit-addon
+panel dynamically loads the heavyweight terminal code, forwards data and
+resize events, keeps focused Escape inside xterm, reconnects to persistent
+scrollback, offers Kill session, and drops into BH's one-shot command UI on
+component/socket/PTY failure with an explicit retry. A visual follow-up docks
+the terminal as a vertically resizable workspace band between chat and the
+composer (rather than covering either), adds full truecolor ANSI theming and
+polished session chrome. Security and packaging
+tradeoffs are documented in `docs/security.md` and `docs/desktop.md`. Gates:
+workspace/setup pytest 41, full pytest 487 plus the sandbox-blocked sysctl test
+passing separately (488 total), tsc/build, vitest 54, and a real macOS PTY smoke
+covering stream → detach → replay → kill.
+
+## Milestone BJ (added 2026-07-17, user request) — DONE
+
+### BJ — Workspace dock: browser view joins the terminal as tabbed side panels — DONE (2026-07-17)
+
+Fold the browser view into the terminal's docked side panel instead of an
+Overlay drawer, VS Code style: one full-height dock on the right edge of the
+chat column that pushes the chat over (never covers it), with a tab strip to
+switch between Terminal and Browser. Motivation: the drawer blocked the chat
+while open; the dock keeps both the conversation and the workspace panes
+interactive simultaneously.
+
+- **One dock, shared geometry** — a single drag-resizable width (persisted,
+  `jarvis.dockWidth`, migrating the BI `jarvis.terminalWidth` value) serves
+  both tabs; the resize handle, 320px floor, and 85vw mobile cap carry over.
+- **Terminal survives tab switches** — the terminal pane stays mounted (CSS
+  `hidden`) while the browser tab is showing, so switching never drops the
+  PTY socket or its xterm buffer; refits skip while the pane is zero-width
+  (fitting a `display:none` box would collapse the PTY to minimum cols), and
+  focus returns to the shell when its tab does.
+- **Per-pane status strips** — the dock header is tabs + close only; each
+  pane carries its own slim strip (terminal: connection dot, mode, Clear /
+  Kill; browser: activity dot, current URL, read-only label).
+- **Toolbar becomes toggles** — the top-right terminal and browser buttons
+  toggle their dock tab (active state mirrors the open tab, dots still clear
+  on open); the diff drawer and overflow menu stay Overlay drawers. Remote
+  origins get a browser-only dock — the terminal tab doesn't render, same
+  `_REMOTE_BLOCKED` mirror as before. UX deltas from the drawer: the browser
+  pane no longer closes on Esc (it's a persistent panel now, and Esc keeps
+  meaning stream-interrupt in chat), and it polls only while its tab is
+  actually visible.
+
+**Delivered:** frontend-only — `WorkspaceDock` + `TerminalPane` +
+`BrowserPane` replace `TerminalPanel` + the browser Overlay drawer in
+`WorkspacePanels.tsx`; `page.tsx` swaps `terminalOpen` for a `dockTab`
+(`"terminal" | "browser" | null`) with select/toggle handlers. No backend
+changes. Gates: tsc + static build, vitest 54, pytest 489 (unchanged
+backend), and a live localhost smoke: open terminal → run commands → switch
+to browser tab (empty state + poll) → switch back → same shell process,
+buffer, and focus; toolbar toggles and drag-resize verified in both tabs.
+
+## Milestone BK (added 2026-07-19, user request) — DONE
+
+### BK — Visual overhaul: depth, blue-black palette, accent conviction — DONE (2026-07-19)
+
+The user's verdict on the AX-era look: "cheapy and weak." Root causes: flat
+neutral-zinc surfaces with hairline borders, a colorless white primary button,
+and the cyan brand accent used only as trim. Visual-only redesign — no layout,
+route, or behavior changes:
+
+- **One blue-black surface family** (`globals.css` tokens): app bg `#07090e`
+  with fixed ambient radial glows (faint cyan bloom top-center, cool wash at
+  the edges), sidebar/surface/raised in the same hue ramp, slate-tinted
+  hairlines. Everything (chat, dock, login, settings via shared tokens) sits
+  in one atmosphere instead of gray boxes on black.
+- **Depth as a system**: `surface-card`/`surface-raised` get a 1px inner top
+  highlight + layered shadow + subtle vertical sheen; inputs are inset-dark
+  (`field-calm`); quiet thin scrollbars app-wide (the terminal's treatment,
+  generalized).
+- **Accent with conviction**: primary button and send button are lit cyan
+  gradients with glow; user messages are `bubble-user` (cyan-tinted panel,
+  asymmetric corner) replacing the flat white block; active nav/session rows
+  get a glowing cyan rail; unread badge is cyan.
+- **Typography**: hero heading in a white→slate gradient (`text-hero`),
+  Orbitron+HUD-mono login lockup, HUD-mono uppercase context chips.
+
+**Delivered:** `globals.css` (tokens + primitives), `page.tsx` (bubbles,
+composer, chips, send, welcome), `Sidebar.tsx` (shell gradient, nav rail,
+badges, cards), `login/page.tsx` (stage-light lockup). In-bubble edit
+controls restyled for the dark bubble. Gates: tsc + static build, vitest 61,
+pytest 490, live screenshots of chat/welcome/login at desktop width.
+
+## Milestone BL (added 2026-07-19, user request) — DONE
+
+### BL — VS Code-style workspace sectioning and layout customization — DONE (2026-07-19)
+
+The screen becomes composable sections the user arranges, VS Code style —
+[sidebar | editor + panel] over a full-width status bar:
+
+- **Sidebar**: drag-resizable width (190–400px, `jarvis.sidebarWidth`) and
+  collapsible to a 48px icon rail (`jarvis.sidebarCollapsed`) with all nav
+  actions, an activity dot, and the connection dot; Ctrl/Cmd+B toggles it
+  (guarded so inputs and the terminal — tmux prefix — never lose the chord).
+  Implemented inside `Sidebar.tsx`, so Settings gets it for free; mobile
+  keeps the drawer.
+- **Movable workspace dock**: the terminal/browser dock docks right (width
+  drag) or bottom (height drag, `jarvis.dockHeight`), toggled from a header
+  button and persisted (`jarvis.dockPosition`). Both modes keep the same
+  React tree position (the dock is always the second child of the workspace
+  column, which just flips flex direction), so moving the panel never
+  remounts the PTY — verified live: run a command, move the panel, same
+  shell and scrollback both ways.
+- **Status bar**: a 24px full-width strip (connection, voice state, model,
+  origin, approvals — the old composer context chips, relocated), so the
+  composer is just the input again.
+- **`lib/layoutPrefs.ts`**: the persistence/clamping helpers, unit-tested
+  (5 cases; parseFloat semantics so stored junk falls back instead of
+  clamping to min).
+
+**Delivered:** frontend-only. Gates: tsc + static build, vitest 66, pytest
+490, live browser verification of collapse/expand, both dock positions with
+a surviving PTY, and the status bar. Known cosmetic remainder: the top-bar
+buttons stay top-right in bottom-dock mode (dock toggle reachable there).
+
+## Milestone BM (added 2026-07-19, user request) — DONE
+
+### BM — Independent draggable/resizable terminal and browser panels — DONE (2026-07-19)
+
+BL's dock made terminal and browser tabs of one panel; the user wants them
+separate: both open at once, each draggable and resizable. Now each is its
+own panel with its own zone (right or bottom edge of the workspace area):
+
+- **Layout engine** (`lib/panelLayout.ts`, 8 vitest cases): pure geometry —
+  per-zone sizing (right zone full-height, bottom zone left of it, VS Code
+  style), two panels in one zone split it (right: stacked vertically,
+  bottom: side by side) with clamped split ratios, plus the drag-target hit
+  test (generous edge bands).
+- **No-remount invariant**: panels render as absolutely-positioned boxes at
+  stable tree positions (`PANEL_ORDER` map keyed by id) inside
+  `WorkspaceArea`, which wraps the chat column and pads it by the reserved
+  zone space. Re-docking, opening the other panel, or resizing is a style
+  change only — verified live: the same shell survived two drags and a
+  split resize (`pwd` still executed).
+- **Drag-to-dock**: grab a panel header (grip cursor; header buttons
+  excluded), edge bands highlight as drop targets, drop re-docks. A header
+  button toggles right/bottom as the accessible non-drag path.
+- **Resize**: zone edges drag (width for right, height for bottom); shared
+  zones get a split divider. Everything persists: per-panel zone
+  (`jarvis.panelZone.*`, seeded from BL's dock position), zone sizes
+  (`jarvis.dockWidth`/`dockHeight` carried forward), splits
+  (`jarvis.rightSplit`/`bottomSplit`).
+- `page.tsx`: `dockTab` becomes `openPanels` (independent toggles, dots
+  unchanged); toolbar buttons reflect per-panel open state.
+
+**Delivered:** frontend-only. Gates: tsc + static build, vitest 74, pytest
+490, live verification of both-open stacking, both drags, both split
+dividers, and shell survival throughout.
+
+## Milestone BN (added 2026-07-19, user request) — DONE
+
+### BN — The browser panel becomes a usable browser (shared with the agent) — DONE (2026-07-19)
+
+The panel was a read-only screenshot of the agent's Playwright session; now
+the user can drive it like a normal browser — same page, same session, so
+human and agent hand the browser back and forth:
+
+- **Backend** — `POST /workspace/browser/action` (`workspace.py`):
+  navigate / click(x,y) / type / press / scroll / back / reload against the
+  same `_page_instance` the `browser_*` tools use; every response returns
+  `{result, state}` so the panel repaints immediately. Terminal doctrine
+  applies: the user acting IS the approval, tunnel origins 403, navigations
+  land in the audit log (`browser_user`), keystrokes deliberately don't
+  (sensitive + flood). Special keys are allowlisted; navigate from the URL
+  bar may start the session; schemeless URLs get https://.
+- **Thread-affinity fix (pre-existing latent bug)** — Playwright's sync API
+  is greenlet-bound to its starting thread, but `asyncio.to_thread` rotates
+  pool threads; under the live server the second call died with "Cannot
+  switch to a different thread". All browser calls (the agent tools too)
+  now run on one dedicated single-thread executor.
+- **Frontend** (`BrowserPane`) — URL bar (mirrors the live page unless
+  focused), back/reload, busy/active dot; clicks on the screenshot scale
+  display→page coordinates; typing and allowlisted keys forward while the
+  view is focused; wheel deltas batch (120ms) into scroll actions; poll
+  tightened to 3s with immediate repaint after each action.
+
+**Delivered.** Gates: pytest 494 (4 new: dispatch, tunnel 403, unknown-kind
+400, sync guards), vitest 74, tsc/build, and a live end-to-end drive:
+URL-bar navigate to example.com (session started from the panel),
+click-through on a link (→ iana.org), Back (→ example.com), with the real
+Chromium window following along.
+
+## Milestone BO (added 2026-08-09, user request) — DONE
+
+### BO — Zero-LLM quick commands + custom voice phrases — DONE (2026-08-09)
+
+The user wants "Alexa-style" instant actions — no model round-trip, no
+tool-selection guesswork, works identically typed or spoken. `backend/quick_commands.py`
+pattern-matches the raw message text and calls the underlying tool function
+directly, hooked into `agent.stream_chat()` right after the user message is
+saved but before any LLM call — the single choke point chat, `/chat/stream`,
+satellite devices, and the native voice loop all already funnel through, so
+one matcher covers typed and spoken input for free.
+
+- **Built-in patterns**: timers (`/timer 5`, "set a timer for 5 minutes",
+  "set a 20 minute timer for the oven", list/cancel) and lights/switches
+  (`/lights off`, "turn off the lights", "turn on the kitchen lights", "turn
+  the living room lights off"). Only tools already ungated and not
+  remote-blocked in `tool_registry.py` are eligible — this bypasses the
+  approval state machine and taint gate entirely, so scope is enforced by a
+  registry-safety test (`test_quick_commands.py`), not a runtime check.
+- **`tools/homeassistant.py` gained `find_and_control(name, action)`** —
+  fuzzy name/entity_id substring match over light/switch entities, controlling
+  every match. Kept separate from the model's own `list_devices` →
+  `control_device(entity_id, ...)` path, which already has an exact id.
+- **Custom phrases** (`memory.custom_phrases` table + `backend/phrases_api.py`):
+  Settings-managed exact-trigger phrases ("daddy's home" → on, filtered to
+  "govee") for things that will never be a generic pattern worth hardcoding.
+  Matched first, before the built-in patterns. Created/deleted via
+  `/phrases` (auth'd); the model never authors one — the whole point is a
+  trigger that never reaches the LLM. Settings → Automation gained a "Custom
+  phrases" panel (add/list/delete) next to Webhooks.
+- A match saves the assistant reply to history and logs the audit entry the
+  same as a normal tool call (`tools_used`/`tool_details` populated), so the
+  HUD's per-message tool badge and the security log both show it happened.
+
+**Delivered.** Gates: pytest 528 (32 new: quick_commands matching + registry-
+safety invariant, custom-phrase CRUD + API round-trip), vitest 74, tsc/build.
+Live HA verification (turning off a physical device) deferred until an HA
+instance exists, same as Milestone H.
 
 ## What NOT to do
 

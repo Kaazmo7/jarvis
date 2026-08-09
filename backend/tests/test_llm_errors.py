@@ -110,6 +110,22 @@ def test_cloud_connection_error(use_settings):
     assert "internet" in msg
 
 
+def test_nvidia_missing_key(use_settings):
+    use_settings(llm_provider="nvidia", nvidia_api_key="")
+    e = litellm.AuthenticationError("no api key", llm_provider="nvidia", model="nvidia_nim/m")
+    msg = llm.friendly_error(e)
+    assert "No NVIDIA NIM API key" in msg
+    assert "Settings" in msg
+
+
+def test_groq_missing_key(use_settings):
+    use_settings(llm_provider="groq", groq_api_key="")
+    e = litellm.AuthenticationError("no api key", llm_provider="groq", model="groq/m")
+    msg = llm.friendly_error(e)
+    assert "No Groq API key" in msg
+    assert "Settings" in msg
+
+
 # --- Pass-through ---------------------------------------------------------------
 
 

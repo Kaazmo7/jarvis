@@ -3,14 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, cancelReminder, ChatResponse, DeviceMessage, deleteSchedule, dismissActivity, getActivity, getChatHistory, getHealth, getScheduled, getSessions, getSetupStatus, getSkills, HealthInfo, JarvisEvent, readAllActivity, SetupStatus, SkillInfo, streamMessage, sendMessageWithImage, synthesizeSpeech, transcribeAudio, updateSchedule, type ActivityResponse, type ScheduledResponse, type SessionInfo } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
+import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
+import { type PanelId } from "@/lib/panelLayout";
+import { annotateFromServer, hasImageMarker, parseInterrupted, siblingNav } from "@/lib/messages";
+import { firstImage, shouldSubmitComposer } from "@/lib/composer";
 import { completeCommand, filterCommands, helpText, matchBuiltin, mergeCommands, slashQuery } from "@/lib/slashCommands";
 import JarvisOrb from "@/app/components/JarvisOrb";
 import Sidebar from "@/app/components/Sidebar";
+import MessageContent, { CopyButton } from "@/app/components/MessageContent";
 import ActivityCenter from "@/app/components/ActivityCenter";
+import WorkspacePanels, { WorkspaceArea, type WorkspaceDots } from "@/app/components/WorkspacePanels";
 import ScheduledCenter from "@/app/components/ScheduledCenter";
+import HelpModal from "@/app/components/HelpModal";
+import { useShellSurfaces } from "@/app/components/useShellSurfaces";
 import { useToast } from "@/app/components/ToastProvider";
 
 const DEVICE_RECONNECT_MS = 5000;
@@ -32,19 +40,39 @@ const SUGGESTIONS = [
   "Search the web for today's news",
 ];
 
-// The "?" help panel — capabilities by category with tap-to-try examples.
-// `configured` (when present) marks categories that need an integration set up
-// first, so a newcomer isn't sent into a "Spotify is not configured" dead end.
-const HELP_CATEGORIES: { title: string; examples: string[]; configured?: (s: SetupStatus) => boolean }[] = [
-  { title: "Reminders & timers", examples: ["Remind me to call Mom at 6pm", "Set a 10 minute timer"] },
-  { title: "Tasks & notes", examples: ["Add 'pay rent' to my tasks", "Take a note about the weekend plan"] },
-  { title: "Calendar", examples: ["What's on my calendar today?", "Schedule lunch Friday at noon"], configured: (s) => s.calendar.configured },
-  { title: "Email", examples: ["Summarize my unread emails", "Draft a reply to the last email"], configured: (s) => s.email.configured },
-  { title: "Web & weather", examples: ["What's the weather this weekend?", "Search the web for the news"] },
-  { title: "Music", examples: ["Play some jazz", "Pause the music"], configured: (s) => s.spotify.connected },
-];
+// Milestone BG — id/siblings arrive from server history (annotateFromServer
+// pairs them onto streamed bubbles after a turn settles) and unlock the
+// retry/edit/branch controls; interrupted marks a reply the user stopped.
+type Message = {
+  role: "user" | "jarvis";
+  text: string;
+  time: number;
+  tools?: string[];
+  // Streamed turns carry per-call action summaries (e.g. "Write to file: …")
+  // keyed by position, matching tools; history reloads only have the names.
+  toolDetails?: (string | undefined)[];
+  imageUrl?: string;
+  id?: number;
+  siblings?: number[];
+  interrupted?: boolean;
+};
 
-type Message = { role: "user" | "jarvis"; text: string; time: number; tools?: string[]; imageUrl?: string };
+function toMessage(m: HistoryMessage): Message {
+  const { text, interrupted } = parseInterrupted(m.content);
+  return {
+    role: m.role === "user" ? "user" : "jarvis",
+    text,
+    // SQLite CURRENT_TIMESTAMP is UTC without a zone suffix.
+    time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
+    id: m.id,
+    siblings: m.siblings,
+    interrupted: interrupted || undefined,
+    // Optional-chained: a pre-tool-call-visibility backend (older running
+    // instance) omits tools_used entirely — same version-skew hazard as
+    // SetupStatus, so this must degrade instead of crashing on m.tools_used.length.
+    tools: m.tools_used?.length ? m.tools_used : undefined,
+  };
+}
 // via: which channel the approval arrived on, and therefore where the answer
 // goes — "device" answers over the /device socket, "http" via POST /chat/approve.
 type PendingApproval = { id: string; description: string; via: "http" | "device" };
@@ -119,6 +147,112 @@ function ImageIcon() {
   );
 }
 
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      className={`h-3 w-3 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+      aria-hidden="true"
+    >
+      <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function WrenchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3 w-3 shrink-0" aria-hidden="true">
+      <path
+        d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17a2.1 2.1 0 0 0 3 3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4 2.6-2.6z"
+        strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+// Tool-call trace attached to a reply: collapsed to a count chip by default,
+// expanding inline (above the bubble, pushing content down — not a popover)
+// into a numbered per-call list. Each row shows the call's one-line action
+// summary (first line of its _rich_detail); clicking a row opens the full
+// detail in a scrollable monospace panel. Grows live during streaming
+// (runTurn updates msg.tools on every "tool" event) and survives reload via
+// the server's persisted tools_used column. details is index-aligned with
+// tools and only populated for the live session — a reloaded history entry
+// only has names.
+function ToolCallsBadge({ tools, details }: { tools: string[]; details?: (string | undefined)[] }) {
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const toggleExpanded = (j: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(j)) next.delete(j); else next.add(j);
+      return next;
+    });
+  return (
+    // w-[32rem] only matters while open: it widens the message column up to
+    // its own max-width cap; max-w-full then clamps the panel back to the
+    // resolved column width so nothing overflows on narrow screens.
+    <div className={`mb-1 ${open ? "w-[32rem] max-w-full" : ""}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className={`flex items-center gap-1.5 rounded-md border px-2 py-1 font-hudmono text-[10px] uppercase tracking-wider transition-colors ${
+          open
+            ? "border-cyan-800/60 bg-zinc-900 text-cyan-400"
+            : "border-line bg-zinc-900 text-zinc-500 hover:border-cyan-800/60 hover:text-cyan-400"
+        }`}
+      >
+        <WrenchIcon />
+        {tools.length} tool call{tools.length === 1 ? "" : "s"}
+        <ChevronIcon open={open} />
+      </button>
+      {open && (
+        <div className="mt-1 overflow-hidden rounded-lg border border-line bg-surface">
+          {tools.map((tool, j) => {
+            const detail = details?.[j];
+            // First line of the rich detail = the backend's one-line action
+            // description — the row's primary text (Claude Code-style; the
+            // tool name demotes to a tag). Below it in the payload: the exact
+            // call signature, then any content body. History reloads have no
+            // detail, so the name is the fallback primary.
+            const summary = detail?.split("\n", 1)[0];
+            const isOpen = expanded.has(j);
+            return (
+              <div key={j} className={j > 0 ? "border-t border-line/60" : ""}>
+                <button
+                  type="button"
+                  onClick={() => detail && toggleExpanded(j)}
+                  disabled={!detail}
+                  aria-expanded={detail ? isOpen : undefined}
+                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left font-hudmono text-[11px] transition-colors enabled:hover:bg-zinc-900/60 disabled:cursor-default"
+                >
+                  <span className="shrink-0 text-[10px] text-cyan-600/80">
+                    {String(j + 1).padStart(2, "0")}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-300">{summary ?? tool}</span>
+                  {summary && (
+                    <span className="shrink-0 rounded bg-zinc-900 px-1 py-px text-[9px] uppercase tracking-wider text-zinc-600">
+                      {tool}
+                    </span>
+                  )}
+                  <span className="shrink-0 text-emerald-500">✓</span>
+                  {detail && <span className="text-zinc-600"><ChevronIcon open={isOpen} /></span>}
+                </button>
+                {isOpen && detail && (
+                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words border-t border-line/60 bg-black/40 px-3 py-2 font-hudmono text-[11px] leading-relaxed text-zinc-400">
+                    {detail}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ChatPage() {
   const { toast } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -132,26 +266,56 @@ export default function ChatPage() {
   const [sessionId, setSessionId] = useState<string | null>(() =>
     typeof window === "undefined" ? null : localStorage.getItem("session")
   );
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [recording, setRecording] = useState(false);
   const [alwaysListening, setAlwaysListening] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [attachedImage, setAttachedImage] = useState<File | null>(null);
+  const [composerDragActive, setComposerDragActive] = useState(false);
   const [orbAnalyser, setOrbAnalyser] = useState<AnalyserNode | null>(null);
   // Milestone Y — active countdown timers (from timer_set/timer_done/timer_cancelled events)
   const [timers, setTimers] = useState<{ id: number; label: string; endsAt: string }[]>([]);
-  const [, setTimerTick] = useState(0); // re-render each second while timers run
   // Milestone AQ — "update available" banner, fed by /health's update object
   const [update, setUpdate] = useState<HealthInfo["update"] | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [activityState, setActivityState] = useState<ActivityResponse>({ items: [], running_tasks: [], unread_count: 0 });
-  const [scheduledOpen, setScheduledOpen] = useState(false);
-  const [scheduledState, setScheduledState] = useState<ScheduledResponse>({ reminders: [], schedules: [], timers: [] });
-  const [activeTool, setActiveTool] = useState<string | null>(null);
+  // Milestone BE — deleting the active thread leaves it for a fresh session
+  // right away; if the delete is undone the conversation is still in Recent.
+  const handleSessionDeleted = useCallback((id: string) => {
+    if (id !== sessionId) return;
+    turnSeqRef.current += 1;
+    setSessionId(crypto.randomUUID());
+    setMessages([]);
+  }, [sessionId]);
+  // Milestone BD — sidebar status surfaces (sessions/activity/scheduled) and
+  // their drawers live in the shared shell hook so Settings renders them too.
+  const {
+    sessions, refreshSessions,
+    handleRenameSession, handleDeleteSession, handleSearchSessions,
+    activityOpen, activityState, setActivityState, openActivity, closeActivity, refreshActivity, handleDismissActivity,
+    scheduledOpen, scheduledState, openScheduled, closeScheduled, refreshScheduled,
+    handleCancelReminder, handleToggleSchedule, handleDeleteSchedule, enableNotifications,
+  } = useShellSurfaces(token, handleSessionDeleted);
+  const [activeTool, setActiveTool] = useState<{ name: string; detail?: string } | null>(null);
+  // Milestone BH — workspace-panel activity dots, set when matching tools run
+  // and cleared when the panel opens.
+  const [wsDots, setWsDots] = useState<WorkspaceDots>({ terminal: false, browser: false, diff: false });
+  // Milestone BM — terminal and browser are independent panels; each can be
+  // open in its own zone (right or bottom edge, owned by WorkspaceArea).
+  const [openPanels, setOpenPanels] = useState<Record<PanelId, boolean>>({ terminal: false, browser: false });
+  const togglePanel = (id: PanelId) => {
+    setWsDots((d) => ({ ...d, [id]: false }));
+    setOpenPanels((current) => ({ ...current, [id]: !current[id] }));
+  };
+  const closePanel = (id: PanelId) => setOpenPanels((current) => ({ ...current, [id]: false }));
+  const flagWorkspaceTool = (name: string) =>
+    setWsDots((d) => {
+      if (name === "run_shell") return { ...d, terminal: true };
+      if (name.startsWith("browser_")) return { ...d, browser: true };
+      if (name === "write_file") return { ...d, diff: true };
+      return d;
+    });
   const [turnStopped, setTurnStopped] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   // Setup status — drives the no-brain banner, voice guards, and help-panel
@@ -163,18 +327,18 @@ export default function ChatPage() {
   // Milestone AU — aborts the in-flight stream (the stop button). Only set for
   // streaming text turns; image sends aren't stoppable.
   const abortRef = useRef<AbortController | null>(null);
+  // Milestone BG — bumped whenever the transcript changes hands (new turn,
+  // session switch, branch switch); an in-flight history sync from an older
+  // sequence throws its result away instead of annotating the wrong transcript.
+  const turnSeqRef = useRef(0);
+  // Milestone BG — inline edit-and-resend state for one user message.
+  const [editing, setEditing] = useState<{ index: number; id: number; text: string } | null>(null);
   // Milestone AW — slash commands: skills for the popup (fetched on first "/"),
   // the highlighted row, and whether Esc dismissed the menu for this input.
   const [slashSkills, setSlashSkills] = useState<SkillInfo[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const slashFetchedRef = useRef(false);
-
-  useEffect(() => {
-    if (timers.length === 0) return;
-    const interval = setInterval(() => setTimerTick((t) => t + 1), 1000);
-    return () => clearInterval(interval);
-  }, [timers.length]);
 
   const attachedImagePreviewUrl = useMemo(
     () => (attachedImage ? URL.createObjectURL(attachedImage) : null),
@@ -187,11 +351,12 @@ export default function ChatPage() {
   }, [attachedImagePreviewUrl]);
 
   const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerDragDepthRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const deviceWsRef = useRef<WebSocket | null>(null);
+  const deviceRef = useRef<DeviceSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   // Ref mirror of alwaysListening — the device socket effect runs once per
@@ -200,49 +365,14 @@ export default function ChatPage() {
   const connectedOnceRef = useRef(false);
   const router = useRouter();
 
-  const refreshActivity = useCallback(async () => {
-    if (!token) return;
-    try { setActivityState(await getActivity(token)); }
-    catch { toast("Failed to refresh activity", "error"); }
-  }, [token, toast]);
-
-  const closeActivity = useCallback(() => setActivityOpen(false), []);
-  const openActivity = useCallback(async () => {
-    setActivityOpen(true);
-    if (!token) return;
-    try {
-      const latest = await getActivity(token);
-      setActivityState(latest);
-      await readAllActivity(token);
-      setActivityState((state) => ({
-        ...state, unread_count: 0,
-        items: state.items.map((item) => ({ ...item, read_at: item.read_at ?? new Date().toISOString() })),
-      }));
-    } catch { toast("Failed to open activity", "error"); }
-  }, [token, toast]);
-
-  const handleDismissActivity = useCallback(async (id: number) => {
-    if (!token) return;
-    try {
-      await dismissActivity(id, token);
-      setActivityState((state) => ({ ...state, items: state.items.filter((item) => item.id !== id) }));
-    } catch { toast("Failed to dismiss activity", "error"); }
-  }, [token, toast]);
-
-  const refreshScheduled = useCallback(async () => {
-    if (!token) return;
-    try { setScheduledState(await getScheduled(token)); }
-    catch { toast("Failed to refresh scheduled", "error"); }
-  }, [token, toast]);
-
-  // Milestone BA — the sidebar Recent list. Refreshed after each completed
-  // turn (a first exchange may have just auto-titled the session) — silent on
-  // failure, it's a nicety not a signal.
-  const refreshSessions = useCallback(async () => {
-    if (!token) return;
-    try { setSessions(await getSessions(token)); }
-    catch { /* list keeps its last state */ }
-  }, [token]);
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    const height = Math.min(textarea.scrollHeight, 144);
+    textarea.style.height = `${height}px`;
+    textarea.style.overflowY = textarea.scrollHeight > 144 ? "auto" : "hidden";
+  }, [input]);
 
   useEffect(() => {
     if (sessionId) localStorage.setItem("session", sessionId);
@@ -253,14 +383,12 @@ export default function ChatPage() {
   // thread it started on.
   const switchSession = useCallback(async (id: string) => {
     if (!token || loading) return;
+    turnSeqRef.current += 1;
+    setEditing(null);
     setSessionId(id);
     try {
       const hist = await getChatHistory(token, 50, id);
-      setMessages(hist.map((m) => ({
-        role: m.role === "user" ? "user" : "jarvis",
-        text: m.content,
-        time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
-      })));
+      setMessages(hist.map(toMessage));
     } catch { toast("Failed to load conversation", "error"); }
   }, [token, loading, toast]);
 
@@ -268,49 +396,11 @@ export default function ChatPage() {
   // materializes server-side on the first message, so abandoning it is free.
   const newChat = useCallback(() => {
     if (loading) return;
+    turnSeqRef.current += 1;
+    setEditing(null);
     setSessionId(crypto.randomUUID());
     setMessages([]);
   }, [loading]);
-
-  const closeScheduled = useCallback(() => setScheduledOpen(false), []);
-  const openScheduled = useCallback(async () => {
-    setScheduledOpen(true);
-    await refreshScheduled();
-  }, [refreshScheduled]);
-
-  const handleCancelReminder = useCallback(async (id: number) => {
-    if (!token) return;
-    try {
-      await cancelReminder(id, token);
-      setScheduledState((state) => ({ ...state, reminders: state.reminders.filter((r) => r.id !== id) }));
-      toast("Reminder cancelled", "success");
-    } catch { toast("Failed to cancel reminder", "error"); }
-  }, [token, toast]);
-
-  const handleToggleSchedule = useCallback(async (id: number, enabled: boolean) => {
-    if (!token) return;
-    try {
-      await updateSchedule(id, enabled, token);
-      setScheduledState((state) => ({ ...state, schedules: state.schedules.map((s) => s.id === id ? { ...s, enabled } : s) }));
-    } catch { toast("Failed to update schedule", "error"); }
-  }, [token, toast]);
-
-  const handleDeleteSchedule = useCallback(async (id: number) => {
-    if (!token) return;
-    try {
-      await deleteSchedule(id, token);
-      setScheduledState((state) => ({ ...state, schedules: state.schedules.filter((s) => s.id !== id) }));
-      toast("Recurring task deleted", "success");
-    } catch { toast("Failed to delete schedule", "error"); }
-  }, [token, toast]);
-
-  const enableNotifications = useCallback(async () => {
-    if (typeof Notification === "undefined") { toast("Desktop notifications are not supported here", "error"); return; }
-    try {
-      const permission = await Notification.requestPermission();
-      toast(permission === "granted" ? "Desktop notifications enabled" : "Desktop notifications were not enabled", permission === "granted" ? "success" : "info");
-    } catch { toast("Could not enable desktop notifications", "error"); }
-  }, [toast]);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -328,13 +418,6 @@ export default function ChatPage() {
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
 
-  useEffect(() => {
-    if (!token) return;
-    getActivity(token).then(setActivityState).catch(() => toast("Failed to refresh activity", "error"));
-    getScheduled(token).then(setScheduledState).catch(() => {});
-    void refreshSessions();
-  }, [token, toast, refreshSessions]);
-
   // Hydrate the transcript from server-side history so navigating to Settings
   // (or a refresh) doesn't blank the chat. Ref-guarded against StrictMode's
   // double effect run; prepended so anything that already arrived stays.
@@ -344,12 +427,7 @@ export default function ChatPage() {
     historyLoadedRef.current = true;
     getChatHistory(token, 50, sessionId)
       .then((hist) => {
-        const restored: Message[] = hist.map((m) => ({
-          role: m.role === "user" ? "user" : "jarvis",
-          text: m.content,
-          // SQLite CURRENT_TIMESTAMP is UTC without a zone suffix.
-          time: Date.parse(m.created_at.replace(" ", "T") + "Z"),
-        }));
+        const restored: Message[] = hist.map(toMessage);
         if (restored.length > 0) setMessages((prev) => [...restored, ...prev]);
       })
       .catch(() => {});
@@ -427,7 +505,7 @@ export default function ChatPage() {
     // The queue machine (lib/speakQueue.ts, unit-tested) owns ordering and
     // playback_done timing; this wiring supplies the socket and audio callbacks.
     const speakQueue = new SpeakQueue(
-      () => deviceWsRef.current?.send(JSON.stringify({ type: "playback_done" })),
+      () => deviceRef.current?.send(JSON.stringify({ type: "playback_done" })),
       (blob, onEnded) => {
         let audioEl: HTMLAudioElement | null = null;
         playWavBlob(blob, onEnded, (a) => (audioEl = a));
@@ -445,91 +523,64 @@ export default function ChatPage() {
       },
     );
 
-    function handleDeviceMessage(msg: DeviceMessage) {
-      if (
-        msg.type === "reminder" || msg.type === "briefing" || msg.type === "task_result" ||
-        msg.type === "timer_set" || msg.type === "timer_done" || msg.type === "timer_cancelled" ||
-        msg.type === "activity_created" || msg.type === "task_started"
-      ) {
-        handleEvent(msg);
-      } else if (msg.type === "state") {
+    // Socket lifecycle (hello, dispatch, reconnect) lives in
+    // lib/deviceSocket.ts, unit-tested; this wiring is React state only.
+    const device = startDeviceSocket({
+      url: `${apiBase().replace(/^http/, "ws")}/device?token=${token}`,
+      capabilities: ["mic", "speaker", "display"],
+      reconnectMs: DEVICE_RECONNECT_MS,
+      handlers: {
+        onOpen: () => {
+          setConnected(true);
+          void refreshActivity();
+          void refreshScheduled();
+          if (connectedOnceRef.current) toast("Connection restored", "success");
+          connectedOnceRef.current = true;
+        },
+        onClose: () => {
+          setConnected(false);
+          speakQueue.reset();
+        },
+        onEvent: handleEvent,
         // The server sends state transitions whenever a mic is declared —
         // only reflect them in the HUD while the mic toggle is actually on.
-        if (alwaysListeningRef.current) setVoiceState(msg.value);
-      } else if (msg.type === "display") {
+        onState: (value) => {
+          if (alwaysListeningRef.current) setVoiceState(value);
+        },
         // Server-side voice loop: the backend pushes both sides of the exchange.
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: msg.role === "user" ? "user" : "jarvis",
-            text: msg.text,
-            time: Date.now(),
-            tools: msg.tools_used,
-            imageUrl: msg.images?.length ? `data:image/png;base64,${msg.images[0]}` : undefined,
-          },
-        ]);
-      } else if (msg.type === "speak") {
-        const bytes = Uint8Array.from(atob(msg.audio_b64), (c) => c.charCodeAt(0));
-        speakQueue.push(new Blob([bytes], { type: "audio/wav" }));
-      } else if (msg.type === "speak_done") {
-        speakQueue.markDone();
-      } else if (msg.type === "stop_playback") {
-        speakQueue.stopPlayback();
-      } else if (msg.type === "approval") {
-        setPendingApproval({ id: msg.id, description: msg.description, via: "device" });
-      } else if (msg.type === "error") {
-        toast(msg.message, "error");
-        setMessages((prev) => [...prev, { role: "jarvis", text: msg.message, time: Date.now() }]);
-      }
-    }
-
-    let ws: WebSocket | null = null;
-    let retryTimer: number | null = null;
-    let stopped = false;
-
-    function connect() {
-      ws = new WebSocket(`${apiBase().replace(/^http/, "ws")}/device?token=${token}`);
-      // Capabilities are declared once up front — the always-listen toggle
-      // just starts/stops streaming mic frames into this same socket.
-      ws.onopen = () => {
-        setConnected(true);
-        void refreshActivity();
-        void refreshScheduled();
-        if (connectedOnceRef.current) toast("Connection restored", "success");
-        connectedOnceRef.current = true;
-        ws?.send(JSON.stringify({ type: "hello", capabilities: ["mic", "speaker", "display"] }));
-      };
-      ws.onmessage = (e) => {
-        try {
-          handleDeviceMessage(JSON.parse(e.data) as DeviceMessage);
-        } catch {
-          // malformed message — skip
-        }
-      };
-      // Reconnect on any drop (backend restart, network blip) — undelivered
-      // events sit in the DB and are flushed on the next connect. The speak
-      // queue resets so a stale reply's speak_done can't send a spurious
-      // playback_done to the next connection.
-      ws.onclose = () => {
-        setConnected(false);
-        deviceWsRef.current = null;
-        speakQueue.reset();
-        if (!stopped) retryTimer = window.setTimeout(connect, DEVICE_RECONNECT_MS);
-      };
-      deviceWsRef.current = ws;
-    }
-    connect();
+        onDisplay: (msg) => {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: msg.role === "user" ? "user" : "jarvis",
+              text: msg.text,
+              time: Date.now(),
+              tools: msg.tools_used,
+              imageUrl: msg.images?.length ? `data:image/png;base64,${msg.images[0]}` : undefined,
+            },
+          ]);
+        },
+        onSpeak: (audio) => speakQueue.push(audio),
+        onSpeakDone: () => speakQueue.markDone(),
+        onStopPlayback: () => speakQueue.stopPlayback(),
+        onApproval: (id, description) => setPendingApproval({ id, description, via: "device" }),
+        onError: (message) => {
+          toast(message, "error");
+          setMessages((prev) => [...prev, { role: "jarvis", text: message, time: Date.now() }]);
+        },
+      },
+    });
+    deviceRef.current = device;
 
     return () => {
-      stopped = true;
-      if (retryTimer !== null) clearTimeout(retryTimer);
-      deviceWsRef.current = null;
-      ws?.close();
+      deviceRef.current = null;
+      device.stop();
     };
-  }, [token, refreshActivity, refreshScheduled, toast]);
+  }, [token, refreshActivity, refreshScheduled, setActivityState, toast]);
 
   function handleChatResponse(res: ChatResponse) {
     setSessionId(res.session_id);
+    res.tools_used?.forEach(flagWorkspaceTool);
     if (res.approval_id) {
       setPendingApproval({ id: res.approval_id, description: res.approval_description ?? "", via: "http" });
     } else {
@@ -540,31 +591,56 @@ export default function ChatPage() {
           text: res.response,
           time: Date.now(),
           tools: res.tools_used,
+          toolDetails: res.tool_details,
           imageUrl: res.images?.length ? `data:image/png;base64,${res.images[0]}` : undefined,
         },
       ]);
       void refreshSessions();
+      void syncTranscript();
     }
   }
 
-  async function sendUserMessage(text: string, autoSpeak = false) {
+  // Milestone BG — after a turn settles, pull server history and annotate the
+  // on-screen transcript with ids/siblings (never replacing it — screenshots
+  // and error bubbles are client-only). The seq guard drops the result if the
+  // transcript changed hands while the fetch was in flight.
+  async function syncTranscript(delayMs = 0) {
     if (!token) return;
+    const seq = turnSeqRef.current;
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      const hist = await getChatHistory(token, 50, sessionId);
+      if (seq !== turnSeqRef.current) return;
+      const server = hist.map(toMessage);
+      setMessages((prev) => annotateFromServer(prev, server));
+    } catch {
+      // annotation is best-effort — the next settled turn tries again
+    }
+  }
+
+  // Shared turn driver (Milestone BG): normal sends, retries, and edits differ
+  // only in which stream they open and how the transcript is prepared.
+  async function runTurn(
+    makeStream: (signal: AbortSignal) => AsyncGenerator<StreamEvent>,
+    optimistic: (prev: Message[]) => Message[],
+    autoSpeak = false,
+  ) {
+    if (!token) return;
+    turnSeqRef.current += 1;
+    setEditing(null);
     const ac = new AbortController();
     abortRef.current = ac;
     setTurnStopped(false);
     setActiveTool(null);
-    setMessages((prev) => [
-      ...prev,
-      { role: "user", text, time: Date.now() },
-      { role: "jarvis", text: "", time: Date.now() },
-    ]);
+    setMessages(optimistic);
     setLoading(true);
 
     try {
       let fullText = "";
       let toolsUsed: string[] = [];
+      let toolDetails: (string | undefined)[] = [];
 
-      for await (const event of streamMessage(text, sessionId, token, ac.signal)) {
+      for await (const event of makeStream(ac.signal)) {
         if (event.type === "token") {
           fullText += event.text;
           setMessages((prev) => {
@@ -573,10 +649,19 @@ export default function ChatPage() {
             return next;
           });
         } else if (event.type === "tool_start") {
-          setActiveTool(event.name);
+          setActiveTool({ name: event.name, detail: event.detail });
         } else if (event.type === "tool") {
-          setActiveTool((current) => current === event.name ? null : current);
+          setActiveTool((current) => current?.name === event.name ? null : current);
+          flagWorkspaceTool(event.name);
           toolsUsed = [...toolsUsed, event.name];
+          toolDetails = [...toolDetails, event.detail];
+          // Grow the message's tool-call dropdown live, call by call, rather
+          // than waiting for "done" — matches the running status pill above it.
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { ...next[next.length - 1], tools: toolsUsed, toolDetails };
+            return next;
+          });
         } else if (event.type === "approval") {
           setActiveTool(null);
           setMessages((prev) => prev.slice(0, -1));
@@ -590,6 +675,7 @@ export default function ChatPage() {
             next[next.length - 1] = {
               ...next[next.length - 1],
               tools: event.tools_used,
+              toolDetails,
               imageUrl: doneImages?.length ? `data:image/png;base64,${doneImages[0]}` : undefined,
             };
             return next;
@@ -621,6 +707,14 @@ export default function ChatPage() {
           next[next.length - 1] = { ...next[next.length - 1], text: CONN_ERROR };
           return next;
         });
+      } else {
+        // Flag it locally right away — the badge shouldn't wait for the sync.
+        setMessages((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (last?.role === "jarvis" && last.text) next[next.length - 1] = { ...last, interrupted: true };
+          return next;
+        });
       }
     } finally {
       abortRef.current = null;
@@ -628,6 +722,63 @@ export default function ChatPage() {
       setLoading(false);
       inputRef.current?.focus();
       void refreshSessions();
+      // The interrupted save is a detached server-side task — give it a beat.
+      void syncTranscript(ac.signal.aborted ? 600 : 0);
+    }
+  }
+
+  function sendUserMessage(text: string, autoSpeak = false) {
+    if (!token) return;
+    return runTurn(
+      (signal) => streamMessage(text, sessionId, token, signal),
+      (prev) => [
+        ...prev,
+        { role: "user", text, time: Date.now() },
+        { role: "jarvis", text: "", time: Date.now() },
+      ],
+      autoSpeak,
+    );
+  }
+
+  // Milestone BG — regenerate the reply at transcript index i as a sibling
+  // branch; everything after the anchor leaves the screen (it lives on as the
+  // abandoned branch, reachable with the ‹ › controls).
+  function handleRetry(id: number, index: number) {
+    if (!token || loading || pendingApproval) return;
+    return runTurn(
+      (signal) => streamRetry(id, token, signal),
+      (prev) => [...prev.slice(0, index), { role: "jarvis", text: "", time: Date.now() }],
+    );
+  }
+
+  // Milestone BG — edit-and-resend: the edited text forks the conversation at
+  // that user message; the original branch survives server-side.
+  function submitEdit() {
+    if (!token || !editing || loading || pendingApproval) return;
+    const { id, index } = editing;
+    const text = editing.text.trim();
+    if (!text) return;
+    return runTurn(
+      (signal) => streamEdit(id, text, token, signal),
+      (prev) => [
+        ...prev.slice(0, index),
+        { role: "user", text, time: Date.now() },
+        { role: "jarvis", text: "", time: Date.now() },
+      ],
+    );
+  }
+
+  // Milestone BG — jump to the branch containing the clicked sibling; the
+  // server descends to that branch's newest tip and returns the new path.
+  async function handleBranch(targetId: number) {
+    if (!token || loading || pendingApproval) return;
+    try {
+      const res = await switchBranch(targetId, token);
+      turnSeqRef.current += 1;
+      setEditing(null);
+      setMessages(res.messages.map(toMessage));
+    } catch {
+      toast("Couldn't switch branches", "error");
     }
   }
 
@@ -689,26 +840,83 @@ export default function ChatPage() {
     inputRef.current?.focus();
   }
 
-  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (!slashOpen) return;
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setSlashIndex((i) => (i + 1) % slashMatches.length);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
-    } else if (e.key === "Tab" || e.key === "Enter") {
-      // Enter completes while the menu is open; the send is the next Enter
-      // (completion adds a space, which closes the menu).
-      e.preventDefault();
-      completeSlash(slashMatches[slashIndex].name);
-    } else if (e.key === "Escape") {
-      // Close the menu only — stopPropagation keeps the global Esc handler
-      // (stream interrupt) from firing while the menu is open.
-      e.preventDefault();
-      e.stopPropagation();
-      setSlashDismissed(true);
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashMatches.length);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+      } else if (e.key === "Tab" || e.key === "Enter") {
+        // Enter completes while the menu is open; the send is the next Enter
+        // (completion adds a space, which closes the menu).
+        e.preventDefault();
+        completeSlash(slashMatches[slashIndex].name);
+      } else if (e.key === "Escape") {
+        // Close the menu only — stopPropagation keeps the global Esc handler
+        // (stream interrupt) from firing while the menu is open.
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashDismissed(true);
+      }
+      return;
     }
+    if (shouldSubmitComposer({
+      key: e.key,
+      shiftKey: e.shiftKey,
+      isComposing: e.nativeEvent.isComposing,
+    })) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function attachImage(file: File | null) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast("Only image attachments are supported", "error");
+      return;
+    }
+    if (loading || pendingApproval) {
+      toast("Wait for the current turn before attaching an image", "info");
+      return;
+    }
+    setAttachedImage(file);
+  }
+
+  function removeAttachedImage() {
+    setAttachedImage(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function handleComposerPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const image = firstImage(e.clipboardData.files);
+    if (!image) return;
+    e.preventDefault();
+    attachImage(image);
+  }
+
+  function handleComposerDragEnter(e: React.DragEvent<HTMLFormElement>) {
+    if (![...e.dataTransfer.items].some((item) => item.kind === "file")) return;
+    e.preventDefault();
+    composerDragDepthRef.current += 1;
+    setComposerDragActive(true);
+  }
+
+  function handleComposerDragLeave(e: React.DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    composerDragDepthRef.current = Math.max(0, composerDragDepthRef.current - 1);
+    if (composerDragDepthRef.current === 0) setComposerDragActive(false);
+  }
+
+  function handleComposerDrop(e: React.DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    composerDragDepthRef.current = 0;
+    setComposerDragActive(false);
+    const image = firstImage(e.dataTransfer.files);
+    if (image) attachImage(image);
+    else if (e.dataTransfer.files.length > 0) toast("Only image attachments are supported", "error");
   }
 
   // Milestone AW — built-ins run locally, never reaching the backend. Returns
@@ -783,7 +991,7 @@ export default function ChatPage() {
     if (via === "device") {
       // Socket-origin approval — answer over the socket; the continuation
       // arrives asynchronously as display/speak messages, so no loading state.
-      deviceWsRef.current?.send(JSON.stringify({ type: "approval_response", id, approved }));
+      deviceRef.current?.send(JSON.stringify({ type: "approval_response", id, approved }));
       return;
     }
     setLoading(true);
@@ -919,7 +1127,7 @@ export default function ChatPage() {
       ]);
       return;
     }
-    if (deviceWsRef.current?.readyState !== WebSocket.OPEN) {
+    if (!deviceRef.current?.isOpen()) {
       setMessages((prev) => [
         ...prev,
         { role: "jarvis", text: "Couldn't start always-listening mode.", time: Date.now() },
@@ -943,9 +1151,9 @@ export default function ChatPage() {
           const s = Math.max(-1, Math.min(1, float32[i]));
           int16[i] = s < 0 ? s * 32768 : s * 32767;
         }
-        // Read the ref per-frame so a socket reconnect is picked up seamlessly.
-        const ws = deviceWsRef.current;
-        if (ws?.readyState === WebSocket.OPEN) ws.send(int16.buffer);
+        // Read the ref per-frame so a socket reconnect is picked up seamlessly;
+        // send() checks the socket is open and drops the frame otherwise.
+        deviceRef.current?.send(int16.buffer);
       };
       source.connect(workletNode);
 
@@ -977,12 +1185,17 @@ export default function ChatPage() {
     : orbAnalyser !== null  ? "speaking"
     : (recording || voiceState === "awake") ? "listening"
     : "idle";
-  const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
+  const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool.name}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
 
   if (!token) return null;
 
   return (
-    <div className="flex h-full bg-app-bg text-zinc-100">
+    <div className="app-viewport flex flex-col text-zinc-100">
+      <a href="#main" className="skip-link">Skip to main content</a>
+      {/* Milestone BL — VS Code-style sectioning: [sidebar | editor+panel]
+          over a full-width status bar. The dock sits in the workspace column
+          so its bottom position spans the chat only, not the sidebar. */}
+      <div className="flex min-h-0 min-w-0 flex-1">
       <Sidebar
         connected={connected}
         timers={timers}
@@ -991,6 +1204,9 @@ export default function ChatPage() {
         activeSessionId={sessionId ?? "main"}
         onSelectSession={(id) => void switchSession(id)}
         onNewChat={newChat}
+        onRenameSession={handleRenameSession}
+        onDeleteSession={handleDeleteSession}
+        onSearchSessions={handleSearchSessions}
         unreadActivity={activityState.unread_count}
         runningTasks={activityState.running_tasks.length}
         scheduledCount={scheduledState.reminders.length + scheduledState.schedules.length + scheduledState.timers.length}
@@ -1024,7 +1240,43 @@ export default function ChatPage() {
         onToggleSchedule={handleToggleSchedule}
         onDeleteSchedule={handleDeleteSchedule}
       />
-      <main className="flex min-w-0 flex-1 flex-col">
+      {/* Milestone BM — the workspace area hosts the chat column plus the
+          independent terminal/browser panels (drag-to-dock, resizable). */}
+      <WorkspaceArea
+        open={openPanels}
+        token={token}
+        remote={!!setupStatus?.connection?.remote_restrictions}
+        onClose={closePanel}
+      >
+      <main id="main" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+
+      {/* Milestone BH/BK — workspace toolbar in a full-width top bar. Desktop
+          height matches the dock header (h-12) so the two read as one
+          continuous strip; mobile is taller with left padding to clear the
+          sidebar's floating hamburger. */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-gradient-to-r from-[#0d1118] via-[#0b0e14] to-[#090b10] pl-16 pr-2 sm:h-12 sm:pl-5 sm:pr-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              loading || pendingApproval ? "animate-pulse bg-amber-400" : connected ? "bg-emerald-400" : "bg-zinc-600"
+            }`}
+            aria-hidden="true"
+          />
+          <p className="truncate font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-600">{currentChatStatus}</p>
+        </div>
+        <WorkspacePanels
+          token={token}
+          remote={!!setupStatus?.connection?.remote_restrictions}
+          dots={wsDots}
+          openPanels={openPanels}
+          onTogglePanel={togglePanel}
+          onClearDot={(key) => setWsDots((d) => ({ ...d, [key]: false }))}
+          onHelp={() => setShowHelp(true)}
+          onActivity={openActivity}
+          onScheduled={openScheduled}
+          onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+        />
+      </header>
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (
@@ -1082,15 +1334,15 @@ export default function ChatPage() {
               <div className="orb-glow mb-7 rounded-full">
                 <JarvisOrb state={orbState} analyser={orbAnalyser} size={150} />
               </div>
-              <h1 className="text-2xl font-medium tracking-tight text-zinc-100 sm:text-3xl">What should we do, sir?</h1>
-              <p className="mt-2 text-sm text-zinc-500">Choose a place to start, or ask anything below.</p>
+              <h1 className="text-hero text-[1.7rem] font-semibold tracking-tight sm:text-4xl">What should we do, sir?</h1>
+              <p className="mt-2.5 text-sm text-zinc-500">Choose a place to start, or ask anything below.</p>
               <div className="mt-8 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
                 {SUGGESTIONS.slice(0, 4).map((suggestion) => (
                   <button
                     key={suggestion}
                     onClick={() => sendUserMessage(suggestion)}
                     disabled={loading || !!pendingApproval}
-                    className="surface-card min-h-20 px-4 py-3 text-left text-sm text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white disabled:opacity-40"
+                    className="surface-card min-h-20 px-4 py-3 text-left text-sm text-zinc-300 transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-500/30 hover:text-white hover:shadow-[0_0_24px_rgba(34,211,238,0.07),0_10px_28px_rgba(0,0,0,0.35)] disabled:opacity-40"
                   >
                     {suggestion}
                   </button>
@@ -1108,47 +1360,144 @@ export default function ChatPage() {
           {messages.map((msg, i) => {
             // Streaming placeholder — don't render an empty holo panel before the first token.
             if (msg.role === "jarvis" && !msg.text && !msg.imageUrl) return null;
+            const nav = siblingNav(msg.siblings, msg.id);
+            const isEditing = editing?.index === i;
+            const busy = loading || !!pendingApproval;
             return (
             <div key={i} className={`msg-in flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"}`}>
+              {/* Milestone BG — edit-and-resend, only once the message has a
+                  server id and never on image turns (the image isn't stored). */}
+              {msg.role === "user" && msg.id !== undefined && !isEditing && !msg.imageUrl && !hasImageMarker(msg.text) && (
+                <div className="flex shrink-0 flex-col gap-1 pb-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ index: i, id: msg.id!, text: msg.text })}
+                    disabled={busy}
+                    className="text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-40"
+                  >
+                    Edit
+                  </button>
+                </div>
+              )}
+              <div className={`flex max-w-[85%] flex-col sm:max-w-[75%] ${msg.role === "user" ? "items-end" : "items-start"} ${isEditing ? "w-full" : ""}`}>
+                {msg.tools && msg.tools.length > 0 && (
+                  <ToolCallsBadge tools={msg.tools} details={msg.toolDetails} />
+                )}
                 <div
-                  className={`rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap leading-relaxed ${
+                  className={`px-4 py-2.5 text-sm leading-relaxed ${
                     msg.role === "user"
-                      ? "bg-zinc-100 text-zinc-900"
-                      : "border border-line bg-surface text-zinc-100"
-                  }`}
+                      ? "bubble-user whitespace-pre-wrap rounded-2xl rounded-br-md"
+                      : "bubble-jarvis rounded-2xl rounded-bl-md text-zinc-100"
+                  } ${isEditing ? "w-full" : ""}`}
                 >
                   {msg.imageUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={msg.imageUrl} alt="Attached" className="rounded-sm mb-1.5 max-h-48 object-contain" />
                   )}
-                  {msg.text}
+                  {isEditing ? (
+                    <div>
+                      <textarea
+                        value={editing.text}
+                        onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            void submitEdit();
+                          } else if (e.key === "Escape") {
+                            // Close the editor only — keep the global Esc
+                            // (stream interrupt) out of it.
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditing(null);
+                          }
+                        }}
+                        rows={2}
+                        autoFocus
+                        aria-label="Edit message"
+                        className="min-h-14 w-full resize-y bg-transparent text-sm leading-relaxed outline-none"
+                      />
+                      <div className="mt-1 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditing(null)}
+                          className="rounded-md px-2 py-1 text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-200"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void submitEdit()}
+                          disabled={!editing.text.trim() || busy}
+                          className="button-primary px-2.5 py-1 text-xs"
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  ) : msg.role === "jarvis" ? <MessageContent text={msg.text} /> : msg.text}
                 </div>
                 <div className="flex items-center gap-2 mt-1 px-1">
                   <span className="font-hudmono text-[10px] text-zinc-600">
                     {msg.role === "user" ? "You" : "Jarvis"} // {formatTime(msg.time)}
                   </span>
-                  {msg.tools && msg.tools.length > 0 && (
-                    <span className="flex gap-1">
-                      {msg.tools.map((tool, j) => (
-                        <span
-                          key={j}
-                          className="rounded border border-line bg-zinc-900 px-1.5 py-0.5 font-hudmono text-[10px] text-zinc-500"
-                        >
-                          ⚙ {tool}
-                        </span>
-                      ))}
+                  {/* Milestone BG — a reply the user stopped mid-stream */}
+                  {msg.interrupted && (
+                    <span className="rounded border border-amber-700/40 bg-amber-950/30 px-1.5 py-0.5 font-hudmono text-[10px] text-amber-400">
+                      ⚠ interrupted
+                    </span>
+                  )}
+                  {/* Milestone BG — branch navigation between sibling versions */}
+                  {nav && (
+                    <span className="flex items-center gap-0.5 font-hudmono text-[10px] text-zinc-500">
+                      <button
+                        type="button"
+                        onClick={() => { if (nav.prev !== null) void handleBranch(nav.prev); }}
+                        disabled={nav.prev === null || busy}
+                        aria-label="Previous version"
+                        className="px-1 text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-30"
+                      >
+                        ‹
+                      </button>
+                      {nav.index + 1}/{nav.count}
+                      <button
+                        type="button"
+                        onClick={() => { if (nav.next !== null) void handleBranch(nav.next); }}
+                        disabled={nav.next === null || busy}
+                        aria-label="Next version"
+                        className="px-1 text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-30"
+                      >
+                        ›
+                      </button>
                     </span>
                   )}
                 </div>
               </div>
               {msg.role === "jarvis" && (
-                <button
-                  onClick={() => handleSpeak(msg.text)}
-                  className="shrink-0 pb-1.5 text-xs text-zinc-600 transition-colors hover:text-zinc-300"
-                >
-                  play
-                </button>
+                <div className="flex shrink-0 flex-col gap-1 pb-1.5 text-xs">
+                  <CopyButton
+                    text={msg.text}
+                    label="Copy reply"
+                    className="text-zinc-600 transition-colors hover:text-zinc-300"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSpeak(msg.text)}
+                    className="text-zinc-600 transition-colors hover:text-zinc-300"
+                  >
+                    Play
+                  </button>
+                  {/* Milestone BG — regenerate as a sibling branch */}
+                  {msg.id !== undefined && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetry(msg.id!, i)}
+                      disabled={busy}
+                      className="text-zinc-600 transition-colors hover:text-zinc-300 disabled:opacity-40"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             );
@@ -1156,7 +1505,10 @@ export default function ChatPage() {
           {loading && (
             <div className="msg-in flex justify-start">
               <div className="surface-card flex items-center gap-3 px-4 py-2.5" role="status" aria-live="polite">
-                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool}` : "Thinking"}</span>
+                <span className="font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{activeTool ? `Using ${activeTool.name}` : "Thinking"}</span>
+                {activeTool?.detail && (
+                  <span className="max-w-md truncate font-hudmono text-[10px] normal-case tracking-normal text-zinc-600">{activeTool.detail}</span>
+                )}
                 <span className="hud-loader block w-20 h-[3px]" />
               </div>
             </div>
@@ -1197,7 +1549,7 @@ export default function ChatPage() {
 
       </div>{/* end main row */}
 
-      <div className="shrink-0 px-3 pb-3 pt-2 sm:px-6 sm:pb-5">
+      <div className="composer-safe shrink-0 pt-2">
         <div className="relative mx-auto max-w-3xl">
           {attachedImagePreviewUrl && (
             <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-zinc-900 p-2">
@@ -1206,10 +1558,7 @@ export default function ChatPage() {
               <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">{attachedImage?.name}</span>
               <button
                 type="button"
-                onClick={() => {
-                  setAttachedImage(null);
-                  if (fileInputRef.current) fileInputRef.current.value = "";
-                }}
+                onClick={removeAttachedImage}
                 className="rounded-md px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
               >
                 Remove
@@ -1240,31 +1589,33 @@ export default function ChatPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="rounded-[26px] border border-line bg-surface px-3 pb-2.5 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] focus-within:border-zinc-600">
-            <div className="mb-1 flex items-center gap-1.5 px-2">
-              <span className="rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
-                {setupStatus?.llm.provider ?? "Brain"} · default
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-zinc-900 px-2.5 py-1 text-[10px] text-zinc-500">
-                <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} />
-                {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => setAttachedImage(e.target.files?.[0] ?? null)} />
+          <form
+            onSubmit={handleSubmit}
+            onDragEnter={handleComposerDragEnter}
+            onDragOver={(e) => e.preventDefault()}
+            onDragLeave={handleComposerDragLeave}
+            onDrop={handleComposerDrop}
+            className={`rounded-[26px] border bg-gradient-to-b from-white/[0.035] to-transparent bg-surface px-3 pb-2.5 pt-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_16px_48px_rgba(0,0,0,0.45)] backdrop-blur transition-all focus-within:border-cyan-500/40 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_0_0_3px_rgba(34,211,238,0.07),0_16px_48px_rgba(0,0,0,0.45)] ${composerDragActive ? "border-cyan-500 bg-cyan-950/20" : "border-line"}`}
+          >
+            {/* Milestone BL — the context chips moved to the status bar. */}
+            <div className="flex items-end gap-1">
+              <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => attachImage(e.target.files?.[0] ?? null)} />
               <button type="button" onClick={() => fileInputRef.current?.click()} disabled={loading || !!pendingApproval} title="Attach image" aria-label="Attach image" className="rounded-full p-2 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40">
                 <ImageIcon />
               </button>
-              <input
+              <textarea
                 ref={inputRef}
+                rows={1}
                 value={input}
                 onChange={(e) => {
                   setInput(e.target.value);
                   setSlashDismissed(false);
                 }}
                 onKeyDown={handleInputKeyDown}
+                onPaste={handleComposerPaste}
                 placeholder={recording ? "Listening..." : loading || pendingApproval ? "Type ahead — Enter queues it..." : "Ask Jarvis anything..."}
-                className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-600"
+                aria-label="Message Jarvis"
+                className="max-h-36 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-5 text-zinc-100 outline-none placeholder:text-zinc-600"
               />
               <button type="button" onClick={handleMicClick} disabled={loading || !!pendingApproval} title={recording ? "Stop recording" : "Push to talk"} aria-label={recording ? "Stop recording" : "Push to talk"} className={`rounded-full p-2 transition-colors disabled:opacity-40 ${recording ? "bg-red-500/20 text-red-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
                 <MicIcon />
@@ -1278,7 +1629,7 @@ export default function ChatPage() {
                 disabled={!(loading && abortRef.current) && !input.trim() && !attachedImage}
                 title={loading && abortRef.current ? "Stop the reply (Esc)" : loading || pendingApproval ? "Queue message" : "Send"}
                 aria-label={loading && abortRef.current ? "Stop the reply" : loading || pendingApproval ? "Queue message" : "Send"}
-                className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-900 transition-colors hover:bg-white disabled:bg-zinc-700 disabled:text-zinc-500"
+                className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-cyan-300 to-cyan-500 text-[#04121a] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_2px_10px_rgba(34,211,238,0.35)] transition-all hover:brightness-110 disabled:bg-none disabled:bg-zinc-800 disabled:text-zinc-600 disabled:shadow-none"
               >
                 {loading && abortRef.current ? <StopIcon /> : <SendIcon />}
               </button>
@@ -1288,60 +1639,67 @@ export default function ChatPage() {
       </div>
 
       {/* "What can Jarvis do?" panel — capability discovery for new users */}
-      {showHelp && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setShowHelp(false)}
-        >
-          <div
-            className="surface-card max-h-[80vh] w-full max-w-lg space-y-4 overflow-y-auto p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-medium text-zinc-100">What Jarvis can do</h2>
-              <button
-                onClick={() => setShowHelp(false)}
-                aria-label="Close"
-                className="text-zinc-500 transition-colors hover:text-zinc-200"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-zinc-500">Tap an example to try it — or just talk to Jarvis naturally.</p>
-            <div className="space-y-3">
-              {HELP_CATEGORIES.map((cat) => (
-                <div key={cat.title} className="space-y-1.5">
-                  <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    {cat.title}
-                    {cat.configured && setupStatus !== null && !cat.configured(setupStatus) && (
-                      <Link href="/settings" className="ml-2 normal-case text-amber-400/80 hover:text-amber-300 underline">
-                        · needs setup
-                      </Link>
-                    )}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {cat.examples.map((ex) => (
-                      <button
-                        key={ex}
-                        onClick={() => { setShowHelp(false); sendUserMessage(ex); }}
-                        disabled={loading || !!pendingApproval}
-                        className="rounded-lg border border-line bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-40"
-                      >
-                        {ex}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="text-[10px] leading-relaxed text-zinc-600">
-              Also: voice (say “hey jarvis” once voice is set up), image questions (attach a photo), and more in Settings.
-              For anything that changes your computer or sends something, Jarvis asks for your approval first.
-            </p>
-          </div>
-        </div>
-      )}
+      <HelpModal
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        setupStatus={setupStatus}
+        busy={loading || !!pendingApproval}
+        onTry={(ex) => sendUserMessage(ex)}
+      />
       </main>
+
+      </WorkspaceArea>
+      </div>{/* end sidebar + workspace row */}
+
+      <StatusBar
+        connected={connected}
+        setupStatus={setupStatus}
+        alwaysListening={alwaysListening}
+        voiceState={voiceState}
+      />
     </div>
+  );
+}
+
+// Milestone BL — the VS Code-style status bar: environment facts (connection,
+// voice, model, origin, approvals) in one quiet strip, replacing the composer
+// context chips. Pure display; titles carry the explanations the chips had.
+function StatusBar({ connected, setupStatus, alwaysListening, voiceState }: {
+  connected: boolean;
+  setupStatus: SetupStatus | null;
+  alwaysListening: boolean;
+  voiceState: VoiceState;
+}) {
+  return (
+    <footer className="flex h-6 shrink-0 items-center justify-between gap-4 border-t border-white/[0.06] bg-[#0a0d13] px-3 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500">
+      <div className="flex min-w-0 shrink-0 items-center gap-4">
+        <span className="flex items-center gap-1.5" title="Backend connection">
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-400" : "animate-pulse bg-amber-400"}`} aria-hidden="true" />
+          {connected ? "Connected" : "Connecting"}
+        </span>
+        <span className="hidden items-center gap-1.5 sm:flex" title="Voice status">
+          <span className={`h-1.5 w-1.5 rounded-full ${VOICE_DOT_CLASS[alwaysListening ? voiceState : "idle"]}`} aria-hidden="true" />
+          {alwaysListening ? VOICE_STATE_LABEL[voiceState] : "Voice ready"}
+        </span>
+      </div>
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="hidden min-w-0 truncate md:inline" title="Active provider and resolved LiteLLM model">
+          {setupStatus ? `${setupStatus.llm.provider}${setupStatus.llm.model ? ` · ${setupStatus.llm.model}` : ""}` : "Model · loading"}
+        </span>
+        <span
+          className="shrink-0"
+          title={
+            setupStatus?.connection?.remote_restrictions
+              ? "Connected through the public tunnel; remote-restricted tools are blocked"
+              : "Connection origin for this browser"
+          }
+        >
+          Origin · {setupStatus?.connection ? setupStatus.connection.origin : "…"}
+        </span>
+        <span className="hidden shrink-0 sm:inline" title="Host-mutating actions pause for your approval">
+          Approvals · {setupStatus?.approvals ? (setupStatus.approvals.enabled ? "On" : "Off") : "…"}
+        </span>
+      </div>
+    </footer>
   );
 }

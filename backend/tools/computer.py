@@ -31,11 +31,12 @@ _DOCKER_BROKEN_MSG = (
 
 # Milestone AP — env hygiene: a child process should inherit only what it needs
 # to run, not the backend's whole environment (which may carry secrets exported
-# into the shell). Keep the Windows essentials; drop everything else.
+# into the shell). Keep the Windows and POSIX essentials; drop everything else.
 _ENV_KEEP = {
     "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE",
     "TEMP", "TMP", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
     "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+    "HOME", "USER", "TMPDIR", "LANG",
 }
 
 
@@ -110,9 +111,11 @@ def _run_code(language: str, code: str) -> str:
 
 
 def _run_shell(command: str) -> str:
+    # Windows is the production target; /bin/sh covers macOS/Linux dev boxes.
+    args = ["cmd", "/c", command] if os.name == "nt" else ["/bin/sh", "-c", command]
     try:
         result = subprocess.run(
-            ["cmd", "/c", command], capture_output=True, text=True,
+            args, capture_output=True, text=True,
             timeout=TIMEOUT_SECONDS, env=_minimal_env(),
         )
     except subprocess.TimeoutExpired:

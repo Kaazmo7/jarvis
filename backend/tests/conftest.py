@@ -13,6 +13,17 @@ import local_voice
 import main
 import memory
 import sleep_memory
+import voice
+
+
+@pytest.fixture(autouse=True)
+def stub_wakeword(monkeypatch):
+    """The openwakeword model files are runtime downloads (present on dev
+    machines, absent in CI) — no test needs the real model, and device.py's
+    announce path calls reset_wakeword unconditionally. Tests that exercise
+    wake behavior monkeypatch their own values over these."""
+    monkeypatch.setattr(voice, "predict_wakeword", lambda samples: 0.0)
+    monkeypatch.setattr(voice, "reset_wakeword", lambda: None)
 
 
 @dataclass
@@ -115,7 +126,10 @@ def fake_acompletion(monkeypatch):
 
 @pytest.fixture(autouse=True)
 async def isolated_db(tmp_path, monkeypatch):
-    test_settings = config.Settings(db_path=str(tmp_path / "test.db"))
+    # llm_provider is pinned so the suite behaves the same with and without a
+    # developer .env (CI has none; the default provider is claude, which
+    # changes vision-model resolution and the ollama-only request kwargs).
+    test_settings = config.Settings(db_path=str(tmp_path / "test.db"), llm_provider="ollama")
     monkeypatch.setattr(config, "get_settings", lambda: test_settings)
     monkeypatch.setattr(memory, "get_settings", lambda: test_settings)
     monkeypatch.setattr(agent, "get_settings", lambda: test_settings)

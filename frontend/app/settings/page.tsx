@@ -1,16 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Sidebar from "@/app/components/Sidebar";
+import ActivityCenter from "@/app/components/ActivityCenter";
+import ScheduledCenter from "@/app/components/ScheduledCenter";
+import HelpModal from "@/app/components/HelpModal";
+import { useShellSurfaces } from "@/app/components/useShellSurfaces";
 import { useToast } from "@/app/components/ToastProvider";
 import {
   connectSpotify,
   createDevice,
+  createPhrase,
   createWebhook,
   deleteContact,
   deleteFact,
   deleteNote,
+  deletePhrase,
   deleteSchedule,
   deleteWebhook,
   disable2FA,
@@ -27,6 +34,7 @@ import {
   getDiagnostics,
   getSetupStatus,
   listDevices,
+  listPhrases,
   listSchedules,
   listWebhooks,
   login,
@@ -42,6 +50,7 @@ import {
   secureCredentials,
   startInstall,
   type AuditEntry,
+  type CustomPhrase,
   type MemoryContact,
   type MemoryOverview,
   type HealthInfo,
@@ -83,7 +92,7 @@ const SECTIONS: SectionDef[] = [
   {
     title: "LLM",
     fields: [
-      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "ollama"] },
+      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "nvidia", "groq", "ollama"] },
       { name: "anthropic_api_key", label: "Anthropic API key", kind: "password", providers: ["claude"] },
       {
         name: "anthropic_model",
@@ -94,6 +103,10 @@ const SECTIONS: SectionDef[] = [
       },
       { name: "openai_api_key", label: "OpenAI API key", kind: "password", providers: ["openai"] },
       { name: "google_api_key", label: "Google API key", kind: "password", providers: ["gemini"] },
+      { name: "nvidia_api_key", label: "NVIDIA NIM API key", kind: "password", providers: ["nvidia"] },
+      { name: "nvidia_model", label: "NVIDIA NIM model", kind: "text", providers: ["nvidia"] },
+      { name: "groq_api_key", label: "Groq API key", kind: "password", providers: ["groq"] },
+      { name: "groq_model", label: "Groq model", kind: "text", providers: ["groq"] },
       { name: "ollama_base_url", label: "Ollama base URL", kind: "text", providers: ["ollama"] },
       { name: "ollama_model", label: "Ollama chat model", kind: "text", providers: ["ollama"] },
       { name: "ollama_vision_model", label: "Ollama vision model", kind: "text", providers: ["ollama"] },
@@ -218,6 +231,11 @@ const SECTIONS: SectionDef[] = [
     title: "Advanced",
     fields: [
       {
+        name: "terminal_enabled",
+        label: "Interactive local terminal (restart required; disable to remove the PTY surface entirely)",
+        kind: "checkbox",
+      },
+      {
         name: "code_sandbox",
         label: "run_code Python sandbox (docker = network-none container, no host access; PowerShell/shell always run on the host)",
         kind: "select",
@@ -271,6 +289,18 @@ const TABS: { id: string; label: string; sections: string[] }[] = [
   { id: "system", label: "System", sections: ["Backups", "Advanced"] },
 ];
 
+const TAB_IDS = new Set(TABS.map((tab) => tab.id));
+
+function tabFromUrl(): string {
+  if (typeof window === "undefined") return "ai";
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return requested && TAB_IDS.has(requested) ? requested : "ai";
+}
+
+function sectionId(title: string): string {
+  return `settings-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+}
+
 const INPUT_CLASS =
   "field-calm w-full px-3 py-2 text-sm";
 
@@ -298,7 +328,8 @@ export default function SettingsPage() {
   const [config, setConfig] = useState<Record<string, SetupField> | null>(null);
   const [jobs, setJobs] = useState<Record<string, InstallJob>>({});
   const [edited, setEdited] = useState<Record<string, string | boolean>>({});
-  const [activeTab, setActiveTab] = useState("ai");
+  const [activeTab, setActiveTab] = useState(tabFromUrl);
+  const [settingsQuery, setSettingsQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [restartFields, setRestartFields] = useState<string[]>([]);
@@ -318,6 +349,11 @@ export default function SettingsPage() {
   const [newWebhookTemplate, setNewWebhookTemplate] = useState("");
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
+  const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
+  const [newPhrase, setNewPhrase] = useState("");
+  const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle">("on");
+  const [newPhraseFilter, setNewPhraseFilter] = useState("");
+  const [creatingPhrase, setCreatingPhrase] = useState(false);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
@@ -336,6 +372,21 @@ export default function SettingsPage() {
   const [openNote, setOpenNote] = useState<{ title: string; body: string } | null>(null);
   const [openContact, setOpenContact] = useState<MemoryContact | null>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
+  // Milestone BD — Settings renders the real app shell instead of a
+  // standalone page: the shared sidebar surfaces plus the help modal.
+  // Milestone BE — deleting the remembered thread falls back to main on the
+  // next visit to Chat.
+  const shell = useShellSurfaces(token, (id) => {
+    if (localStorage.getItem("session") === id) localStorage.removeItem("session");
+  });
+  const [helpOpen, setHelpOpen] = useState(false);
+  // The active thread, for Recent highlighting. (Guarded: the static export
+  // prerenders this component once at build time, without localStorage.)
+  const [activeSessionId] = useState(() =>
+    typeof window === "undefined" ? "main" : localStorage.getItem("session") ?? "main"
+  );
+
+  const allowNavigation = useRef(false);
 
   async function handleCopyDiagnostics() {
     if (!token) return;
@@ -378,11 +429,66 @@ export default function SettingsPage() {
     listDevices(token).then(setDevices).catch(() => {});
     listSchedules(token).then(setSchedules).catch(() => {});
     listWebhooks(token).then(setWebhooks).catch(() => {});
+    listPhrases(token).then(setPhrases).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
     getHealth().then(setHealth).catch(() => {});
     getMemoryOverview(token).then(setMemoryData).catch(() => {});
   }, [token]);
+
+  // BF: keep the category in the URL so links, refresh, and browser history
+  // restore the same part of Settings.
+  useEffect(() => {
+    const syncTab = () => {
+      if (window.location.pathname === "/settings") setActiveTab(tabFromUrl());
+    };
+    window.addEventListener("popstate", syncTab);
+    return () => window.removeEventListener("popstate", syncTab);
+  }, []);
+
+  const pendingCount = Object.keys(edited).length;
+
+  useEffect(() => {
+    if (pendingCount === 0) return;
+    const message = "You have unsaved settings. Leave without saving them?";
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = message;
+    };
+    const guardLink = (event: MouseEvent) => {
+      if (allowNavigation.current || event.defaultPrevented || event.button !== 0) return;
+      const link = (event.target as Element | null)?.closest("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank") return;
+      const destination = new URL(link.href, window.location.href);
+      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
+      if (!window.confirm(message)) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else {
+        allowNavigation.current = true;
+      }
+    };
+    // No popstate guard: the App Router consumes cross-page popstate before
+    // page-level listeners run, so back-button leaves can't be intercepted.
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", guardLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("click", guardLink, true);
+    };
+  }, [pendingCount]);
+
+  function selectTab(id: string, targetSection?: string) {
+    setActiveTab(id);
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", id);
+    window.history.pushState(null, "", `/settings?${params.toString()}`);
+    if (targetSection) {
+      window.setTimeout(() => {
+        document.getElementById(sectionId(targetSection))?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 0);
+    }
+  }
 
   // Poll install jobs every 2s only while one is running.
   const anyRunning = Object.values(jobs).some((j) => j.status === "running");
@@ -594,6 +700,33 @@ export default function SettingsPage() {
       setWebhooks(await listWebhooks(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete webhook");
+    }
+  }
+
+  async function handleCreatePhrase() {
+    if (!token || !newPhrase.trim()) return;
+    setCreatingPhrase(true);
+    setError("");
+    try {
+      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), token);
+      setNewPhrase("");
+      setNewPhraseFilter("");
+      setPhrases(await listPhrases(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create phrase");
+    } finally {
+      setCreatingPhrase(false);
+    }
+  }
+
+  async function handleDeletePhrase(id: number) {
+    if (!token) return;
+    setError("");
+    try {
+      await deletePhrase(id, token);
+      setPhrases(await listPhrases(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete phrase");
     }
   }
 
@@ -811,17 +944,15 @@ export default function SettingsPage() {
     const provider = String(edited.llm_provider ?? config?.llm_provider?.value ?? "claude");
     const fields = section.fields.filter((f) => !f.providers || f.providers.includes(provider));
     return (
-      <section key={section.title} className="surface-card p-5 space-y-3">
+      <section id={sectionId(section.title)} key={section.title} className="surface-card scroll-mt-4 p-5 space-y-3">
         <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// {section.title}</h2>
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map((f) => {
             const cfg = config?.[f.name];
-            const restart = cfg?.restart_required;
             return (
               <label key={f.name} className="block space-y-1">
                 <span className="text-[10px] text-zinc-500 uppercase tracking-wider">
                   {f.label}
-                  {restart && <span className="text-amber-400/80"> · restart</span>}
                 </span>
                 {f.kind === "select" ? (
                   <select
@@ -885,13 +1016,76 @@ export default function SettingsPage() {
   const sectionEls = (id: string) =>
     (TABS.find((t) => t.id === id)?.sections ?? []).map((title) => renderConfigSection(SECTION_MAP[title]));
 
-  const pendingCount = Object.keys(edited).length;
+  const searchResults = useMemo(() => {
+    const query = settingsQuery.trim().toLowerCase();
+    if (!query) return [];
+    return TABS.flatMap((tab) => {
+      const sections = tab.sections.map((title) => {
+        const section = SECTION_MAP[title];
+        return {
+          tab: tab.id,
+          tabLabel: tab.label,
+          title,
+          haystack: `${tab.label} ${title} ${section.fields.map((item) => `${item.label} ${item.name}`).join(" ")}`.toLowerCase(),
+        };
+      });
+      return [
+        { tab: tab.id, tabLabel: tab.label, title: `${tab.label} overview`, haystack: `${tab.label} ${tab.id}`.toLowerCase() },
+        ...sections,
+      ];
+    }).filter((result) => result.haystack.includes(query)).slice(0, 8);
+  }, [settingsQuery]);
+
+  const pendingRestartFields = Object.keys(edited).filter((name) => config?.[name]?.restart_required);
+  const restartSummaryFields = [...new Set([...restartFields, ...pendingRestartFields])];
 
   if (!token) return null;
 
   return (
-    <main className="min-h-screen text-zinc-100">
-      <div className="mx-auto max-w-3xl px-4 py-6 pb-28 space-y-4">
+    <div className="app-viewport flex bg-app-bg text-zinc-100">
+      <a href="#main" className="skip-link">Skip to main content</a>
+      <Sidebar
+        connected={health !== null}
+        timers={shell.scheduledState.timers.map((t) => ({ id: t.id, label: t.label, endsAt: t.ends_at }))}
+        queuedMsgs={[]}
+        sessions={shell.sessions}
+        activeSessionId={activeSessionId}
+        onSelectSession={(id) => { localStorage.setItem("session", id); router.push("/"); }}
+        onNewChat={() => { localStorage.setItem("session", crypto.randomUUID()); router.push("/"); }}
+        onRenameSession={shell.handleRenameSession}
+        onDeleteSession={shell.handleDeleteSession}
+        onSearchSessions={shell.handleSearchSessions}
+        unreadActivity={shell.activityState.unread_count}
+        runningTasks={shell.activityState.running_tasks.length}
+        scheduledCount={shell.scheduledState.reminders.length + shell.scheduledState.schedules.length + shell.scheduledState.timers.length}
+        onHelp={() => setHelpOpen(true)}
+        onActivity={shell.openActivity}
+        onScheduled={shell.openScheduled}
+        onReclaimQueued={() => {}}
+        onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
+      />
+      <ActivityCenter
+        open={shell.activityOpen}
+        items={shell.activityState.items}
+        runningTasks={shell.activityState.running_tasks}
+        currentStatus="Idle"
+        onClose={shell.closeActivity}
+        onDismiss={shell.handleDismissActivity}
+        onEnableNotifications={shell.enableNotifications}
+      />
+      <ScheduledCenter
+        open={shell.scheduledOpen}
+        reminders={shell.scheduledState.reminders}
+        schedules={shell.scheduledState.schedules}
+        timers={shell.scheduledState.timers}
+        onClose={shell.closeScheduled}
+        onCancelReminder={shell.handleCancelReminder}
+        onToggleSchedule={shell.handleToggleSchedule}
+        onDeleteSchedule={shell.handleDeleteSchedule}
+      />
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} setupStatus={status} />
+    <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto text-zinc-100">
+      <div className="mx-auto max-w-3xl px-4 pb-28 pt-16 sm:pt-6 space-y-4">
         <header className="surface-card flex items-center justify-between px-4 py-3">
           <span className="text-base tracking-widest text-zinc-200">
             JARVIS <span className="text-zinc-500">// SETTINGS</span>
@@ -921,10 +1115,10 @@ export default function SettingsPage() {
           </Link>
         </header>
 
-        {restartFields.length > 0 && (
+        {restartSummaryFields.length > 0 && (
           <div className="rounded-xl border border-amber-700/40 bg-amber-950/20 px-4 py-3 text-xs text-amber-200">
             <span className="uppercase tracking-[0.2em] ">Restart required</span>
-            <span className="text-amber-200/80"> — quit Jarvis from its tray icon and open it again for these to take effect: {restartFields.join(", ")}</span>
+            <span className="text-amber-200/80"> — {pendingRestartFields.length > 0 ? "save these changes, then " : ""}quit Jarvis from its tray icon and open it again for these to take effect: {restartSummaryFields.join(", ")}</span>
           </div>
         )}
 
@@ -934,11 +1128,38 @@ export default function SettingsPage() {
           </div>
         )}
 
-        <nav className="surface-card flex flex-wrap gap-1 p-1.5">
+        <section className="surface-card p-3 space-y-2">
+          <label className="block">
+            <span className="sr-only">Search settings</span>
+            <input
+              type="search"
+              value={settingsQuery}
+              onChange={(event) => setSettingsQuery(event.target.value)}
+              placeholder="Search settings..."
+              className={INPUT_CLASS}
+            />
+          </label>
+          {settingsQuery.trim() && (
+            <div className="grid gap-1 sm:grid-cols-2" role="list" aria-label="Settings search results">
+              {searchResults.length > 0 ? searchResults.map((result) => (
+                <button
+                  key={`${result.tab}-${result.title}`}
+                  onClick={() => selectTab(result.tab, SECTION_MAP[result.title] ? result.title : undefined)}
+                  className="rounded-lg border border-line px-3 py-2 text-left text-xs text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+                >
+                  <span className="block text-zinc-100">{result.title}</span>
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-600">{result.tabLabel}</span>
+                </button>
+              )) : <p className="px-2 py-1 text-xs text-zinc-500">No matching settings.</p>}
+            </div>
+          )}
+        </section>
+
+        <nav className="surface-card flex flex-wrap gap-1 p-1.5" aria-label="Settings categories">
           {TABS.map((t) => (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => selectTab(t.id)}
               className={`px-3 py-2 text-[11px] uppercase tracking-[0.2em] rounded-lg transition-colors cursor-pointer ${
                 activeTab === t.id
                   ? "border border-zinc-100 bg-zinc-100 text-zinc-900"
@@ -949,6 +1170,27 @@ export default function SettingsPage() {
             </button>
           ))}
         </nav>
+
+        {activeTab === "integrations" && status && (
+          <section className="surface-card p-5 space-y-3">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Optional setup checklist</h2>
+                <p className="mt-2 text-xs text-zinc-400">Add only what is useful. Leave and resume this checklist at any time.</p>
+              </div>
+              <Link href="/setup?step=2" className={BUTTON_CLASS}>Guided setup</Link>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Pill ok={status.email.configured} label="Email" />
+              <Pill ok={status.github.configured} label="GitHub" />
+              <Pill ok={status.spotify.connected} label="Spotify" />
+              <Pill ok={status.telegram.paired} label="Telegram" />
+              <Pill ok={status.voice.kokoro || status.voice.piper} label="Voice" />
+              <Pill ok={status.voice.wakeword} label="Wake word" />
+              <Pill ok={status.playwright.chromium} label="Browser" />
+            </div>
+          </section>
+        )}
 
         {/* Config sections for the active tab. System renders its config lower,
             after its diagnostics panels. */}
@@ -1600,6 +1842,74 @@ export default function SettingsPage() {
         </section>
         )}
 
+        {/* Custom zero-LLM voice/chat phrases */}
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Custom phrases</h2>
+          <p className="text-[10px] text-zinc-500">
+            An exact phrase — typed or, after &quot;hey jarvis&quot;, spoken — that skips the AI
+            entirely and switches lights/switches instantly (Home Assistant). E.g. &quot;daddy&apos;s
+            home&quot; → on, filtered to &quot;govee&quot;. Leave the filter blank to control every
+            light and switch.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+            <input
+              type="text"
+              placeholder="Phrase, e.g. daddy's home"
+              value={newPhrase}
+              onChange={(e) => setNewPhrase(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <select
+              value={newPhraseAction}
+              onChange={(e) => setNewPhraseAction(e.target.value as "on" | "off" | "toggle")}
+              className={INPUT_CLASS}
+            >
+              <option value="on" className="bg-zinc-900">on</option>
+              <option value="off" className="bg-zinc-900">off</option>
+              <option value="toggle" className="bg-zinc-900">toggle</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Device filter (optional, e.g. govee)"
+              value={newPhraseFilter}
+              onChange={(e) => setNewPhraseFilter(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <button
+              onClick={handleCreatePhrase}
+              disabled={creatingPhrase || !newPhrase.trim()}
+              className={BUTTON_CLASS}
+            >
+              {creatingPhrase ? "Adding..." : "Add"}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {phrases.length === 0 ? (
+              <p className="text-[10px] text-zinc-600">No custom phrases yet.</p>
+            ) : (
+              phrases.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
+                >
+                  <span className="text-xs text-zinc-100 min-w-0">
+                    &quot;{p.phrase}&quot;
+                    <span className="text-[10px] text-zinc-600 block truncate">
+                      {p.action}
+                      {p.device_filter && ` — matching "${p.device_filter}"`}
+                    </span>
+                  </span>
+                  <button onClick={() => handleDeletePhrase(p.id)} className={`${BUTTON_CLASS} shrink-0`}>
+                    Delete
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+        )}
+
         {/* Security log (Milestone J) */}
         {activeTab === "security" && (
         <section className="surface-card p-5 space-y-3">
@@ -1708,7 +2018,7 @@ export default function SettingsPage() {
       </div>
 
       {pendingCount > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-zinc-950/95 backdrop-blur">
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-zinc-950/95 backdrop-blur sm:left-[240px]">
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
             <span className="text-xs text-zinc-300">
               {pendingCount} unsaved change{pendingCount > 1 ? "s" : ""}
@@ -1728,5 +2038,6 @@ export default function SettingsPage() {
         </div>
       )}
     </main>
+    </div>
   );
 }

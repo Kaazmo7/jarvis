@@ -581,6 +581,49 @@ export async function deleteWebhook(id: number, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete webhook");
 }
 
+// Custom zero-LLM voice/chat phrases (backend/quick_commands.py + phrases_api.py):
+// an exact trigger phrase ("daddy's home") mapped to a light/switch action, matched
+// with no model round-trip whether typed or spoken through the wake-word voice loop.
+export type CustomPhrase = {
+  id: number;
+  phrase: string;
+  action: "on" | "off" | "toggle";
+  device_filter: string;
+  created_at: string;
+};
+
+export async function listPhrases(token: string): Promise<CustomPhrase[]> {
+  return (await getAuthed("/phrases", token)).json();
+}
+
+export async function createPhrase(
+  phrase: string,
+  action: string,
+  deviceFilter: string,
+  token: string
+): Promise<{ id: number }> {
+  const res = await fetch(`${apiBase()}/phrases`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ phrase, action, device_filter: deviceFilter }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to create phrase");
+  }
+  return res.json();
+}
+
+export async function deletePhrase(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/phrases/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete phrase");
+}
+
 // Milestone Z — recurring scheduled tasks (created via chat; managed here).
 export type ScheduledTask = {
   id: number;

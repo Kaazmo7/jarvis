@@ -259,6 +259,19 @@ async def init_db() -> None:
                 created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            -- Custom zero-LLM voice/chat phrases (quick_commands.py): a
+            -- user-defined trigger ("daddy's home") mapped to a light/switch
+            -- action, matched exactly (normalized) with no model round-trip —
+            -- Settings-managed since a phrase is personal and shouldn't need a
+            -- code change. phrase is UNIQUE on its normalized form.
+            CREATE TABLE IF NOT EXISTS custom_phrases (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                phrase        TEXT NOT NULL UNIQUE,
+                action        TEXT NOT NULL,            -- on | off | toggle
+                device_filter TEXT NOT NULL DEFAULT '', -- substring match; '' = all lights/switches
+                created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -1081,6 +1094,54 @@ async def set_webhook_enabled(webhook_id: int, enabled: bool) -> bool:
 async def delete_webhook(webhook_id: int) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+def _normalize_phrase(phrase: str) -> str:
+    """Lowercased, whitespace-collapsed, trailing punctuation stripped — so
+    "Daddy's home!" (typed) and "daddy's home" (STT) match the same row."""
+    return " ".join(phrase.strip().lower().split()).rstrip(".!?")
+
+
+async def create_custom_phrase(phrase: str, action: str, device_filter: str = "") -> int:
+    """quick_commands.py trigger phrase → light/switch action. Raises
+    aiosqlite.IntegrityError if the normalized phrase is already registered;
+    the API turns that into a 409."""
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO custom_phrases (phrase, action, device_filter) VALUES (?, ?, ?)",
+            (_normalize_phrase(phrase), action, device_filter),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_custom_phrases() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, phrase, action, device_filter, created_at FROM custom_phrases ORDER BY id"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(r) for r in rows]
+
+
+async def find_custom_phrase(text: str) -> dict | None:
+    """Exact match on the normalized form — quick_commands.py's matcher."""
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, phrase, action, device_filter FROM custom_phrases WHERE phrase = ?",
+            (_normalize_phrase(text),),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return dict(row) if row else None
+
+
+async def delete_custom_phrase(phrase_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM custom_phrases WHERE id = ?", (phrase_id,))
         await db.commit()
         return cursor.rowcount > 0
 

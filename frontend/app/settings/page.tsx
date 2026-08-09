@@ -12,10 +12,12 @@ import { useToast } from "@/app/components/ToastProvider";
 import {
   connectSpotify,
   createDevice,
+  createPhrase,
   createWebhook,
   deleteContact,
   deleteFact,
   deleteNote,
+  deletePhrase,
   deleteSchedule,
   deleteWebhook,
   disable2FA,
@@ -32,6 +34,7 @@ import {
   getDiagnostics,
   getSetupStatus,
   listDevices,
+  listPhrases,
   listSchedules,
   listWebhooks,
   login,
@@ -47,6 +50,7 @@ import {
   secureCredentials,
   startInstall,
   type AuditEntry,
+  type CustomPhrase,
   type MemoryContact,
   type MemoryOverview,
   type HealthInfo,
@@ -343,6 +347,11 @@ export default function SettingsPage() {
   const [newWebhookTemplate, setNewWebhookTemplate] = useState("");
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
+  const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
+  const [newPhrase, setNewPhrase] = useState("");
+  const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle">("on");
+  const [newPhraseFilter, setNewPhraseFilter] = useState("");
+  const [creatingPhrase, setCreatingPhrase] = useState(false);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
@@ -418,6 +427,7 @@ export default function SettingsPage() {
     listDevices(token).then(setDevices).catch(() => {});
     listSchedules(token).then(setSchedules).catch(() => {});
     listWebhooks(token).then(setWebhooks).catch(() => {});
+    listPhrases(token).then(setPhrases).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
     getHealth().then(setHealth).catch(() => {});
@@ -688,6 +698,33 @@ export default function SettingsPage() {
       setWebhooks(await listWebhooks(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete webhook");
+    }
+  }
+
+  async function handleCreatePhrase() {
+    if (!token || !newPhrase.trim()) return;
+    setCreatingPhrase(true);
+    setError("");
+    try {
+      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), token);
+      setNewPhrase("");
+      setNewPhraseFilter("");
+      setPhrases(await listPhrases(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create phrase");
+    } finally {
+      setCreatingPhrase(false);
+    }
+  }
+
+  async function handleDeletePhrase(id: number) {
+    if (!token) return;
+    setError("");
+    try {
+      await deletePhrase(id, token);
+      setPhrases(await listPhrases(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete phrase");
     }
   }
 
@@ -1796,6 +1833,74 @@ export default function SettingsPage() {
                       Delete
                     </button>
                   </span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+        )}
+
+        {/* Custom zero-LLM voice/chat phrases */}
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Custom phrases</h2>
+          <p className="text-[10px] text-zinc-500">
+            An exact phrase — typed or, after &quot;hey jarvis&quot;, spoken — that skips the AI
+            entirely and switches lights/switches instantly (Home Assistant). E.g. &quot;daddy&apos;s
+            home&quot; → on, filtered to &quot;govee&quot;. Leave the filter blank to control every
+            light and switch.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+            <input
+              type="text"
+              placeholder="Phrase, e.g. daddy's home"
+              value={newPhrase}
+              onChange={(e) => setNewPhrase(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <select
+              value={newPhraseAction}
+              onChange={(e) => setNewPhraseAction(e.target.value as "on" | "off" | "toggle")}
+              className={INPUT_CLASS}
+            >
+              <option value="on" className="bg-zinc-900">on</option>
+              <option value="off" className="bg-zinc-900">off</option>
+              <option value="toggle" className="bg-zinc-900">toggle</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Device filter (optional, e.g. govee)"
+              value={newPhraseFilter}
+              onChange={(e) => setNewPhraseFilter(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <button
+              onClick={handleCreatePhrase}
+              disabled={creatingPhrase || !newPhrase.trim()}
+              className={BUTTON_CLASS}
+            >
+              {creatingPhrase ? "Adding..." : "Add"}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {phrases.length === 0 ? (
+              <p className="text-[10px] text-zinc-600">No custom phrases yet.</p>
+            ) : (
+              phrases.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
+                >
+                  <span className="text-xs text-zinc-100 min-w-0">
+                    &quot;{p.phrase}&quot;
+                    <span className="text-[10px] text-zinc-600 block truncate">
+                      {p.action}
+                      {p.device_filter && ` — matching "${p.device_filter}"`}
+                    </span>
+                  </span>
+                  <button onClick={() => handleDeletePhrase(p.id)} className={`${BUTTON_CLASS} shrink-0`}>
+                    Delete
+                  </button>
                 </div>
               ))
             )}

@@ -47,11 +47,13 @@ the browser and satellites.
 import asyncio
 import io
 import queue
+import time
 import wave
 
 import numpy as np
 
 import agent
+import local_actions
 import memory
 import voice
 from config import get_settings
@@ -72,6 +74,16 @@ class _Command:
         self.interrupted = False  # set by the mic loop on barge-in, checked by the player
         self.spoken: list[str] = []  # sentences already played (for the interrupt save)
         self.saved = False  # assistant reply already written to memory by the agent
+
+
+async def _speak_direct(cmd: _Command, text: str, sd, output_device) -> None:
+    """Speak a deterministic local-action prompt/result without an LLM turn."""
+    wav = await voice.synthesize(text)
+    samples, sample_rate = _wav_to_samples(wav)
+    cmd.playing = True
+    cmd.spoken.append(text)
+    sd.play(samples, sample_rate, device=output_device)
+    await asyncio.to_thread(sd.wait)
 
 
 def _parse_device(value: str) -> int | str | None:
@@ -120,6 +132,7 @@ async def run(session_id: str) -> None:
     command_frames = 0
     followup_frames = 0  # frames left in the follow-up window
     cmd: _Command | None = None
+    pending_state: dict[str, local_actions.PendingLocalAction | None] = {"action": None}
 
     try:
         while True:
@@ -162,11 +175,13 @@ async def run(session_id: str) -> None:
                 # window so the next command needs no wake word. Empty-transcript
                 # and failed pipelines (nothing spoken) fall back to listening;
                 # barge-in never reaches here (it clears cmd in its own branch).
-                if settings.followup_window_seconds > 0 and finished.spoken:
+                pending = pending_state["action"]
+                pending_seconds = max(0.0, pending.expires_at - time.monotonic()) if pending else 0.0
+                if (settings.followup_window_seconds > 0 or pending_seconds > 0) and finished.spoken:
                     mode = "followup"
                     followup_frames = max(
                         1,
-                        int(settings.followup_window_seconds * voice.SAMPLE_RATE / voice.FRAME_SAMPLES),
+                        int(max(settings.followup_window_seconds, pending_seconds) * voice.SAMPLE_RATE / voice.FRAME_SAMPLES),
                     )
                     command_buffer = bytearray()
                     silence_frames = 0
@@ -208,7 +223,7 @@ async def run(session_id: str) -> None:
                 mode = "listening"
                 cmd = _Command()
                 cmd.task = asyncio.create_task(
-                    _run_command(cmd, pcm, session_id, sd, output_device, pcm_q)
+                    _run_command(cmd, pcm, session_id, sd, output_device, pcm_q, pending_state)
                 )
     except asyncio.CancelledError:
         return
@@ -218,11 +233,21 @@ async def run(session_id: str) -> None:
 
 
 async def _run_command(cmd: _Command, pcm: bytes, session_id: str, sd, output_device,
-                       pcm_q: queue.Queue) -> None:
+                       pcm_q: queue.Queue, pending_state: dict) -> None:
     try:
         text = (await voice.transcribe_pcm(pcm)).strip()
         if text:  # empty = false wake trigger on background noise
-            await _stream_reply(cmd, text, session_id, sd, output_device)
+            resolved = await local_actions.resolve(text, pending_state["action"])
+            if resolved is not None:
+                reply, pending_state["action"] = resolved
+                await _speak_direct(cmd, reply, sd, output_device)
+            else:
+                requested = local_actions.request(text)
+                if requested is not None:
+                    pending_state["action"] = requested
+                    await _speak_direct(cmd, local_actions.prompt(requested), sd, output_device)
+                else:
+                    await _stream_reply(cmd, text, session_id, sd, output_device)
     except asyncio.CancelledError:
         raise  # barge-in — the mic loop already stopped audio, drained, and reset
     except Exception as e:

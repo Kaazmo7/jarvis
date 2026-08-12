@@ -377,6 +377,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "browser_navigate": ToolDef(
         group="browser",
         requires_approval=True,
+        remote_blocked=True,
         describe=_desc_browser_navigate,
         usage=(
             "Use browser_navigate(url) to open a page in a browser, browser_click(selector) to "
@@ -404,6 +405,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "browser_click": ToolDef(
         group="browser",
         requires_approval=True,
+        remote_blocked=True,
         describe=_desc_browser_click,
         schema={
             "type": "function",
@@ -423,6 +425,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "browser_fill": ToolDef(
         group="browser",
         requires_approval=True,
+        remote_blocked=True,
         describe=_desc_browser_fill,
         schema={
             "type": "function",
@@ -443,6 +446,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "browser_submit": ToolDef(
         group="browser",
         requires_approval=True,
+        remote_blocked=True,
         describe=_desc_browser_submit,
         schema={
             "type": "function",
@@ -456,6 +460,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     "browser_get_text": ToolDef(
         group="browser",
         requires_approval=True,
+        remote_blocked=True,
         untrusted_source=True,
         describe=_desc_browser_get_text,
         schema={
@@ -469,6 +474,7 @@ TOOL_DEFS: dict[str, ToolDef] = {
     ),
     "browser_close": ToolDef(
         group="browser",
+        remote_blocked=True,
         schema={
             "type": "function",
             "function": {

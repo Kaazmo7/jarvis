@@ -12,7 +12,7 @@ from kokoro_onnx import Kokoro
 from openwakeword.model import Model as WakewordModel
 from piper import PiperVoice
 
-from config import install_root
+from config import get_settings, install_root
 
 # Shares config.install_root() so a frozen build (where __file__ points into the
 # PyInstaller bundle, not the project) resolves voice_models the same way .env
@@ -24,6 +24,8 @@ _KOKORO_MODEL_PATH = _VOICE_MODELS_DIR / "kokoro-v1.0.onnx"
 _KOKORO_VOICES_PATH = _VOICE_MODELS_DIR / "voices-v1.0.bin"
 _KOKORO_VOICE = "bm_george"
 _WAKEWORD_MODEL_PATH = _VOICE_MODELS_DIR / "hey_jarvis_v0.1.onnx"
+_JARVIS_WAKEWORD_MODEL_PATH = _VOICE_MODELS_DIR / "jarvis.onnx"
+_JARVIS_VERIFIER_PATH = _VOICE_MODELS_DIR / "jarvis_verifier.pkl"
 _MELSPEC_MODEL_PATH = _VOICE_MODELS_DIR / "melspectrogram.onnx"
 _EMBEDDING_MODEL_PATH = _VOICE_MODELS_DIR / "embedding_model.onnx"
 
@@ -49,22 +51,45 @@ def _kokoro() -> Kokoro:
     return Kokoro(str(_KOKORO_MODEL_PATH), str(_KOKORO_VOICES_PATH))
 
 
-@lru_cache
-def _wakeword() -> WakewordModel:
+def wakeword_ready() -> bool:
+    """The one-word detector is only safe with its personal verifier."""
+    settings = get_settings()
+    selected = _JARVIS_WAKEWORD_MODEL_PATH if settings.wakeword_model == "jarvis" else _WAKEWORD_MODEL_PATH
+    verifier_ok = settings.wakeword_model != "jarvis" or _JARVIS_VERIFIER_PATH.exists()
+    return selected.exists() and verifier_ok and _MELSPEC_MODEL_PATH.exists() and _EMBEDDING_MODEL_PATH.exists()
+
+
+def _wakeword_spec() -> tuple[Path, str, Path | None]:
+    if get_settings().wakeword_model == "jarvis":
+        return _JARVIS_WAKEWORD_MODEL_PATH, "jarvis", _JARVIS_VERIFIER_PATH
+    return _WAKEWORD_MODEL_PATH, WAKEWORD_NAME, None
+
+
+@lru_cache(maxsize=2)
+def _wakeword(model_path: str, model_name: str, verifier_path: str = "") -> WakewordModel:
+    kwargs = {}
+    if verifier_path:
+        kwargs = {
+            "custom_verifier_models": {model_name: verifier_path},
+            "custom_verifier_threshold": get_settings().wakeword_verifier_threshold,
+        }
     return WakewordModel(
-        wakeword_models=[str(_WAKEWORD_MODEL_PATH)],
+        wakeword_models=[model_path],
         inference_framework="onnx",
         melspec_model_path=str(_MELSPEC_MODEL_PATH),
         embedding_model_path=str(_EMBEDDING_MODEL_PATH),
+        **kwargs,
     )
 
 
 def predict_wakeword(frame: np.ndarray) -> float:
-    return _wakeword().predict(frame)[WAKEWORD_NAME]
+    path, name, verifier = _wakeword_spec()
+    return _wakeword(str(path), name, str(verifier) if verifier else "").predict(frame)[name]
 
 
 def reset_wakeword() -> None:
-    _wakeword().reset()
+    path, name, verifier = _wakeword_spec()
+    _wakeword(str(path), name, str(verifier) if verifier else "").reset()
 
 
 def _transcribe_sync(audio_bytes: bytes) -> str:

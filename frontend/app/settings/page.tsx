@@ -223,6 +223,7 @@ const SECTIONS: SectionDef[] = [
       { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },
       { name: "audio_input_device", label: "Audio input device (index or name, blank = default)", kind: "text" },
       { name: "audio_output_device", label: "Audio output device (index or name, blank = default)", kind: "text" },
+      { name: "wakeword_model", label: "Wake word (Jarvis requires a trained personal verifier)", kind: "select", options: ["hey_jarvis", "jarvis"] },
       { name: "bargein_enabled", label: "Barge-in (say 'hey jarvis' to interrupt a reply)", kind: "checkbox" },
       { name: "bargein_threshold", label: "Barge-in wake threshold (above the wake word threshold)", kind: "text" },
     ],
@@ -255,6 +256,7 @@ const SECTIONS: SectionDef[] = [
         kind: "checkbox",
       },
       { name: "wakeword_threshold", label: "Wake word threshold", kind: "text" },
+      { name: "wakeword_verifier_threshold", label: "Jarvis verifier threshold", kind: "text" },
       { name: "silence_rms_threshold", label: "Silence RMS threshold", kind: "text" },
       { name: "silence_frames_to_stop", label: "Silence frames to stop", kind: "text" },
       { name: "max_command_frames", label: "Max command frames", kind: "text" },
@@ -351,8 +353,9 @@ export default function SettingsPage() {
   const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
   const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
   const [newPhrase, setNewPhrase] = useState("");
-  const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle">("on");
+  const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle" | "none">("on");
   const [newPhraseFilter, setNewPhraseFilter] = useState("");
+  const [newPhraseSpotify, setNewPhraseSpotify] = useState("");
   const [creatingPhrase, setCreatingPhrase] = useState(false);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
@@ -708,9 +711,10 @@ export default function SettingsPage() {
     setCreatingPhrase(true);
     setError("");
     try {
-      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), token);
+      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), newPhraseSpotify.trim(), token);
       setNewPhrase("");
       setNewPhraseFilter("");
+      setNewPhraseSpotify("");
       setPhrases(await listPhrases(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create phrase");
@@ -1852,7 +1856,7 @@ export default function SettingsPage() {
             home&quot; → on, filtered to &quot;govee&quot;. Leave the filter blank to control every
             light and switch.
           </p>
-          <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
+          <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto]">
             <input
               type="text"
               placeholder="Phrase, e.g. daddy's home"
@@ -1862,18 +1866,26 @@ export default function SettingsPage() {
             />
             <select
               value={newPhraseAction}
-              onChange={(e) => setNewPhraseAction(e.target.value as "on" | "off" | "toggle")}
+              onChange={(e) => setNewPhraseAction(e.target.value as "on" | "off" | "toggle" | "none")}
               className={INPUT_CLASS}
             >
               <option value="on" className="bg-zinc-900">on</option>
               <option value="off" className="bg-zinc-900">off</option>
               <option value="toggle" className="bg-zinc-900">toggle</option>
+              <option value="none" className="bg-zinc-900">no light action</option>
             </select>
             <input
               type="text"
               placeholder="Device filter (optional, e.g. govee)"
               value={newPhraseFilter}
               onChange={(e) => setNewPhraseFilter(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <input
+              type="text"
+              placeholder="Spotify search (optional)"
+              value={newPhraseSpotify}
+              onChange={(e) => setNewPhraseSpotify(e.target.value)}
               className={INPUT_CLASS}
             />
             <button

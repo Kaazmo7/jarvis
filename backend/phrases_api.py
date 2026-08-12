@@ -16,13 +16,14 @@ from auth import get_current_user
 
 router = APIRouter(prefix="/phrases", tags=["phrases"])
 
-_VALID_ACTIONS = {"on", "off", "toggle"}
+_VALID_ACTIONS = {"on", "off", "toggle", "none"}
 
 
 class PhraseCreate(BaseModel):
     phrase: str
     action: str
     device_filter: str = ""
+    spotify_query: str = ""
 
 
 @router.post("")
@@ -32,9 +33,14 @@ async def create_phrase(body: PhraseCreate, _user: Annotated[str, Depends(get_cu
         raise HTTPException(status_code=400, detail="phrase is required")
     action = body.action.strip().lower()
     if action not in _VALID_ACTIONS:
-        raise HTTPException(status_code=400, detail="action must be 'on', 'off', or 'toggle'")
+        raise HTTPException(status_code=400, detail="action must be 'on', 'off', 'toggle', or 'none'")
+    spotify_query = body.spotify_query.strip()
+    if action == "none" and not spotify_query:
+        raise HTTPException(status_code=400, detail="choose a light action or a Spotify query")
     try:
-        phrase_id = await memory.create_custom_phrase(phrase, action, body.device_filter.strip())
+        phrase_id = await memory.create_custom_phrase(
+            phrase, action, body.device_filter.strip(), spotify_query
+        )
     except aiosqlite.IntegrityError:
         raise HTTPException(status_code=409, detail=f"the phrase '{phrase}' is already registered")
     return {"id": phrase_id}

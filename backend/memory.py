@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+import re
 from pathlib import Path
 
 import aiosqlite
@@ -268,8 +269,9 @@ async def init_db() -> None:
             CREATE TABLE IF NOT EXISTS custom_phrases (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 phrase        TEXT NOT NULL UNIQUE,
-                action        TEXT NOT NULL,            -- on | off | toggle
+                action        TEXT NOT NULL,            -- on | off | toggle | none
                 device_filter TEXT NOT NULL DEFAULT '', -- substring match; '' = all lights/switches
+                spotify_query TEXT NOT NULL DEFAULT '', -- optional query to start playing
                 created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
@@ -298,6 +300,12 @@ async def init_db() -> None:
                 "    SELECT MAX(c2.id) FROM conversations c2"
                 "    WHERE c2.session_id = conversations.session_id AND c2.id < conversations.id"
                 ")"
+            )
+        async with db.execute("PRAGMA table_info(custom_phrases)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "spotify_query" not in columns:
+            await db.execute(
+                "ALTER TABLE custom_phrases ADD COLUMN spotify_query TEXT NOT NULL DEFAULT ''"
             )
         # After the column exists either way — an old DB's executescript above
         # couldn't have created this index (no such column yet).
@@ -1101,17 +1109,20 @@ async def delete_webhook(webhook_id: int) -> bool:
 def _normalize_phrase(phrase: str) -> str:
     """Lowercased, whitespace-collapsed, trailing punctuation stripped — so
     "Daddy's home!" (typed) and "daddy's home" (STT) match the same row."""
-    return " ".join(phrase.strip().lower().split()).rstrip(".!?")
+    normalized = " ".join(phrase.strip().lower().split()).rstrip(".!?")
+    return re.sub(r"\s+(?:please|pls)$", "", normalized)
 
 
-async def create_custom_phrase(phrase: str, action: str, device_filter: str = "") -> int:
+async def create_custom_phrase(
+    phrase: str, action: str, device_filter: str = "", spotify_query: str = ""
+) -> int:
     """quick_commands.py trigger phrase → light/switch action. Raises
     aiosqlite.IntegrityError if the normalized phrase is already registered;
     the API turns that into a 409."""
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute(
-            "INSERT INTO custom_phrases (phrase, action, device_filter) VALUES (?, ?, ?)",
-            (_normalize_phrase(phrase), action, device_filter),
+            "INSERT INTO custom_phrases (phrase, action, device_filter, spotify_query) VALUES (?, ?, ?, ?)",
+            (_normalize_phrase(phrase), action, device_filter, spotify_query),
         )
         await db.commit()
         return cursor.lastrowid
@@ -1121,7 +1132,8 @@ async def list_custom_phrases() -> list[dict]:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, phrase, action, device_filter, created_at FROM custom_phrases ORDER BY id"
+            "SELECT id, phrase, action, device_filter, spotify_query, created_at "
+            "FROM custom_phrases ORDER BY id"
         ) as cursor:
             rows = await cursor.fetchall()
     return [dict(r) for r in rows]
@@ -1132,7 +1144,7 @@ async def find_custom_phrase(text: str) -> dict | None:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, phrase, action, device_filter FROM custom_phrases WHERE phrase = ?",
+            "SELECT id, phrase, action, device_filter, spotify_query FROM custom_phrases WHERE phrase = ?",
             (_normalize_phrase(text),),
         ) as cursor:
             row = await cursor.fetchone()

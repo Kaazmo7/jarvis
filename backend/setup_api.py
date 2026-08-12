@@ -125,6 +125,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     "announce_enabled": _FieldMeta(),
     # Voice wake-word tuning
     "wakeword_threshold": _FieldMeta(),
+    "wakeword_model": _FieldMeta(restart_required=True),
+    "wakeword_verifier_threshold": _FieldMeta(restart_required=True),
     "silence_rms_threshold": _FieldMeta(),
     "silence_frames_to_stop": _FieldMeta(),
     "max_command_frames": _FieldMeta(),
@@ -341,11 +343,7 @@ async def setup_status(
             "kokoro": _safe(
                 lambda: voice._KOKORO_MODEL_PATH.exists() and voice._KOKORO_VOICES_PATH.exists()
             ),
-            "wakeword": _safe(
-                lambda: voice._WAKEWORD_MODEL_PATH.exists()
-                and voice._MELSPEC_MODEL_PATH.exists()
-                and voice._EMBEDDING_MODEL_PATH.exists()
-            ),
+            "wakeword": _safe(voice.wakeword_ready),
         },
         "playwright": {"chromium": _safe(_playwright_chromium_installed)},
     }

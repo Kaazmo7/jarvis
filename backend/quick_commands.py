@@ -29,6 +29,7 @@ from dataclasses import dataclass
 
 import memory
 import tools.homeassistant as ha_tool
+import tools.spotify as spotify_tool
 import tools.timers as timers_tool
 
 
@@ -36,6 +37,9 @@ import tools.timers as timers_tool
 class QuickResult:
     reply: str
     tool_name: str  # the underlying ToolDef name — for tools_used/audit parity with normal tool calls
+
+
+    additional_tools: tuple[str, ...] = ()
 
 
 # --- Timers --------------------------------------------------------------
@@ -123,8 +127,17 @@ async def _match_custom_phrase(text: str) -> QuickResult | None:
     row = await memory.find_custom_phrase(text)
     if row is None:
         return None
-    reply = await ha_tool.find_and_control(row["device_filter"] or None, row["action"])
-    return QuickResult(reply, "control_device")
+    replies: list[str] = []
+    tool_names: list[str] = []
+    if row["action"] != "none":
+        replies.append(await ha_tool.find_and_control(row["device_filter"] or None, row["action"]))
+        tool_names.append("control_device")
+    if row["spotify_query"]:
+        replies.append(await spotify_tool.spotify_play(row["spotify_query"]))
+        tool_names.append("spotify_play")
+    if not replies:
+        return None
+    return QuickResult(" ".join(replies), tool_names[0], tuple(tool_names[1:]))
 
 
 # Order matters: the user's own custom phrases first, then more specific

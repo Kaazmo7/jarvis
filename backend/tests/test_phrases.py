@@ -79,6 +79,29 @@ async def test_quick_commands_empty_device_filter_means_all():
     assert row["device_filter"] == ""
 
 
+async def test_scene_runs_lights_and_spotify_and_tolerates_please(monkeypatch):
+    await memory.create_custom_phrase("gaming mode", "on", "desk", "gaming focus")
+    lights, music = [], []
+
+    async def fake_lights(name, action):
+        lights.append((name, action))
+        return "Desk lights on."
+
+    async def fake_spotify(query):
+        music.append(query)
+        return "Playing gaming focus."
+
+    monkeypatch.setattr(quick_commands.ha_tool, "find_and_control", fake_lights)
+    monkeypatch.setattr(quick_commands.spotify_tool, "spotify_play", fake_spotify)
+    result = await quick_commands.match_and_run("Gaming mode please!")
+
+    assert lights == [("desk", "on")]
+    assert music == ["gaming focus"]
+    assert result is not None
+    assert result.tool_name == "control_device"
+    assert result.additional_tools == ("spotify_play",)
+
+
 # --- /phrases API ----------------------------------------------------------
 
 
@@ -96,6 +119,7 @@ def test_create_list_delete_round_trip():
         assert len(listed) == 1
         assert listed[0]["phrase"] == "daddy's home"
         assert listed[0]["action"] == "on"
+        assert listed[0]["spotify_query"] == ""
 
         deleted = client.delete(f"/phrases/{phrase_id}", headers=_auth())
         assert deleted.status_code == 200
@@ -106,6 +130,14 @@ def test_create_rejects_invalid_action():
     with TestClient(main.app) as client:
         resp = client.post(
             "/phrases", json={"phrase": "test", "action": "explode"}, headers=_auth()
+        )
+        assert resp.status_code == 400
+
+
+def test_create_rejects_empty_scene():
+    with TestClient(main.app) as client:
+        resp = client.post(
+            "/phrases", json={"phrase": "nothing", "action": "none"}, headers=_auth()
         )
         assert resp.status_code == 400
 

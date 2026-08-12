@@ -587,8 +587,9 @@ export async function deleteWebhook(id: number, token: string): Promise<void> {
 export type CustomPhrase = {
   id: number;
   phrase: string;
-  action: "on" | "off" | "toggle";
+  action: "on" | "off" | "toggle" | "none";
   device_filter: string;
+  spotify_query: string;
   created_at: string;
 };
 
@@ -600,12 +601,13 @@ export async function createPhrase(
   phrase: string,
   action: string,
   deviceFilter: string,
+  spotifyQuery: string,
   token: string
 ): Promise<{ id: number }> {
   const res = await fetch(`${apiBase()}/phrases`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ phrase, action, device_filter: deviceFilter }),
+    body: JSON.stringify({ phrase, action, device_filter: deviceFilter, spotify_query: spotifyQuery }),
   });
   handleUnauthorized(res);
   if (!res.ok) {

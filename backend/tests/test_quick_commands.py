@@ -28,7 +28,7 @@ def _recorder(ret="ok"):
 # gate, so every tool name it can produce MUST stay ungated and remote-allowed
 # in tool_registry.py — enforced here rather than at runtime.
 
-_QUICK_TOOL_NAMES = {"set_timer", "cancel_timer", "list_timers", "control_device"}
+_QUICK_TOOL_NAMES = {"set_timer", "cancel_timer", "list_timers", "control_device", "spotify_play"}
 
 
 def test_quick_command_tools_stay_ungated_and_remote_allowed():

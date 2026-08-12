@@ -1354,8 +1354,10 @@ async def stream_chat(
         # through to the normal round loop unchanged.
         quick = None if image_b64 else await quick_commands.match_and_run(message)
         if quick is not None:
-            await memory.save_message(session_id, "assistant", quick.reply, tools_used=[quick.tool_name])
-            await memory.log_tool_call(quick.tool_name, origin, "", session_id=session_id)
+            tools_used = [quick.tool_name, *quick.additional_tools]
+            await memory.save_message(session_id, "assistant", quick.reply, tools_used=tools_used)
+            for tool_name in tools_used:
+                await memory.log_tool_call(tool_name, origin, "", session_id=session_id)
             # _maybe_title's LLM-generated title would defeat the point of a
             # zero-LLM turn — name the session from the raw message instead,
             # same as _maybe_title's own no-LLM fallback.
@@ -1364,7 +1366,7 @@ async def stream_chat(
             yield {"type": "token", "text": quick.reply}
             yield {
                 "type": "done", "session_id": session_id,
-                "tools_used": [quick.tool_name], "tool_details": [quick.reply],
+                "tools_used": tools_used, "tool_details": [quick.reply],
                 "images": [],
             }
             return

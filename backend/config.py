@@ -2,6 +2,7 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -216,8 +217,10 @@ class Settings(BaseSettings):
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500
-    silence_frames_to_stop: int = 15
+    silence_frames_to_stop: int = 8
     max_command_frames: int = 100
+    wakeword_model: Literal["hey_jarvis", "jarvis"] = "hey_jarvis"
+    wakeword_verifier_threshold: float = 0.1
 
     # Milestone E — native always-on local voice
     local_voice_enabled: bool = False

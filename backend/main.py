@@ -38,7 +38,7 @@ import webhooks
 from tools import timers as timers_tool
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
-from auth import decode_token, get_current_user, router as auth_router
+from auth import decode_token, get_current_user, remote_bootstrap_blocked, router as auth_router
 from config import Settings, get_settings
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
@@ -482,6 +482,12 @@ async def device_ws(websocket: WebSocket):
     """Milestone B — the device protocol socket (see device.py for the wire
     protocol). Replaces both /events (Milestone A) and /voice/listen (Phase 10)."""
     settings = get_settings()
+    # Device sockets decode a JWT directly rather than going through the HTTP
+    # dependency.  Apply the same fresh-install remote lockout here so the
+    # documented default JWT secret cannot mint a remote device connection.
+    if remote_bootstrap_blocked(websocket.headers, settings):
+        await websocket.close(code=1008)
+        return
     token = websocket.query_params.get("token")
     if not token:
         await websocket.close(code=1008)

@@ -175,3 +175,67 @@ def test_login_ignores_totp_when_secret_blank():
     finally:
         main.app.dependency_overrides.clear()
         limiter.enabled = True
+
+
+def test_remote_login_rejects_default_bootstrap_credentials():
+    # Fresh-install credentials are only a local setup mechanism.  The tunnel
+    # must never accept them, even before the user has changed the password.
+    test_settings = Settings(
+        jarvis_username="admin",
+        jarvis_password="changeme",
+        jwt_secret="dev-secret-change-before-exposing-to-network",
+    )
+    main.app.dependency_overrides[get_settings] = lambda: test_settings
+    limiter.enabled = False
+    try:
+        with TestClient(main.app) as client:
+            response = client.post(
+                "/auth/login",
+                data={"username": "admin", "password": "changeme"},
+                headers={"CF-Connecting-IP": "203.0.113.1"},
+            )
+        assert response.status_code == 403
+    finally:
+        main.app.dependency_overrides.clear()
+        limiter.enabled = True
+
+
+def test_remote_access_rejects_a_token_forged_with_default_jwt_secret():
+    test_settings = Settings(
+        jarvis_username="admin",
+        jarvis_password="changeme",
+        jwt_secret="dev-secret-change-before-exposing-to-network",
+    )
+    main.app.dependency_overrides[get_settings] = lambda: test_settings
+    limiter.enabled = False
+    try:
+        forged = create_access_token(test_settings)
+        with TestClient(main.app) as client:
+            response = client.get(
+                "/me",
+                headers={
+                    "Authorization": f"Bearer {forged}",
+                    "CF-Connecting-IP": "203.0.113.1",
+                },
+            )
+        assert response.status_code == 403
+    finally:
+        main.app.dependency_overrides.clear()
+        limiter.enabled = True
+
+
+def test_local_login_allows_initial_setup_credentials():
+    test_settings = Settings(
+        jarvis_username="admin",
+        jarvis_password="changeme",
+        jwt_secret="dev-secret-change-before-exposing-to-network",
+    )
+    main.app.dependency_overrides[get_settings] = lambda: test_settings
+    limiter.enabled = False
+    try:
+        with TestClient(main.app) as client:
+            response = client.post("/auth/login", data={"username": "admin", "password": "changeme"})
+        assert response.status_code == 200
+    finally:
+        main.app.dependency_overrides.clear()
+        limiter.enabled = True

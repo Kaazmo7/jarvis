@@ -62,6 +62,16 @@ from config import get_settings
 # speaker and room decay before listening resumes. Raise this if the tail end
 # of a reply retriggers the wake word.
 _PLAYBACK_TAIL_SECONDS = 0.6
+_RETRY_SECONDS = 5
+_STATUS = {"state": "off", "detail": ""}
+
+
+def status() -> dict[str, str]:
+    return dict(_STATUS)
+
+
+def _set_status(state: str, detail: str = "") -> None:
+    _STATUS.update(state=state, detail=detail)
 
 
 class _Command:
@@ -81,6 +91,7 @@ async def _speak_direct(cmd: _Command, text: str, sd, output_device) -> None:
     wav = await voice.synthesize(text)
     samples, sample_rate = _wav_to_samples(wav)
     cmd.playing = True
+    _set_status("speaking")
     cmd.spoken.append(text)
     sd.play(samples, sample_rate, device=output_device)
     await asyncio.to_thread(sd.wait)
@@ -95,12 +106,27 @@ def _parse_device(value: str) -> int | str | None:
 
 
 async def run(session_id: str) -> None:
+    """Keep the room microphone alive across unplug/replug and driver faults."""
+    while True:
+        try:
+            await _run_once(session_id)
+        except asyncio.CancelledError:
+            _set_status("off")
+            raise
+        except Exception as e:
+            _set_status("error", str(e))
+            print(f"WARNING: local voice loop crashed; retrying in {_RETRY_SECONDS}s: {e}")
+        await asyncio.sleep(_RETRY_SECONDS)
+
+
+async def _run_once(session_id: str) -> None:
     # Lazy import: sounddevice binds the native PortAudio lib, which can fail to
     # load. The flag is off by default, so a missing/broken PortAudio must not
     # break backend startup or `import local_voice` in main.py.
     try:
         import sounddevice as sd
     except Exception as e:  # ImportError, or a native-load OSError
+        _set_status("error", f"sounddevice unavailable: {e}")
         print(f"WARNING: local voice disabled — could not import sounddevice: {e}")
         return
 
@@ -120,10 +146,12 @@ async def run(session_id: str) -> None:
         )
         stream.start()
     except Exception as e:  # PortAudioError, bad device index/name, no mic
+        _set_status("error", f"microphone unavailable: {e}")
         print(f"WARNING: local voice disabled — could not open audio input: {e}")
         return
 
     print("Local voice active — say 'hey jarvis' to talk.")
+    _set_status("listening")
     output_device = _parse_device(get_settings().audio_output_device)
 
     mode = "listening"  # "listening" | "awake" | "followup" (Milestone X)
@@ -141,6 +169,11 @@ async def run(session_id: str) -> None:
             if len(samples) == 0:
                 continue
             settings = get_settings()  # per-frame so barge-in toggles apply without restart
+            if settings.local_voice_muted:
+                _set_status("muted")
+                continue
+            if _STATUS["state"] == "muted":
+                _set_status("listening")
 
             if cmd is not None:
                 if not cmd.task.done():
@@ -171,6 +204,7 @@ async def run(session_id: str) -> None:
                     continue
                 finished = cmd
                 cmd = None  # pipeline finished (it drained + reset before exiting)
+                _set_status("listening")
                 # Milestone X — a reply was actually spoken: open the follow-up
                 # window so the next command needs no wake word. Empty-transcript
                 # and failed pipelines (nothing spoken) fall back to listening;
@@ -222,6 +256,7 @@ async def run(session_id: str) -> None:
                 command_buffer = bytearray()
                 mode = "listening"
                 cmd = _Command()
+                _set_status("processing")
                 cmd.task = asyncio.create_task(
                     _run_command(cmd, pcm, session_id, sd, output_device, pcm_q, pending_state)
                 )
@@ -337,6 +372,7 @@ async def _play_worker(cmd: _Command, wav_q: asyncio.Queue, sd, output_device) -
         # The barge-in window opens with the first audible audio and stays open
         # through inter-sentence gaps (playing is never cleared mid-reply).
         cmd.playing = True
+        _set_status("speaking")
         cmd.spoken.append(text)
         sd.play(samples, sample_rate, device=output_device)
         await asyncio.to_thread(sd.wait)

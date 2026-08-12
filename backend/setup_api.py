@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 import agent
 import envfile
+import local_voice
 import secrets_store
 import voice
 from auth import get_current_user
@@ -132,6 +133,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     "max_command_frames": _FieldMeta(),
     # Native always-on local voice — the loop is started (or not) in lifespan
     "local_voice_enabled": _FieldMeta(restart_required=True),
+    "local_voice_muted": _FieldMeta(),
     "audio_input_device": _FieldMeta(restart_required=True),
     "audio_output_device": _FieldMeta(restart_required=True),
     # Barge-in — read per-frame via get_settings(), no restart needed
@@ -344,6 +346,7 @@ async def setup_status(
                 lambda: voice._KOKORO_MODEL_PATH.exists() and voice._KOKORO_VOICES_PATH.exists()
             ),
             "wakeword": _safe(voice.wakeword_ready),
+            "local": local_voice.status(),
         },
         "playwright": {"chromium": _safe(_playwright_chromium_installed)},
     }

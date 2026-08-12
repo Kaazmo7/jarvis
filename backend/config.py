@@ -224,6 +224,7 @@ class Settings(BaseSettings):
 
     # Milestone E — native always-on local voice
     local_voice_enabled: bool = False
+    local_voice_muted: bool = False
     audio_input_device: str = ""   # sounddevice index (digit) or name; "" = default
     audio_output_device: str = ""
 

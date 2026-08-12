@@ -221,6 +221,7 @@ const SECTIONS: SectionDef[] = [
     title: "Native voice",
     fields: [
       { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },
+      { name: "local_voice_muted", label: "Mute the always-on microphone (applies immediately)", kind: "checkbox" },
       { name: "audio_input_device", label: "Audio input device (index or name, blank = default)", kind: "text" },
       { name: "audio_output_device", label: "Audio output device (index or name, blank = default)", kind: "text" },
       { name: "wakeword_model", label: "Wake word (Jarvis requires a trained personal verifier)", kind: "select", options: ["hey_jarvis", "jarvis"] },
@@ -438,6 +439,16 @@ export default function SettingsPage() {
     getHealth().then(setHealth).catch(() => {});
     getMemoryOverview(token).then(setMemoryData).catch(() => {});
   }, [token]);
+
+  // The native microphone loop can be unplugged or recover while Jarvis is
+  // running, so refresh its status while its settings are on screen.
+  useEffect(() => {
+    if (!token || activeTab !== "voice") return;
+    const refresh = () => getSetupStatus(token).then(setStatus).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
+  }, [token, activeTab]);
 
   // BF: keep the category in the URL so links, refresh, and browser history
   // restore the same part of Settings.
@@ -1010,6 +1021,16 @@ export default function SettingsPage() {
             )}
             {jobs.spotify_oauth?.status === "done" && (
               <span className="text-xs text-zinc-300">connected</span>
+            )}
+          </div>
+        )}
+        {section.title === "Native voice" && status?.voice.local && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-xs">
+            <span className="text-zinc-300">
+              Microphone loop: <span className={status.voice.local.state === "error" ? "text-red-300" : "text-accent"}>{status.voice.local.state}</span>
+            </span>
+            {status.voice.local.detail && (
+              <span className="max-w-[60%] truncate text-zinc-500" title={status.voice.local.detail}>{status.voice.local.detail}</span>
             )}
           </div>
         )}

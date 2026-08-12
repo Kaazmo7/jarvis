@@ -358,7 +358,10 @@ export type SetupStatus = {
   calendar: { configured: boolean };
   weather: { configured: boolean };
   twofa: { enabled: boolean };
-  voice: { piper: boolean; kokoro: boolean; wakeword: boolean };
+  voice: {
+    piper: boolean; kokoro: boolean; wakeword: boolean;
+    local?: { state: string; detail: string };
+  };
   playwright: { chromium: boolean };
 };
 

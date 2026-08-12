@@ -32,6 +32,23 @@ async def test_remote_run_shell_is_blocked(fake_acompletion):
     assert any(e["tool"] == "run_shell" and e["status"] == "blocked-remote" for e in entries)
 
 
+async def test_remote_browser_navigation_is_blocked(fake_acompletion):
+    """A remote token holder can approve their own prompts, so browser tools
+    must not offer a route into localhost/private pages."""
+    fake_acompletion.responses.append(
+        make_tool_call_response("browser_navigate", {"url": "http://127.0.0.1:8000/health"})
+    )
+    fake_acompletion.responses.append(make_text_response("I can't browse locally from remote."))
+
+    result = await agent.chat("open the local dashboard", session_id="s", remote=True, origin="remote")
+
+    assert result.approval is None
+    assert "browser_navigate" not in result.tools_used
+    assert len(agent._PENDING) == 0
+    entries = await memory.get_audit_log()
+    assert any(e["tool"] == "browser_navigate" and e["status"] == "blocked-remote" for e in entries)
+
+
 async def test_local_run_shell_still_prompts_for_approval(fake_acompletion):
     fake_acompletion.responses.append(
         make_tool_call_response("run_shell", {"command": "echo hi"}, call_id="call_1")

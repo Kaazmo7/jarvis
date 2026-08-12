@@ -9,7 +9,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel
 
 from config import Settings, get_settings
-from ratelimit import limiter
+from ratelimit import came_via_tunnel, limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -33,6 +33,19 @@ def create_access_token(settings: Settings) -> str:
         settings.jarvis_username,
         timedelta(minutes=settings.access_token_expire_minutes),
         settings,
+    )
+
+
+def remote_bootstrap_blocked(headers, settings: Settings) -> bool:
+    """Whether a fresh install is being accessed through the public tunnel.
+
+    This has to protect token verification as well as the login endpoint: the
+    default JWT secret is public, so blocking only a password login would still
+    let an attacker forge a bearer token.
+    """
+    return came_via_tunnel(headers) and (
+        settings.jarvis_password == Settings.model_fields["jarvis_password"].default
+        or settings.jwt_secret == Settings.model_fields["jwt_secret"].default
     )
 
 
@@ -85,9 +98,15 @@ def create_device_token(settings: Settings) -> tuple[str, str]:
 
 
 async def get_current_user(
+    request: Request,
     token: Annotated[str, Depends(oauth2_scheme)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> str:
+    if remote_bootstrap_blocked(request.headers, settings):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Initial setup must be completed from the local device before remote access is allowed",
+        )
     return verify_token(token, settings)
 
 
@@ -99,6 +118,15 @@ async def login(
     settings: Annotated[Settings, Depends(get_settings)],
     totp: Annotated[str | None, Form()] = None,
 ):
+    # A fresh install intentionally has documented bootstrap credentials so the
+    # local setup wizard is usable.  They must never be accepted through the
+    # public tunnel: the default JWT secret is equally dangerous because it can
+    # be used to mint a token without logging in.
+    if remote_bootstrap_blocked(request.headers, settings):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Initial setup must be completed from the local device before remote login is allowed",
+        )
     if (
         form_data.username != settings.jarvis_username
         or form_data.password != settings.jarvis_password

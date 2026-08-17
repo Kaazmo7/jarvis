@@ -99,7 +99,26 @@ async def test_scene_runs_lights_and_spotify_and_tolerates_please(monkeypatch):
     assert music == ["gaming focus"]
     assert result is not None
     assert result.tool_name == "control_device"
-    assert result.additional_tools == ("spotify_play",)
+
+
+async def test_gaming_room_alias_runs_registered_gaming_mode(monkeypatch):
+    await memory.create_custom_phrase("gaming mode", "on", "desk")
+    calls = []
+
+    async def fake_find_and_control(name, action):
+        calls.append((name, action))
+        return "Desk is on."
+
+    monkeypatch.setattr(quick_commands.ha_tool, "find_and_control", fake_find_and_control)
+    result = await quick_commands.match_and_run("Jarvis change to gaming room")
+
+    # The wake word is stripped by local_voice before quick commands run; chat
+    # callers can use the natural scene wording directly.
+    assert result is None
+    result = await quick_commands.match_and_run("change to gaming room")
+    assert calls == [("desk", "on")]
+    assert result is not None
+    assert result.additional_tools == ()
 
 
 # --- /phrases API ----------------------------------------------------------

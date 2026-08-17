@@ -119,12 +119,41 @@ async def _match_lights(text: str) -> QuickResult | None:
 
 # --- Custom user-defined phrases ------------------------------------------
 
+# Natural ways someone asks for a named dorm scene.  These do not create a
+# scene or guess at devices: they only resolve to its canonical phrase after
+# the user has explicitly registered that phrase in Settings.
+_SCENE_ALIASES = {
+    "gaming mode": ("gaming room", "game time", "game mode"),
+    "study mode": ("study room", "focus mode", "study time"),
+    "movie mode": ("movie room", "movie time", "movie night"),
+    "bedtime": ("bed mode", "night mode", "good night"),
+}
+_SCENE_REQUEST_RE = re.compile(
+    r"^(?:(?:change|switch|turn)\s+(?:to|on)\s+(?:the\s+)?)?(?P<scene>.+)$",
+    re.IGNORECASE,
+)
+
+
+def _scene_candidates(text: str) -> tuple[str, ...]:
+    """Return the literal phrase first, then its configured-scene aliases."""
+    normalized = " ".join(text.strip().lower().rstrip(".!?").split())
+    match = _SCENE_REQUEST_RE.match(normalized)
+    scene = match.group("scene") if match else normalized
+    for canonical, aliases in _SCENE_ALIASES.items():
+        if scene == canonical or scene in aliases:
+            return (text, canonical)
+    return (text,)
+
 
 async def _match_custom_phrase(text: str) -> QuickResult | None:
     """Settings-managed exact-phrase triggers ("daddy's home" → the Govee
     lights on) — checked first since they're a deliberate, specific user
     config, not a fallback pattern."""
-    row = await memory.find_custom_phrase(text)
+    row = None
+    for candidate in _scene_candidates(text):
+        row = await memory.find_custom_phrase(candidate)
+        if row is not None:
+            break
     if row is None:
         return None
     replies: list[str] = []

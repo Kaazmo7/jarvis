@@ -29,6 +29,10 @@ uvicorn main:app --reload
 
 API docs: `http://localhost:8000/docs`
 
+For the full contributor workflow, architecture map, testing expectations, and
+release process, read **[docs/contributing.md](docs/contributing.md)** and
+**[docs/releasing.md](docs/releasing.md)** before making a change.
+
 ## Status
 
 See `CLAUDE.md` for full architecture, build phases, and security notes.

@@ -33,3 +33,22 @@ async def test_cancel_never_runs_the_app(monkeypatch):
     reply, updated = await local_actions.resolve("cancel", pending)
     assert reply == "Cancelled."
     assert updated is None
+
+
+async def test_safe_media_and_lock_actions_require_confirmation(monkeypatch):
+    calls = []
+
+    def fake_run(action, label):
+        calls.append((action, label))
+        return f"Ran {action}"
+
+    monkeypatch.setattr(local_actions, "_run_local", fake_run)
+    pending = local_actions.request("volume down")
+    assert pending is not None and pending.action == "volume_down"
+    reply, updated = await local_actions.resolve("confirm", pending)
+    assert reply == "Ran volume_down"
+    assert updated is None
+    assert calls == [("volume_down", "volume down")]
+
+    pending = local_actions.request("lock screen")
+    assert pending is not None and pending.action == "lock"

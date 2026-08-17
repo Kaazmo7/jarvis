@@ -18,7 +18,8 @@ function spawnBackend() {
   // The supervisor owns the backend's lifecycle and health-restarts it, so a
   // crash or wedge self-heals and Electron is no longer the backend's owner.
   if (app.isPackaged) {
-    const exePath = path.join(process.resourcesPath, "jarvis-backend.exe");
+    const exeName = process.platform === "win32" ? "jarvis-backend.exe" : "jarvis-backend";
+    const exePath = path.join(process.resourcesPath, "backend", exeName);
     backendProcess = spawn(exePath, ["--supervise"]);
   } else {
     const backendDir = path.join(__dirname, "..", "backend");

@@ -16,7 +16,7 @@
     "productName": "Jarvis",
     "files": ["main.js", "package.json"],
     "extraResources": [
-      { "from": "../backend/dist/jarvis-backend.exe", "to": "jarvis-backend.exe" },
+      { "from": "../backend/dist", "to": "backend", "filter": ["jarvis-backend*"] },
       { "from": "../frontend/out", "to": "out" },
       { "from": "../frontend/app/favicon.ico", "to": "favicon.ico" }
     ],
@@ -24,6 +24,8 @@
       "target": "nsis",
       "icon": "../frontend/app/favicon.ico"
     },
+    "mac": { "target": ["dmg"] },
+    "linux": { "target": ["AppImage", "deb"] },
     "nsis": {
       "oneClick": true,
       "runAfterFinish": true

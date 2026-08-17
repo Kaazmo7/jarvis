@@ -1034,6 +1034,22 @@ export default function SettingsPage() {
             )}
           </div>
         )}
+        {section.title === "Native voice" && (
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => handleInstall("voice_check")}
+              disabled={jobs.voice_check?.status === "running"}
+              className={BUTTON_CLASS}
+            >
+              {jobs.voice_check?.status === "running" ? "Listening…" : "Test microphone & wake word"}
+            </button>
+            {jobs.voice_check?.detail && (
+              <span className={`text-xs ${jobs.voice_check.status === "error" ? "text-red-300" : "text-zinc-500"}`}>
+                {jobs.voice_check.detail}
+              </span>
+            )}
+          </div>
+        )}
       </section>
     );
   }

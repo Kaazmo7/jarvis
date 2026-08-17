@@ -121,6 +121,15 @@ async def test_gaming_room_alias_runs_registered_gaming_mode(monkeypatch):
     assert result.additional_tools == ()
 
 
+async def test_voice_help_lists_configured_scenes_without_an_llm():
+    await memory.create_custom_phrase("gaming mode", "on", "desk")
+    result = await quick_commands.match_and_run("What can I say?")
+    assert result is not None
+    assert result.tool_name == "voice_help"
+    assert "gaming mode" in result.reply
+    assert "open Steam" in result.reply
+
+
 # --- /phrases API ----------------------------------------------------------
 
 

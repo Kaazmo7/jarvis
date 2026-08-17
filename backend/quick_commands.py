@@ -54,6 +54,10 @@ _TIMER_LIST_PHRASES = {
     "/timers", "list timers", "list my timers", "what timers", "what timers are running",
     "show timers", "show my timers", "active timers",
 }
+_VOICE_HELP_PHRASES = {
+    "what can i say", "what can i say to you", "what commands can i say",
+    "what can you do", "voice help", "help with voice commands",
+}
 
 
 def _duration_seconds(match: re.Match) -> int:
@@ -92,6 +96,21 @@ async def _match_timer_set(text: str) -> QuickResult | None:
         return None
     label = label_m.group(1).strip().rstrip(".!? ") if label_m else ""
     return QuickResult(await timers_tool.set_timer(seconds, label), "set_timer")
+
+
+async def _match_voice_help(text: str) -> QuickResult | None:
+    if text.strip().lower().rstrip(".!?") not in _VOICE_HELP_PHRASES:
+        return None
+    scenes = await memory.list_custom_phrases()
+    configured = ", ".join(row["phrase"] for row in scenes[:5])
+    scene_help = f" Your configured scenes are: {configured}." if configured else ""
+    return QuickResult(
+        "You can say a configured scene, turn lights on or off, set a timer, "
+        "or ask a question. For this computer, say open Steam, Discord, or Spotify, "
+        "then confirm. You can also say volume up, volume down, mute audio, or lock screen, then confirm."
+        + scene_help,
+        "voice_help",
+    )
 
 
 # --- Smart-home lights/switches -------------------------------------------
@@ -173,7 +192,7 @@ async def _match_custom_phrase(text: str) -> QuickResult | None:
 # built-in patterns (cancel/list) before the looser "contains the word timer"
 # set-timer matcher.
 _MATCHERS = [
-    _match_custom_phrase, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
+    _match_custom_phrase, _match_voice_help, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
 ]
 
 

@@ -15,7 +15,7 @@ orjson>=3.10.0   # transitive dep of litellm's MCP handler, only imported once t
 aiosqlite>=0.20.0
 
 # Phase 1d — Search
-ddgs>=9.0.0
+ddgs>=9.15.0
 
 # Phase 2 — Email: uses stdlib imaplib/smtplib only, no extra dependencies
 

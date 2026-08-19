@@ -173,6 +173,25 @@ async def transcribe_pcm(pcm_bytes: bytes) -> str:
     return await asyncio.to_thread(_transcribe_pcm_sync, pcm_bytes)
 
 
+_STOP_COMMANDS = frozenset({"stop", "cancel", "stop jarvis", "cancel jarvis"})
+
+
+def is_stop_command_text(text: str) -> bool:
+    """Accept only an unambiguous, standalone playback-cancel phrase.
+
+    This intentionally does not use substring matching: a reply mentioning
+    "stop" must not interrupt itself through speaker echo, and normal speech
+    remains protected by the wake word.
+    """
+    normalized = " ".join(re.findall(r"[a-z]+", text.lower()))
+    return normalized in _STOP_COMMANDS
+
+
+async def is_stop_command(pcm_bytes: bytes) -> bool:
+    """Recognize a bare cancel phrase from a short, playback-only mic sample."""
+    return is_stop_command_text(await transcribe_pcm(pcm_bytes))
+
+
 async def synthesize(text: str) -> bytes:
     return await asyncio.to_thread(_synthesize_sync, text)
 

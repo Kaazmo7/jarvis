@@ -229,6 +229,7 @@ const SECTIONS: SectionDef[] = [
       { name: "wakeword_model", label: "Wake word (Jarvis requires a trained personal verifier)", kind: "select", options: ["hey_jarvis", "jarvis"] },
       { name: "bargein_enabled", label: "Barge-in (say 'hey jarvis' to interrupt a reply)", kind: "checkbox" },
       { name: "bargein_threshold", label: "Barge-in wake threshold (above the wake word threshold)", kind: "text" },
+      { name: "bare_stop_enabled", label: "Say 'stop' or 'cancel' to stop a spoken reply", kind: "checkbox" },
     ],
   },
   {

@@ -29,6 +29,12 @@ Milestone K made the reply streaming and interruptible:
   can't retrigger the wake word. bargein_threshold and _PLAYBACK_TAIL_SECONDS
   are the knobs most likely to need real-world tuning.
 
+- BARE STOP. While a reply is audibly playing, a short rolling speech sample
+  is also checked for the standalone phrases "stop" and "cancel". This gives
+  the local PC an immediate hands-free cancel without making normal room audio
+  an always-on command channel. The existing wake-word barge-in remains the
+  path for stopping a reply *and* giving the next command.
+
 Milestone X — follow-up window: with FOLLOWUP_WINDOW_SECONDS > 0, after a
 spoken reply finishes (playback + decay tail) the machine parks in "followup"
 instead of "listening": the first voiced frame (RMS over the silence threshold)
@@ -63,6 +69,10 @@ from config import get_settings
 # of a reply retriggers the wake word.
 _PLAYBACK_TAIL_SECONDS = 0.6
 _RETRY_SECONDS = 5
+# Keep just enough recent audio for Whisper to recognize a one-word command.
+_STOP_WINDOW_BYTES = voice.SAMPLE_RATE * 2 * 2
+_STOP_MIN_BYTES = voice.SAMPLE_RATE * 2 * 3 // 4
+_STOP_CHECK_SECONDS = 0.6
 _STATUS = {"state": "off", "detail": ""}
 
 
@@ -160,6 +170,9 @@ async def _run_once(session_id: str) -> None:
     command_frames = 0
     followup_frames = 0  # frames left in the follow-up window
     cmd: _Command | None = None
+    stop_buffer = bytearray()
+    stop_task: asyncio.Task[bool] | None = None
+    last_stop_check = 0.0
     pending_state: dict[str, local_actions.PendingLocalAction | None] = {"action": None}
 
     try:
@@ -178,8 +191,48 @@ async def _run_once(session_id: str) -> None:
             if cmd is not None:
                 if not cmd.task.done():
                     # Busy — frames are discarded, except while a reply is
-                    # audibly playing: then they feed the wake-word model so
-                    # "hey jarvis" can interrupt (Milestone K barge-in).
+                    # audibly playing: then they feed the wake-word model and
+                    # a deliberately narrow "stop" / "cancel" recognizer.
+                    if stop_task is not None and stop_task.done():
+                        try:
+                            said_stop = stop_task.result()
+                        except Exception as exc:
+                            print(f"WARNING: playback stop check failed: {exc}")
+                            said_stop = False
+                        stop_task = None
+                        if said_stop and cmd.playing:
+                            cmd.interrupted = True
+                            sd.stop()
+                            cmd.task.cancel()
+                            if cmd.spoken and not cmd.saved:
+                                await memory.save_message(
+                                    session_id, "assistant", " ".join(cmd.spoken) + " [interrupted]"
+                                )
+                            cmd = None
+                            stop_buffer = bytearray()
+                            _drain(pcm_q)
+                            voice.reset_wakeword()
+                            # Unlike wake-word barge-in, a bare "stop" does
+                            # not imply that the next words are a command.
+                            mode = "listening"
+                            continue
+
+                    if cmd.playing and settings.bare_stop_enabled:
+                        stop_buffer += chunk
+                        if len(stop_buffer) > _STOP_WINDOW_BYTES:
+                            del stop_buffer[:-_STOP_WINDOW_BYTES]
+                        now = time.monotonic()
+                        if (
+                            stop_task is None
+                            and len(stop_buffer) >= _STOP_MIN_BYTES
+                            and now - last_stop_check >= _STOP_CHECK_SECONDS
+                        ):
+                            # Transcription is off the event loop. Only one
+                            # check may run at once so it cannot compete with
+                            # the main command or build up CPU work.
+                            stop_task = asyncio.create_task(voice.is_stop_command(bytes(stop_buffer)))
+                            last_stop_check = now
+
                     if (
                         cmd.playing
                         and settings.bargein_enabled
@@ -188,6 +241,9 @@ async def _run_once(session_id: str) -> None:
                         cmd.interrupted = True
                         sd.stop()
                         cmd.task.cancel()
+                        if stop_task is not None:
+                            stop_task.cancel()
+                            stop_task = None
                         if cmd.spoken and not cmd.saved:
                             # The stream was cancelled before agent saved the
                             # reply — keep history coherent with what was heard.
@@ -201,9 +257,14 @@ async def _run_once(session_id: str) -> None:
                         command_buffer = bytearray()
                         silence_frames = 0
                         command_frames = 0
+                        stop_buffer = bytearray()
                     continue
                 finished = cmd
                 cmd = None  # pipeline finished (it drained + reset before exiting)
+                if stop_task is not None:
+                    stop_task.cancel()
+                    stop_task = None
+                stop_buffer = bytearray()
                 _set_status("listening")
                 # Milestone X — a reply was actually spoken: open the follow-up
                 # window so the next command needs no wake word. Empty-transcript
@@ -263,6 +324,8 @@ async def _run_once(session_id: str) -> None:
     except asyncio.CancelledError:
         return
     finally:
+        if stop_task is not None:
+            stop_task.cancel()
         stream.stop()
         stream.close()
 

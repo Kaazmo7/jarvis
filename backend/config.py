@@ -241,6 +241,9 @@ class Settings(BaseSettings):
     # because playback echo feeds the model during the barge-in window.
     bargein_enabled: bool = True
     bargein_threshold: float = 0.75
+    # A deliberately narrow speech recognizer that accepts only "stop" or
+    # "cancel" while the local speaker is actively playing a reply.
+    bare_stop_enabled: bool = True
 
     # Milestone X — follow-up window: after a spoken reply finishes, listen
     # this many seconds for a follow-up command WITHOUT the wake word (speech

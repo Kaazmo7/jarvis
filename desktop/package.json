@@ -1,6 +1,11 @@
 {
   "name": "jarvis-desktop",
-  "version": "1.0.6",
+  "version": "1.0.7",
+  "description": "A local-first desktop voice assistant for dorm-room automation.",
+  "author": {
+    "name": "Kaazmo7",
+    "email": "kaazmo7@users.noreply.github.com"
+  },
   "homepage": "https://github.com/Kaazmo7/jarvis",
   "private": true,
   "main": "main.js",

@@ -419,6 +419,16 @@ export default function ChatPage() {
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
 
+  // The ambient PC voice loop reports detailed, short-lived stages (STT,
+  // thinking, TTS, speaking) through setup status. Poll while this page is
+  // open so the dorm dashboard shows what is actually delaying a voice turn.
+  useEffect(() => {
+    if (!token) return;
+    const refreshVoicePipeline = () => getSetupStatus(token).then(setSetupStatus).catch(() => {});
+    const interval = window.setInterval(refreshVoicePipeline, 1500);
+    return () => window.clearInterval(interval);
+  }, [token]);
+
   // Hydrate the transcript from server-side history so navigating to Settings
   // (or a refresh) doesn't blank the chat. Ref-guarded against StrictMode's
   // double effect run; prepended so anything that already arrived stays.
@@ -1184,9 +1194,14 @@ export default function ChatPage() {
   const orbState: "idle" | "thinking" | "speaking" | "listening" =
     loading               ? "thinking"
     : orbAnalyser !== null  ? "speaking"
+    : voiceState === "processing" ? "thinking"
     : (recording || voiceState === "awake") ? "listening"
     : "idle";
   const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool.name}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
+  const localVoice = setupStatus?.voice.local;
+  const voicePipeline = localVoice && localVoice.state !== "off"
+    ? { value: localVoice.state, detail: localVoice.detail, active: localVoice.state !== "error" }
+    : { value: VOICE_STATE_LABEL[alwaysListening ? voiceState : "idle"], detail: alwaysListening ? "Browser microphone session" : "Enable always-listen or native voice", active: alwaysListening };
 
   if (!token) return null;
 
@@ -1282,13 +1297,14 @@ export default function ChatPage() {
       <section aria-label="Dorm dashboard" className="mx-4 mt-3 grid shrink-0 grid-cols-2 gap-2 sm:mx-6 sm:grid-cols-4">
         {[
           [connected ? "Connected" : "Reconnecting", "Jarvis link", connected],
-          [voiceState, "Microphone", voiceState !== "idle"],
+          [voicePipeline.value, "Voice pipeline", voicePipeline.active, voicePipeline.detail],
           [health?.voice?.state ?? "checking", "Voice engine", health?.voice?.state === "ready"],
           [setupStatus?.homeassistant.configured ? "ready" : "not connected", "Room controls", !!setupStatus?.homeassistant.configured],
-        ].map(([value, label, ok]) => (
+        ].map(([value, label, ok, detail]) => (
           <div key={String(label)} className="surface-card px-3 py-2">
             <p className={`font-hudmono text-[10px] uppercase tracking-[0.14em] ${ok ? "text-accent" : "text-zinc-500"}`}>{String(value)}</p>
             <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-zinc-600">{String(label)}</p>
+            {detail && <p className="mt-1 truncate text-[10px] text-zinc-500" title={String(detail)}>{String(detail)}</p>}
           </div>
         ))}
       </section>

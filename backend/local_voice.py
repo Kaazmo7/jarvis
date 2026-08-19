@@ -98,6 +98,7 @@ class _Command:
 
 async def _speak_direct(cmd: _Command, text: str, sd, output_device) -> None:
     """Speak a deterministic local-action prompt/result without an LLM turn."""
+    _set_status("synthesizing", "Preparing the spoken response.")
     wav = await voice.synthesize(text)
     samples, sample_rate = _wav_to_samples(wav)
     cmd.playing = True
@@ -317,7 +318,7 @@ async def _run_once(session_id: str) -> None:
                 command_buffer = bytearray()
                 mode = "listening"
                 cmd = _Command()
-                _set_status("processing")
+                _set_status("transcribing", "Turning your request into text.")
                 cmd.task = asyncio.create_task(
                     _run_command(cmd, pcm, session_id, sd, output_device, pcm_q, pending_state)
                 )
@@ -333,6 +334,7 @@ async def _run_once(session_id: str) -> None:
 async def _run_command(cmd: _Command, pcm: bytes, session_id: str, sd, output_device,
                        pcm_q: queue.Queue, pending_state: dict) -> None:
     try:
+        _set_status("transcribing", "Turning your request into text.")
         text = (await voice.transcribe_pcm(pcm)).strip()
         if text:  # empty = false wake trigger on background noise
             resolved = await local_actions.resolve(text, pending_state["action"])
@@ -367,6 +369,7 @@ async def _stream_reply(cmd: _Command, text: str, session_id: str, sd, output_de
     """
     sentence_q: asyncio.Queue[str | None] = asyncio.Queue()
     wav_q: asyncio.Queue[tuple[str, bytes] | None] = asyncio.Queue(maxsize=2)
+    _set_status("thinking", "Generating an answer.")
     synth = asyncio.create_task(_synth_worker(sentence_q, wav_q))
     player = asyncio.create_task(_play_worker(cmd, wav_q, sd, output_device))
     buffer = ""
@@ -419,6 +422,8 @@ async def _synth_worker(sentence_q: asyncio.Queue, wav_q: asyncio.Queue) -> None
         if text is None:
             await wav_q.put(None)
             return
+        if _STATUS["state"] != "speaking":
+            _set_status("synthesizing", "Preparing the first spoken response.")
         wav = await voice.synthesize(text)
         await wav_q.put((text, wav))
 
@@ -435,7 +440,7 @@ async def _play_worker(cmd: _Command, wav_q: asyncio.Queue, sd, output_device) -
         # The barge-in window opens with the first audible audio and stays open
         # through inter-sentence gaps (playing is never cleared mid-reply).
         cmd.playing = True
-        _set_status("speaking")
+        _set_status("speaking", "Speaking — say stop or cancel to interrupt.")
         cmd.spoken.append(text)
         sd.play(samples, sample_rate, device=output_device)
         await asyncio.to_thread(sd.wait)

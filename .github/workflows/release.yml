@@ -74,6 +74,6 @@ jobs:
         working-directory: release-assets
         run: |
           find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: release-assets/**/*

@@ -46,7 +46,23 @@ Release checklist:
    release. A platform may fail because a Python/audio dependency has no wheel;
    fix that platform instead of uploading a different platform's artifact.
 6. Open the GitHub Release, verify the tag points at the intended `main` commit,
-   download-test at least the Windows installer, and publish clear notes.
+   download-test at least the Windows installer, verify its SHA-256 checksum
+   against `SHA256SUMS.txt`, and publish clear notes.
+
+## Verifying a download
+
+Every automated release includes a `SHA256SUMS.txt` asset. Before installing,
+download that file and the installer for your platform from the same release,
+then compare its listed hash to a locally calculated one:
+
+```powershell
+Get-FileHash ".\Jarvis.Setup.1.0.7.exe" -Algorithm SHA256
+```
+
+The value must exactly match the entry in `SHA256SUMS.txt`. Do not install a
+file whose hash differs: re-download it from the release page instead. Checksums
+detect a corrupted or substituted download, but they are not a replacement for
+code signing (see the security notes below).
 
 `workflow_dispatch` is useful for testing packaging but does not create a
 tagged release; use a version tag for distribution.
@@ -82,6 +98,8 @@ only notifies users; it never silently installs updates.
 - Releases are unsigned today. Windows/macOS may show a reputation warning.
   Code signing is a future distribution improvement, not a reason to bypass OS
   warnings blindly.
+- `SHA256SUMS.txt` is generated from the exact assets uploaded by the release
+  workflow. It makes each published binary independently verifiable.
 - Keep release assets out of source control. GitHub Releases are designed for
   these large binaries.
 - A private repository requires the downloader to be a collaborator and logged

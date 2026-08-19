@@ -138,7 +138,9 @@ through authenticated `GET /room/lights` and presents direct on/off tiles. A
 click calls the narrowly scoped authenticated
 `POST /room/lights/{entity_id}/{on|off|toggle}` endpoint; it does not spend an
 LLM turn. Its **Room setup** dialog guides the first-run path: connect Home
-Assistant, confirm automatic discovery, then try Gaming or Study mode.
+Assistant, confirm automatic discovery, then save an exact room phrase (such
+as `gaming mode`) that directly controls all lights or one selected light
+without an LLM turn.
 
 `Ctrl+K` / `Cmd+K` opens the command palette. It provides fast access to the
 composer, gaming mode, browser always-listening, stopping the current response,

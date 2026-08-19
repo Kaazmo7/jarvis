@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, controlRoomLight, getChatHistory, getHealth, getRoomLights, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, setRoomLightBrightness, SetupStatus, SkillInfo, stopLocalVoice, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, controlRoomLight, createPhrase, getChatHistory, getHealth, getRoomLights, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, setRoomLightBrightness, SetupStatus, SkillInfo, stopLocalVoice, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
@@ -288,6 +288,11 @@ export default function ChatPage() {
   const [commandPaletteQuery, setCommandPaletteQuery] = useState("");
   const [commandPaletteIndex, setCommandPaletteIndex] = useState(0);
   const [roomSetupOpen, setRoomSetupOpen] = useState(false);
+  const [scenePhrase, setScenePhrase] = useState("gaming mode");
+  const [sceneAction, setSceneAction] = useState<"on" | "off">("on");
+  const [sceneTarget, setSceneTarget] = useState("");
+  const [sceneSaving, setSceneSaving] = useState(false);
+  const [sceneSaved, setSceneSaved] = useState(false);
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [turnElapsed, setTurnElapsed] = useState(0);
   // Device-socket connection state — drives the calm "connecting" banner.
@@ -902,6 +907,20 @@ export default function ChatPage() {
       toast(error instanceof Error ? error.message : "Could not set brightness", "error");
     } finally {
       setRoomBusy(null);
+    }
+  }
+
+  async function saveRoomScene() {
+    if (!token || !scenePhrase.trim()) return;
+    setSceneSaving(true);
+    try {
+      await createPhrase(scenePhrase, sceneAction, sceneTarget, "", token);
+      setSceneSaved(true);
+      toast(`Saved “${scenePhrase.trim()}”`, "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not save scene", "error");
+    } finally {
+      setSceneSaving(false);
     }
   }
 
@@ -1925,7 +1944,7 @@ export default function ChatPage() {
             <ol className="mt-5 space-y-3">
               <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">1. Connect Home Assistant {setupStatus?.homeassistant.configured ? "✓" : ""}</p><p className="mt-1 text-xs text-zinc-500">Add its URL and a long-lived token in Settings.</p>{!setupStatus?.homeassistant.configured && <Link href="/settings" className="mt-2 inline-block text-xs text-cyan-300 hover:text-cyan-100">Open settings →</Link>}</li>
               <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">2. Discover your lights {roomLights.length > 0 ? `✓ (${roomLights.length})` : ""}</p><p className="mt-1 text-xs text-zinc-500">Jarvis reads the live Home Assistant inventory; no manual entity mapping needed.</p><button type="button" onClick={() => void refreshRoomLights()} disabled={roomLoading || !setupStatus?.homeassistant.configured} className="mt-2 text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">{roomLoading ? "Discovering…" : "Discover lights"}</button></li>
-              <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">3. Try a room mode</p><p className="mt-1 text-xs text-zinc-500">Use a phrase now; you can refine scenes later in Settings → Custom phrases.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => { setRoomSetupOpen(false); void sendUserMessage("Jarvis, gaming mode please", true); }} disabled={!roomLights.length} className="text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">Try Gaming mode</button><button type="button" onClick={() => { setRoomSetupOpen(false); void sendUserMessage("Jarvis, study mode please", true); }} disabled={!roomLights.length} className="text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">Try Study mode</button></div></li>
+              <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">3. Save a room phrase {sceneSaved ? "✓" : ""}</p><p className="mt-1 text-xs text-zinc-500">This is an instant, no-AI voice command. Say it after “hey Jarvis,” or type it.</p><div className="mt-3 grid gap-2 sm:grid-cols-2"><input value={scenePhrase} onChange={(event) => { setScenePhrase(event.target.value); setSceneSaved(false); }} placeholder="e.g. gaming mode" className="field-calm px-3 py-2 text-sm" /><select value={sceneAction} onChange={(event) => { setSceneAction(event.target.value as "on" | "off"); setSceneSaved(false); }} className="field-calm px-3 py-2 text-sm"><option value="on">Turn on</option><option value="off">Turn off</option></select><select value={sceneTarget} onChange={(event) => { setSceneTarget(event.target.value); setSceneSaved(false); }} className="field-calm px-3 py-2 text-sm sm:col-span-2"><option value="">All discovered lights</option>{roomLights.map((light) => <option key={light.id} value={light.name}>{light.name}</option>)}</select></div><div className="mt-3 flex gap-3"><button type="button" onClick={() => void saveRoomScene()} disabled={!scenePhrase.trim() || sceneSaving || !roomLights.length} className="text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">{sceneSaving ? "Saving…" : "Save phrase"}</button>{sceneSaved && <button type="button" onClick={() => { setRoomSetupOpen(false); void sendUserMessage(scenePhrase, true); }} className="text-xs text-cyan-300 hover:text-cyan-100">Try it now →</button>}</div></li>
             </ol>
             <div className="mt-5 flex justify-end"><button type="button" onClick={() => setRoomSetupOpen(false)} className="button-primary px-3 py-2 text-xs">Done</button></div>
           </div>

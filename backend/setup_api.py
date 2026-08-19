@@ -130,6 +130,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     "wakeword_verifier_threshold": _FieldMeta(restart_required=True),
     "silence_rms_threshold": _FieldMeta(),
     "silence_frames_to_stop": _FieldMeta(),
+    "voice_sentence_min_chars": _FieldMeta(),
     "max_command_frames": _FieldMeta(),
     # Native always-on local voice — the loop is started (or not) in lifespan
     "local_voice_enabled": _FieldMeta(restart_required=True),

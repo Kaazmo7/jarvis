@@ -262,6 +262,7 @@ const SECTIONS: SectionDef[] = [
       { name: "wakeword_verifier_threshold", label: "Jarvis verifier threshold", kind: "text" },
       { name: "silence_rms_threshold", label: "Silence RMS threshold", kind: "text" },
       { name: "silence_frames_to_stop", label: "Silence frames to stop", kind: "text" },
+      { name: "voice_sentence_min_chars", label: "Minimum TTS sentence characters (lower = faster first audio)", kind: "text" },
       { name: "max_command_frames", label: "Max command frames", kind: "text" },
     ],
   },

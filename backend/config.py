@@ -217,7 +217,10 @@ class Settings(BaseSettings):
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500
-    silence_frames_to_stop: int = 8
+    silence_frames_to_stop: int = 6
+    # Lower values start processing sooner after a command, at the cost of
+    # being less forgiving of long pauses mid-sentence.
+    voice_sentence_min_chars: int = 18
     max_command_frames: int = 100
     wakeword_model: Literal["hey_jarvis", "jarvis"] = "hey_jarvis"
     wakeword_verifier_threshold: float = 0.1

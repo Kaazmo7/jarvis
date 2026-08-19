@@ -202,16 +202,18 @@ async def prewarm() -> None:
 # when the stream ends). The minimum length keeps "Dr." / "1." / one-word
 # fragments from producing choppy synth calls; short sentences merge into the
 # next one.
-_SENTENCE_MIN_CHARS = 25
+_DEFAULT_SENTENCE_MIN_CHARS = 18
 _SENTENCE_END = re.compile(r"[.!?…][\"')\]]*\s")
 
 
-def pop_sentences(buffer: str) -> tuple[list[str], str]:
+def pop_sentences(buffer: str, min_chars: int | None = None) -> tuple[list[str], str]:
+    if min_chars is None:
+        min_chars = max(1, get_settings().voice_sentence_min_chars)
     sentences: list[str] = []
     start = 0
     for match in _SENTENCE_END.finditer(buffer):
         piece = buffer[start:match.end()].strip()
-        if len(piece) >= _SENTENCE_MIN_CHARS:
+        if len(piece) >= min_chars:
             sentences.append(piece)
             start = match.end()
     return sentences, buffer[start:]

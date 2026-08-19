@@ -64,6 +64,33 @@ async def list_devices(domain: str = "") -> str:
     return "\n".join(lines)
 
 
+async def discover_lights() -> list[dict]:
+    """Return a clean, deterministic light inventory for the room layer."""
+    cfg = _config()
+    if cfg is None:
+        return []
+    base_url, token = cfg
+    try:
+        states = (await _request("GET", "/api/states", token, base_url)).json()
+    except httpx.HTTPError:
+        return []
+    lights = []
+    for entity in states:
+        if not entity["entity_id"].startswith("light."):
+            continue
+        attrs = entity.get("attributes", {})
+        name = str(attrs.get("friendly_name") or entity["entity_id"]).strip()
+        lights.append({
+            "id": entity["entity_id"], "name": name,
+            "state": entity.get("state", "unknown"),
+            "available": entity.get("state") not in {"unavailable", "unknown"},
+            "brightness": attrs.get("brightness"),
+            "color": attrs.get("rgb_color") or attrs.get("hs_color"),
+            "aliases": sorted({name.lower(), entity["entity_id"].removeprefix("light.").replace("_", " ")}),
+        })
+    return sorted(lights, key=lambda light: light["name"].lower())
+
+
 async def get_device_state(entity_id: str) -> str:
     cfg = _config()
     if cfg is None:

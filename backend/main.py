@@ -46,6 +46,7 @@ from memory_api import router as memory_router
 from phrases_api import router as phrases_router
 from schedules_api import router as schedules_router
 from setup_api import router as setup_router
+from room_api import router as room_router
 from webhooks_api import router as webhooks_router
 import workspace
 from workspace import router as workspace_router
@@ -378,6 +379,7 @@ app.include_router(setup_router)
 app.include_router(devices_router)
 app.include_router(memory_router)
 app.include_router(phrases_router)
+app.include_router(room_router)
 app.include_router(schedules_router)
 app.include_router(webhooks_router)
 app.include_router(workspace_router)

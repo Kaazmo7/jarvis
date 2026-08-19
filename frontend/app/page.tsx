@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, controlRoomLight, getChatHistory, getHealth, getRoomLights, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, controlRoomLight, getChatHistory, getHealth, getRoomLights, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, setRoomLightBrightness, SetupStatus, SkillInfo, stopLocalVoice, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
@@ -281,8 +281,12 @@ export default function ChatPage() {
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [roomLights, setRoomLights] = useState<RoomLight[]>([]);
   const [roomLoading, setRoomLoading] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
   const [roomBusy, setRoomBusy] = useState<string | null>(null);
+  const [roomExpanded, setRoomExpanded] = useState(() => typeof window === "undefined" || localStorage.getItem("room-controls-expanded") !== "false");
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [commandPaletteQuery, setCommandPaletteQuery] = useState("");
+  const [commandPaletteIndex, setCommandPaletteIndex] = useState(0);
   const [roomSetupOpen, setRoomSetupOpen] = useState(false);
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [turnElapsed, setTurnElapsed] = useState(0);
@@ -335,6 +339,8 @@ export default function ChatPage() {
   // Milestone AU — aborts the in-flight stream (the stop button). Only set for
   // streaming text turns; image sends aren't stoppable.
   const abortRef = useRef<AbortController | null>(null);
+  const speakQueueRef = useRef<SpeakQueue | null>(null);
+  const playingAudioRef = useRef<HTMLAudioElement | null>(null);
   // Milestone BG — bumped whenever the transcript changes hands (new turn,
   // session switch, branch switch); an in-flight history sync from an older
   // sequence throws its result away instead of annotating the wrong transcript.
@@ -432,8 +438,9 @@ export default function ChatPage() {
     try {
       const room = await getRoomLights(token);
       setRoomLights(room.lights);
+      setRoomError(null);
     } catch {
-      // The dashboard stays usable when Home Assistant is temporarily asleep.
+      setRoomError("Jarvis could not reach Home Assistant. Check its URL, token, and whether it is online.");
     } finally {
       setRoomLoading(false);
     }
@@ -452,6 +459,10 @@ export default function ChatPage() {
     const interval = window.setInterval(() => setTurnElapsed(Date.now() - turnStartedAt), 250);
     return () => window.clearInterval(interval);
   }, [turnStartedAt]);
+
+  useEffect(() => {
+    localStorage.setItem("room-controls-expanded", String(roomExpanded));
+  }, [roomExpanded]);
 
   // The ambient PC voice loop reports detailed, short-lived stages (STT,
   // thinking, TTS, speaking) through setup status. Poll while this page is
@@ -553,7 +564,7 @@ export default function ChatPage() {
       () => deviceRef.current?.send(JSON.stringify({ type: "playback_done" })),
       (blob, onEnded) => {
         let audioEl: HTMLAudioElement | null = null;
-        playWavBlob(blob, onEnded, (a) => (audioEl = a));
+        playWavBlob(blob, onEnded, (a) => { audioEl = a; playingAudioRef.current = a; });
         return () => {
           const audio = audioEl;
           audioEl = null;
@@ -564,9 +575,11 @@ export default function ChatPage() {
             audio.onended?.call(audio, new Event("ended"));
             audio.onended = null;
           }
+          if (playingAudioRef.current === audio) playingAudioRef.current = null;
         };
       },
     );
+    speakQueueRef.current = speakQueue;
 
     // Socket lifecycle (hello, dispatch, reconnect) lives in
     // lib/deviceSocket.ts, unit-tested; this wiring is React state only.
@@ -585,6 +598,7 @@ export default function ChatPage() {
         onClose: () => {
           setConnected(false);
           speakQueue.reset();
+          speakQueueRef.current = null;
         },
         onEvent: handleEvent,
         // The server sends state transitions whenever a mic is declared —
@@ -620,6 +634,7 @@ export default function ChatPage() {
     return () => {
       deviceRef.current = null;
       device.stop();
+      speakQueueRef.current = null;
     };
   }, [token, refreshActivity, refreshScheduled, setActivityState, toast]);
 
@@ -832,6 +847,15 @@ export default function ChatPage() {
   function handleStop() {
     setTurnStopped(true);
     abortRef.current?.abort();
+    speakQueueRef.current?.stopPlayback();
+    const audio = playingAudioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.onended?.call(audio, new Event("ended"));
+      audio.onended = null;
+      playingAudioRef.current = null;
+    }
+    if (token) void stopLocalVoice(token).catch(() => {});
   }
 
   async function toggleRoomLight(light: RoomLight) {
@@ -846,6 +870,36 @@ export default function ChatPage() {
       toast(`${light.name} turned ${action}`, "success");
     } catch (error) {
       toast(error instanceof Error ? error.message : "Could not control that light", "error");
+    } finally {
+      setRoomBusy(null);
+    }
+  }
+
+  async function turnOffAllRoomLights() {
+    if (!token || roomBusy) return;
+    const active = roomLights.filter((light) => light.state === "on" && light.available);
+    if (!active.length) return;
+    setRoomBusy("all");
+    try {
+      for (const light of active) await controlRoomLight(light.id, "off", token);
+      setRoomLights((previous) => previous.map((light) => active.some((item) => item.id === light.id) ? { ...light, state: "off" } : light));
+      toast(`Turned off ${active.length} light${active.length === 1 ? "" : "s"}`, "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not turn off all lights", "error");
+      void refreshRoomLights();
+    } finally {
+      setRoomBusy(null);
+    }
+  }
+
+  async function setLightBrightness(light: RoomLight, brightness: number) {
+    if (!token || roomBusy || !light.available) return;
+    setRoomBusy(light.id);
+    try {
+      await setRoomLightBrightness(light.id, brightness, token);
+      setRoomLights((previous) => previous.map((item) => item.id === light.id ? { ...item, state: "on", brightness: Math.round(brightness * 255 / 100) } : item));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not set brightness", "error");
     } finally {
       setRoomBusy(null);
     }
@@ -873,10 +927,13 @@ export default function ChatPage() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen((open) => !open);
+        setCommandPaletteQuery("");
+        setCommandPaletteIndex(0);
         return;
       }
       if (e.key === "Escape" && commandPaletteOpen) {
         setCommandPaletteOpen(false);
+        setCommandPaletteQuery("");
         return;
       }
       if (e.key === "Escape" && abortRef.current) {
@@ -1146,6 +1203,7 @@ export default function ChatPage() {
     try {
       const url  = URL.createObjectURL(blob);
       const audio = new Audio(url);
+      playingAudioRef.current = audio;
       onAudio?.(audio);
 
       // Route TTS audio through Web Audio API so the orb can visualise it.
@@ -1159,6 +1217,7 @@ export default function ChatPage() {
 
       setOrbAnalyser(analyser);
       audio.onended = () => {
+        if (playingAudioRef.current === audio) playingAudioRef.current = null;
         URL.revokeObjectURL(url);
         setOrbAnalyser(null);
         audioCtx.close();
@@ -1279,6 +1338,14 @@ export default function ChatPage() {
   const voicePipeline = localVoice && localVoice.state !== "off"
     ? { value: localVoice.state, detail: localVoice.detail, active: localVoice.state !== "error" }
     : { value: VOICE_STATE_LABEL[alwaysListening ? voiceState : "idle"], detail: alwaysListening ? "Browser microphone session" : "Enable always-listen or native voice", active: alwaysListening };
+  const paletteCommands = [
+    ["focus", "Focus composer", "Start typing a request"],
+    ["gaming", "Gaming mode", "Ask Jarvis to run your gaming scene"],
+    ["listen", alwaysListening ? "Stop always-listening" : "Start always-listening", "Toggle browser microphone mode"],
+    ["stop", "Stop response", "Cancel the current response or audio"],
+    ["settings", "Open settings", "Configure integrations and voice"],
+  ] as const;
+  const visiblePaletteCommands = paletteCommands.filter(([id, label, detail]) => `${id} ${label} ${detail}`.toLowerCase().includes(commandPaletteQuery.toLowerCase()));
 
   if (!token) return null;
 
@@ -1386,6 +1453,13 @@ export default function ChatPage() {
         ))}
       </section>
 
+      {localVoice?.state === "speaking" && !loading && (
+        <div className="mx-4 mt-3 flex shrink-0 items-center justify-between rounded-lg border border-emerald-900/50 bg-emerald-950/20 px-4 py-2.5 sm:mx-6">
+          <span className="text-sm text-emerald-100">Jarvis is speaking on this PC.</span>
+          <button type="button" onClick={handleStop} className="rounded-md border border-red-500/40 px-3 py-1.5 text-xs text-red-200 hover:bg-red-950/40">■ Stop speaker</button>
+        </div>
+      )}
+
       {(loading || pendingApproval) && (
         <section aria-label="Current request" className="surface-card mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 border-cyan-900/50 px-4 py-3 sm:mx-6">
           <div className="min-w-0">
@@ -1412,7 +1486,7 @@ export default function ChatPage() {
             <p className="mt-1 text-xs text-zinc-500">Direct Home Assistant light controls — no AI wait.</p>
           </div>
           {setupStatus?.homeassistant.configured && (
-            <div className="flex items-center gap-3"><button type="button" onClick={() => setRoomSetupOpen(true)} className="text-xs text-zinc-400 hover:text-cyan-300">Room setup</button><button type="button" onClick={() => void refreshRoomLights()} disabled={roomLoading} className="text-xs text-zinc-400 hover:text-cyan-300 disabled:opacity-40">{roomLoading ? "Refreshing…" : "Refresh"}</button></div>
+            <div className="flex items-center gap-3"><button type="button" onClick={() => setRoomExpanded((value) => !value)} className="text-xs text-zinc-400 hover:text-cyan-300">{roomExpanded ? "Collapse" : "Expand"}</button><button type="button" onClick={() => setRoomSetupOpen(true)} className="text-xs text-zinc-400 hover:text-cyan-300">Room setup</button><button type="button" onClick={() => void refreshRoomLights()} disabled={roomLoading} className="text-xs text-zinc-400 hover:text-cyan-300 disabled:opacity-40">{roomLoading ? "Refreshing…" : "Refresh"}</button></div>
           )}
         </div>
         {!setupStatus?.homeassistant.configured ? (
@@ -1420,19 +1494,18 @@ export default function ChatPage() {
             <div><p className="text-sm text-amber-100">Connect Home Assistant to start room setup.</p><p className="mt-1 text-xs text-amber-300/60">Then Jarvis will discover lights automatically.</p></div>
             <Link href="/settings" className="shrink-0 text-xs text-cyan-300 hover:text-cyan-100">Set up →</Link>
           </div>
-        ) : roomLights.length === 0 && !roomLoading ? (
+        ) : roomError ? <div className="mt-3 rounded-lg border border-red-900/40 bg-red-950/15 p-3 text-sm text-red-200"><p>{roomError}</p><button type="button" onClick={() => void refreshRoomLights()} className="mt-2 text-xs text-red-300 underline">Try again</button></div> : roomLights.length === 0 && !roomLoading ? (
           <div className="mt-3 rounded-lg border border-line bg-black/15 p-3 text-sm text-zinc-300">
             <p>Room setup: 1. Home Assistant connected ✓  2. No lights discovered yet  3. Add or expose a light in Home Assistant, then refresh.</p>
           </div>
-        ) : (
+        ) : roomExpanded ? (
           <>
             <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {roomLights.map((light) => {
                 const on = light.state === "on";
-                return <button key={light.id} type="button" onClick={() => void toggleRoomLight(light)} disabled={!light.available || roomBusy === light.id} className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-40 ${on ? "border-cyan-500/40 bg-cyan-950/30" : "border-line bg-black/15 hover:border-zinc-600"}`}>
-                  <span className="min-w-0"><span className="block truncate text-sm text-zinc-100">{light.name}</span><span className="mt-0.5 block text-[10px] uppercase tracking-wider text-zinc-500">{light.available ? (on ? "On · tap to turn off" : "Off · tap to turn on") : "Unavailable"}</span></span>
-                  <span className={`ml-3 h-2.5 w-2.5 shrink-0 rounded-full ${on ? "bg-cyan-300 shadow-[0_0_10px_rgba(103,232,249,.8)]" : "bg-zinc-700"}`} />
-                </button>;
+                return <div key={light.id} className={`rounded-lg border px-3 py-2.5 ${on ? "border-cyan-500/40 bg-cyan-950/30" : "border-line bg-black/15"}`}><button type="button" onClick={() => void toggleRoomLight(light)} disabled={!light.available || roomBusy === light.id} className="flex w-full items-center justify-between text-left disabled:opacity-40">
+                  <span className="min-w-0"><span className="block truncate text-sm text-zinc-100">{light.name}</span><span className="mt-0.5 block text-[10px] uppercase tracking-wider text-zinc-500">{light.available ? (on ? "On · tap to turn off" : "Off · tap to turn on") : "Unavailable"}</span></span><span className={`ml-3 h-2.5 w-2.5 shrink-0 rounded-full ${on ? "bg-cyan-300 shadow-[0_0_10px_rgba(103,232,249,.8)]" : "bg-zinc-700"}`} />
+                </button>{on && <div className="mt-2 flex gap-1 border-t border-cyan-900/30 pt-2">{[25, 60, 100].map((level) => <button key={level} type="button" onClick={() => void setLightBrightness(light, level)} disabled={roomBusy === light.id} className="rounded border border-cyan-900/50 px-1.5 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-900/30 disabled:opacity-40">{level}%</button>)}</div>}</div>;
               })}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line/70 pt-3">
@@ -1440,10 +1513,11 @@ export default function ChatPage() {
               {[["Gaming", "Jarvis, gaming mode please"], ["Study", "Jarvis, study mode please"], ["Sleep", "Jarvis, turn off the room lights"]].map(([label, prompt]) => (
                 <button key={label} type="button" onClick={() => void sendUserMessage(prompt, true)} disabled={loading || !!pendingApproval} className="rounded-md border border-line px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-cyan-800 hover:text-cyan-200 disabled:opacity-40">{label}</button>
               ))}
+              <button type="button" onClick={() => void turnOffAllRoomLights()} disabled={!!roomBusy || !roomLights.some((light) => light.state === "on")} className="rounded-md border border-red-900/60 px-2.5 py-1 text-xs text-red-300 transition-colors hover:bg-red-950/30 disabled:opacity-40">All off</button>
               <span className="text-[10px] text-zinc-600">Room setup: connected ✓ · {roomLights.length} light{roomLights.length === 1 ? "" : "s"} discovered ✓</span>
             </div>
           </>
-        )}
+        ) : <p className="mt-3 text-xs text-zinc-500">{roomLights.filter((light) => light.state === "on").length} on · {roomLights.length} discovered · Expand to control</p>}
       </section>
 
       {/* Milestone AQ — update-available banner */}
@@ -1830,19 +1904,14 @@ export default function ChatPage() {
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[18vh] backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={() => setCommandPaletteOpen(false)}>
           <div className="w-full max-w-md overflow-hidden rounded-xl border border-cyan-800/60 bg-[#10141c] shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
             <div className="border-b border-line px-4 py-3"><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Command palette</p><p className="mt-1 text-xs text-zinc-500">Quick controls for the room and this computer.</p></div>
+            <input autoFocus value={commandPaletteQuery} onChange={(event) => { setCommandPaletteQuery(event.target.value); setCommandPaletteIndex(0); }} onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); setCommandPaletteIndex((index) => Math.min(index + 1, visiblePaletteCommands.length - 1)); } else if (event.key === "ArrowUp") { event.preventDefault(); setCommandPaletteIndex((index) => Math.max(index - 1, 0)); } else if (event.key === "Enter") { const selected = visiblePaletteCommands[commandPaletteIndex]; if (selected) runPaletteCommand(selected[0]); } }} placeholder="Search commands…" className="w-full border-b border-line bg-black/20 px-4 py-3 text-sm text-zinc-100 outline-none placeholder:text-zinc-600" />
             <div className="p-1.5">
-              {([
-                ["focus", "Focus composer", "Start typing a request"],
-                ["gaming", "Gaming mode", "Ask Jarvis to run your gaming scene"],
-                ["listen", alwaysListening ? "Stop always-listening" : "Start always-listening", "Toggle browser microphone mode"],
-                ["stop", "Stop response", "Cancel the current text response"],
-                ["settings", "Open settings", "Configure integrations and voice"],
-              ] as const).map(([id, label, detail]) => (
-                <button key={id} type="button" onClick={() => runPaletteCommand(id)} disabled={id === "stop" && !abortRef.current} className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-zinc-800 disabled:opacity-35">
+              {visiblePaletteCommands.map(([id, label, detail], index) => (
+                <button key={id} type="button" onClick={() => runPaletteCommand(id)} disabled={id === "stop" && !abortRef.current && !playingAudioRef.current} className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-zinc-800 disabled:opacity-35 ${index === commandPaletteIndex ? "bg-zinc-800" : ""}`}>
                   <span><span className="block text-sm text-zinc-100">{label}</span><span className="block text-[11px] text-zinc-500">{detail}</span></span>
                   <span className="font-hudmono text-[10px] text-zinc-600">{id === "focus" ? "↵" : ""}</span>
                 </button>
-              ))}
+              ))}{visiblePaletteCommands.length === 0 && <p className="px-3 py-4 text-sm text-zinc-500">No matching commands.</p>}
             </div>
             <div className="border-t border-line px-4 py-2 font-hudmono text-[10px] text-zinc-600">Esc to close · Ctrl/⌘ K to toggle</div>
           </div>

@@ -142,4 +142,10 @@ Assistant, confirm automatic discovery, then try Gaming or Study mode.
 
 `Ctrl+K` / `Cmd+K` opens the command palette. It provides fast access to the
 composer, gaming mode, browser always-listening, stopping the current response,
-and Settings; `Esc` closes the palette before it can interrupt a reply.
+and Settings. It filters as the user types and supports Up/Down/Enter keyboard
+selection; `Esc` closes the palette before it can interrupt a reply. The room
+card remembers its expanded/collapsed preference locally, offers 25/60/100%
+brightness presets and **All off**, and distinguishes an empty Home Assistant
+inventory from an unreachable Home Assistant service. The unified Stop action
+cancels a streamed response, current browser audio, and the native PC's active
+spoken reply when present.

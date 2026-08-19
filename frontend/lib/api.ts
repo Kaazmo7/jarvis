@@ -113,6 +113,16 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
   return res.blob();
 }
 
+export async function stopLocalVoice(token: string): Promise<boolean> {
+  const res = await fetch(`${apiBase()}/voice/stop`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Could not stop local voice");
+  return Boolean((await res.json()).stopped);
+}
+
 export type StreamEvent =
   | { type: "token"; text: string }
   | { type: "tool_start"; name: string; detail?: string }
@@ -418,6 +428,16 @@ export async function controlRoomLight(id: string, action: "on" | "off" | "toggl
     const body = await res.json().catch(() => null);
     throw new Error(body?.detail || "Could not control that light");
   }
+}
+
+export async function setRoomLightBrightness(id: string, brightnessPct: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/room/lights/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ brightness_pct: brightnessPct }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || "Could not set brightness");
 }
 
 // Copy-pasteable troubleshooting dump (version, platform, brain, log tail).

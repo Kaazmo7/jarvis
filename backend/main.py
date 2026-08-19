@@ -944,6 +944,12 @@ async def voice_speak(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
+@app.post("/voice/stop")
+async def voice_stop(username: Annotated[str, Depends(get_current_user)]):
+    """Stop the local PC's active spoken response, if one is playing."""
+    return {"stopped": local_voice.request_stop()}
+
+
 
 
 # --- Static frontend (Milestone C) -------------------------------------------

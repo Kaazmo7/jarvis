@@ -74,6 +74,7 @@ _STOP_WINDOW_BYTES = voice.SAMPLE_RATE * 2 * 2
 _STOP_MIN_BYTES = voice.SAMPLE_RATE * 2 * 3 // 4
 _STOP_CHECK_SECONDS = 0.6
 _STATUS = {"state": "off", "detail": ""}
+_STOP_REQUESTED = False
 
 
 def status() -> dict[str, str]:
@@ -82,6 +83,19 @@ def status() -> dict[str, str]:
 
 def _set_status(state: str, detail: str = "") -> None:
     _STATUS.update(state=state, detail=detail)
+
+
+def request_stop() -> bool:
+    """Ask the local audio loop to stop its current spoken reply.
+
+    The loop owns sounddevice and the command task, so this is a tiny
+    thread-safe flag rather than trying to stop PortAudio from an HTTP task.
+    """
+    global _STOP_REQUESTED
+    if _STATUS["state"] != "speaking":
+        return False
+    _STOP_REQUESTED = True
+    return True
 
 
 class _Command:
@@ -131,6 +145,7 @@ async def run(session_id: str) -> None:
 
 
 async def _run_once(session_id: str) -> None:
+    global _STOP_REQUESTED
     # Lazy import: sounddevice binds the native PortAudio lib, which can fail to
     # load. The flag is off by default, so a missing/broken PortAudio must not
     # break backend startup or `import local_voice` in main.py.
@@ -194,6 +209,25 @@ async def _run_once(session_id: str) -> None:
                     # Busy — frames are discarded, except while a reply is
                     # audibly playing: then they feed the wake-word model and
                     # a deliberately narrow "stop" / "cancel" recognizer.
+                    if _STOP_REQUESTED:
+                        _STOP_REQUESTED = False
+                        if cmd.playing:
+                            cmd.interrupted = True
+                            sd.stop()
+                            cmd.task.cancel()
+                            if stop_task is not None:
+                                stop_task.cancel()
+                                stop_task = None
+                            if cmd.spoken and not cmd.saved:
+                                await memory.save_message(
+                                    session_id, "assistant", " ".join(cmd.spoken) + " [interrupted]"
+                                )
+                            cmd = None
+                            stop_buffer = bytearray()
+                            _drain(pcm_q)
+                            voice.reset_wakeword()
+                            mode = "listening"
+                            continue
                     if stop_task is not None and stop_task.done():
                         try:
                             said_stop = stop_task.result()
@@ -262,6 +296,7 @@ async def _run_once(session_id: str) -> None:
                     continue
                 finished = cmd
                 cmd = None  # pipeline finished (it drained + reset before exiting)
+                _STOP_REQUESTED = False
                 if stop_task is not None:
                     stop_task.cancel()
                     stop_task = None

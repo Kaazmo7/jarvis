@@ -222,6 +222,8 @@ const SECTIONS: SectionDef[] = [
     fields: [
       { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },
       { name: "local_voice_muted", label: "Mute the always-on microphone (applies immediately)", kind: "checkbox" },
+      { name: "tts_voice", label: "Text-to-speech voice", kind: "select", options: ["kokoro", "piper", "custom_piper"] },
+      { name: "custom_piper_model", label: "Custom Piper model filename (.onnx, stored in voice_models)", kind: "text" },
       { name: "audio_input_device", label: "Audio input device (index or name, blank = default)", kind: "text" },
       { name: "audio_output_device", label: "Audio output device (index or name, blank = default)", kind: "text" },
       { name: "wakeword_model", label: "Wake word (Jarvis requires a trained personal verifier)", kind: "select", options: ["hey_jarvis", "jarvis"] },

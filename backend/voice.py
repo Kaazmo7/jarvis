@@ -46,6 +46,23 @@ def _piper() -> PiperVoice:
     return PiperVoice.load(str(_PIPER_MODEL_PATH))
 
 
+def custom_piper_model_path() -> Path:
+    """Return the approved local custom-voice path.
+
+    Settings accepts a filename instead of an arbitrary path so the selection
+    cannot turn into a filesystem-read primitive.
+    """
+    name = Path(get_settings().custom_piper_model.strip()).name
+    if not name.endswith(".onnx"):
+        raise RuntimeError("Custom Piper model must be an .onnx filename")
+    return _VOICE_MODELS_DIR / name
+
+
+@lru_cache
+def _custom_piper(model_path: str) -> PiperVoice:
+    return PiperVoice.load(model_path)
+
+
 @lru_cache
 def _kokoro() -> Kokoro:
     return Kokoro(str(_KOKORO_MODEL_PATH), str(_KOKORO_VOICES_PATH))
@@ -114,15 +131,28 @@ def _samples_to_wav(samples: np.ndarray, sample_rate: int) -> bytes:
 
 
 def _synthesize_sync(text: str) -> bytes:
-    if _KOKORO_MODEL_PATH.exists() and _KOKORO_VOICES_PATH.exists():
+    settings = get_settings()
+    if settings.tts_voice == "custom_piper":
+        model_path = custom_piper_model_path()
+        if not model_path.exists():
+            raise RuntimeError(
+                f"Custom Piper voice is selected but {model_path.name} is not installed. "
+                "See backend/custom_voice/README.md."
+            )
+        return _synthesize_piper(_custom_piper(str(model_path)), text)
+    if settings.tts_voice == "kokoro" and _KOKORO_MODEL_PATH.exists() and _KOKORO_VOICES_PATH.exists():
         samples, sample_rate = _kokoro().create(text, voice=_KOKORO_VOICE, speed=1.0, lang="en-us")
         return _samples_to_wav(samples, sample_rate)
-    # Fallback: Piper TTS if Kokoro model files not downloaded
+    # Piper is selected explicitly or falls back when Kokoro is unavailable.
+    return _synthesize_piper(_piper(), text)
+
+
+def _synthesize_piper(model: PiperVoice, text: str) -> bytes:
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         path = f.name
     try:
         with wave.open(path, "wb") as wav_file:
-            _piper().synthesize_wav(text, wav_file)
+            model.synthesize_wav(text, wav_file)
         return Path(path).read_bytes()
     finally:
         Path(path).unlink(missing_ok=True)

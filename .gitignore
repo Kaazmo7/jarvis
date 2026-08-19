@@ -20,6 +20,9 @@ build/
 *.db
 *.sqlite3
 backend/voice_models/
+backend/custom_voice/dataset/
+backend/custom_voice/training/
+backend/custom_voice/output/
 backend/memory.md
 backend/calendar_data/
 backend/backups/

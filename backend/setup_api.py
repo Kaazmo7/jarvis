@@ -134,6 +134,8 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Native always-on local voice — the loop is started (or not) in lifespan
     "local_voice_enabled": _FieldMeta(restart_required=True),
     "local_voice_muted": _FieldMeta(),
+    "tts_voice": _FieldMeta(),
+    "custom_piper_model": _FieldMeta(),
     "audio_input_device": _FieldMeta(restart_required=True),
     "audio_output_device": _FieldMeta(restart_required=True),
     # Barge-in — read per-frame via get_settings(), no restart needed

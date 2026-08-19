@@ -225,6 +225,10 @@ class Settings(BaseSettings):
     # Milestone E — native always-on local voice
     local_voice_enabled: bool = False
     local_voice_muted: bool = False
+    # custom_piper uses a personally-authorized ONNX voice model placed in
+    # backend/voice_models/. voice.py restricts this to a filename.
+    tts_voice: Literal["kokoro", "piper", "custom_piper"] = "kokoro"
+    custom_piper_model: str = "jarvis-custom.onnx"
     audio_input_device: str = ""   # sounddevice index (digit) or name; "" = default
     audio_output_device: str = ""
 

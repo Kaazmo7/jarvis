@@ -1,4 +1,5 @@
-const { app, BrowserWindow, Tray, Menu, Notification } = require("electron");
+const { app, BrowserWindow, Tray, Menu, Notification, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const { spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
@@ -12,6 +13,52 @@ let staticServer;
 let tray;
 let mainWindow;
 let isQuitting = false;
+
+function configureAutoUpdates() {
+  // Development runs have no update metadata and must never contact GitHub.
+  // Packaged builds use electron-builder's GitHub provider configured in
+  // package.json. Downloads and installation both remain opt-in so an update
+  // cannot interrupt a voice session or discard in-progress work.
+  if (!app.isPackaged) return;
+
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+
+  autoUpdater.on("update-available", async (info) => {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      buttons: ["Download update", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Jarvis update available",
+      message: `Jarvis ${info.version} is available.`,
+      detail: "Download it now? You can keep using Jarvis while it downloads.",
+    });
+    if (response === 0) autoUpdater.downloadUpdate().catch(reportUpdateError);
+  });
+
+  autoUpdater.on("update-downloaded", async (info) => {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      buttons: ["Restart and install", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Jarvis update ready",
+      message: `Jarvis ${info.version} has been downloaded.`,
+      detail: "Restart now to install the update. Choosing Later keeps the current version running.",
+    });
+    if (response === 0) autoUpdater.quitAndInstall();
+  });
+
+  autoUpdater.on("error", reportUpdateError);
+  autoUpdater.checkForUpdates().catch(reportUpdateError);
+}
+
+function reportUpdateError(error) {
+  // An unavailable network or a private GitHub release should never prevent
+  // Jarvis itself from launching. Detailed diagnostics stay in the main log.
+  console.warn("Update check failed:", error?.message || error);
+}
 
 function spawnBackend() {
   // Milestone AT — launch the supervisor (--supervise), not the backend directly.
@@ -171,6 +218,7 @@ app.whenReady().then(async () => {
     console.error(err);
   }
   createWindow();
+  configureAutoUpdates();
 });
 
 function stopBackend() {

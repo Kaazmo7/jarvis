@@ -13,10 +13,17 @@ jobs:
         include:
           - os: windows-latest
             python: "3.12"
-            assets: desktop/dist/*.exe
+            assets: |
+              desktop/dist/*.exe
+              desktop/dist/*.blockmap
+              desktop/dist/latest*.yml
           - os: macos-latest
             python: "3.12"
-            assets: desktop/dist/*.dmg
+            assets: |
+              desktop/dist/*.dmg
+              desktop/dist/*.zip
+              desktop/dist/*.blockmap
+              desktop/dist/latest*.yml
           - os: ubuntu-latest
             # openwakeword's tflite-runtime dependency has Linux wheels for
             # Python 3.11, but not Python 3.12.
@@ -24,6 +31,9 @@ jobs:
             assets: |
               desktop/dist/*.AppImage
               desktop/dist/*.deb
+              desktop/dist/*.blockmap
+              desktop/dist/*.zsync
+              desktop/dist/latest*.yml
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

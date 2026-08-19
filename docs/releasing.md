@@ -23,7 +23,7 @@ and audio libraries:
 | Runner | Assets |
 | --- | --- |
 | Windows | NSIS `.exe` |
-| macOS | `.dmg` |
+| macOS | `.dmg` and `.zip` |
 | Linux | `.AppImage` and `.deb` |
 
 The workflow installs the backend requirements, runs `desktop/build-backend.py`,
@@ -88,10 +88,22 @@ Get-Process jarvis-backend -ErrorAction SilentlyContinue | Stop-Process -Force
 
 ## Updating existing installations
 
-The app checks the separate `m4tthew.org` update manifest. After publishing a
-release, update `m4tthew.org/public/jarvis/latest.json` with the new version and
-the GitHub Releases URL, commit that sibling project, and deploy it. The app
-only notifies users; it never silently installs updates.
+Packaged Jarvis apps query this repository's GitHub Releases for updates on
+launch. When an update is available, the user chooses whether to download it;
+once downloaded, they choose when to restart and install. Jarvis never silently
+restarts or applies an update during an active session.
+
+Electron Builder creates small update-metadata files (`latest*.yml`), blockmaps,
+and platform-specific update archives alongside the installers. The release
+workflow uploads those files as release assets—do not delete them. Windows NSIS,
+macOS ZIP, and Linux AppImage use them to apply updates; the Linux `.deb` remains
+an ordinary package-manager install.
+
+Automatic update downloads require users to be able to access the GitHub Release.
+For a private repository, GitHub's unauthenticated update endpoint cannot serve
+your installers to ordinary installed apps. Make the repository public, or later
+configure an authenticated update server, before treating auto-update as a
+distribution channel for people outside the repository.
 
 ## Security and distribution notes
 

@@ -301,6 +301,9 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(local_voice.run(DEFAULT_SESSION_ID))
         if settings.local_voice_enabled else None
     )
+    app.state.voice_prewarm = (
+        asyncio.create_task(voice.prewarm()) if settings.voice_prewarm_enabled else None
+    )
     app.state.backup_loop = (
         asyncio.create_task(_backup_loop()) if settings.backup_enabled else None
     )
@@ -328,6 +331,8 @@ async def lifespan(app: FastAPI):
         app.state.screen_monitor, app.state.system_monitor, app.state.events_loop,
         app.state.schedules_loop, app.state.update_check,
     ]
+    if app.state.voice_prewarm is not None:
+        monitors.append(app.state.voice_prewarm)
     if app.state.briefing_scheduler is not None:
         monitors.append(app.state.briefing_scheduler)
     if app.state.local_voice is not None:
@@ -432,6 +437,7 @@ async def health(request: Request):
         "status": "ok",
         **version.get_version(),
         "update": update_check.get_status(),
+        "voice": voice.warmup_status(),
         "setup_needed": setup_needed,
     }
 

@@ -34,6 +34,7 @@ _EMBEDDING_MODEL_PATH = _VOICE_MODELS_DIR / "embedding_model.onnx"
 WAKEWORD_NAME = "hey_jarvis_v0.1"
 SAMPLE_RATE = 16000
 FRAME_SAMPLES = 1280  # 80ms at 16kHz — openWakeWord's recommended chunk size
+_WARMUP_STATUS = {"state": "idle", "detail": "Voice models have not been warmed."}
 
 
 @lru_cache
@@ -174,6 +175,23 @@ async def transcribe_pcm(pcm_bytes: bytes) -> str:
 
 async def synthesize(text: str) -> bytes:
     return await asyncio.to_thread(_synthesize_sync, text)
+
+
+def warmup_status() -> dict[str, str]:
+    return dict(_WARMUP_STATUS)
+
+
+async def prewarm() -> None:
+    """Load STT/TTS off the startup path so the first spoken turn is quicker."""
+    _WARMUP_STATUS.update(state="warming", detail="Loading speech models in the background.")
+    try:
+        await asyncio.to_thread(_whisper)
+        # Run a tiny synthesis to initialize the selected engine's first-infer
+        # path too. Missing optional voice models are reported, not fatal.
+        await asyncio.to_thread(_synthesize_sync, "Ready.")
+        _WARMUP_STATUS.update(state="ready", detail="Speech recognition and voice are ready.")
+    except Exception as exc:
+        _WARMUP_STATUS.update(state="degraded", detail=f"Voice warm-up skipped: {exc}")
 
 
 # Milestone K — streaming TTS. Pure text helper: split complete sentences off

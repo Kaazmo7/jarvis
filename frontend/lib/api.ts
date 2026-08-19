@@ -402,6 +402,7 @@ export type HealthInfo = {
   version: string;
   build_date: string | null;
   update?: { available: boolean; latest: string | null; url: string | null };
+  voice?: { state: string; detail: string };
   // True only for a local caller on a fresh install (default credentials) —
   // lets the login page hint the default login without leaking it off-machine.
   setup_needed?: boolean;

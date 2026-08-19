@@ -278,6 +278,7 @@ export default function ChatPage() {
   // Milestone AQ — "update available" banner, fed by /health's update object
   const [update, setUpdate] = useState<HealthInfo["update"] | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [health, setHealth] = useState<HealthInfo | null>(null);
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
   // Milestone BE — deleting the active thread leaves it for a fresh session
@@ -414,7 +415,7 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!token) return;
-    getHealth().then((h) => setUpdate(h.update ?? null)).catch(() => {});
+    getHealth().then((h) => { setHealth(h); setUpdate(h.update ?? null); }).catch(() => {});
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
 
@@ -1277,6 +1278,20 @@ export default function ChatPage() {
           onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
         />
       </header>
+
+      <section aria-label="Dorm dashboard" className="mx-4 mt-3 grid shrink-0 grid-cols-2 gap-2 sm:mx-6 sm:grid-cols-4">
+        {[
+          [connected ? "Connected" : "Reconnecting", "Jarvis link", connected],
+          [voiceState, "Microphone", voiceState !== "idle"],
+          [health?.voice?.state ?? "checking", "Voice engine", health?.voice?.state === "ready"],
+          [setupStatus?.homeassistant.configured ? "ready" : "not connected", "Room controls", !!setupStatus?.homeassistant.configured],
+        ].map(([value, label, ok]) => (
+          <div key={String(label)} className="surface-card px-3 py-2">
+            <p className={`font-hudmono text-[10px] uppercase tracking-[0.14em] ${ok ? "text-accent" : "text-zinc-500"}`}>{String(value)}</p>
+            <p className="mt-1 text-[10px] uppercase tracking-[0.12em] text-zinc-600">{String(label)}</p>
+          </div>
+        ))}
+      </section>
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (

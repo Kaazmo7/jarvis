@@ -124,3 +124,22 @@ targeting `main#main`), `globals.css` adds a global `:focus-visible`
 outline (`.field-calm` keeps its own treatment), and interactive sidebar /
 drawer / help-modal controls meet 44px touch minimums — Recent and queued
 rows only below `sm`, keeping desktop density.
+
+## Dorm dashboard controls
+
+The Chat dashboard surfaces the live native-voice stage (`transcribing`,
+`thinking`, `synthesizing`, or `speaking`) and refreshes it every 1.5 seconds.
+During a streamed text turn it adds a **Now doing** card with the active tool
+or current phase, elapsed time, and a prominent **Stop response** control
+(`Esc` remains the keyboard equivalent).
+
+When Home Assistant is configured, the dashboard discovers its light entities
+through authenticated `GET /room/lights` and presents direct on/off tiles. A
+click calls the narrowly scoped authenticated
+`POST /room/lights/{entity_id}/{on|off|toggle}` endpoint; it does not spend an
+LLM turn. Its **Room setup** dialog guides the first-run path: connect Home
+Assistant, confirm automatic discovery, then try Gaming or Study mode.
+
+`Ctrl+K` / `Cmd+K` opens the command palette. It provides fast access to the
+composer, gaming mode, browser always-listening, stopping the current response,
+and Settings; `Esc` closes the palette before it can interrupt a reply.

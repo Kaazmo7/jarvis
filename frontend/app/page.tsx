@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, getChatHistory, getHealth, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, controlRoomLight, getChatHistory, getHealth, getRoomLights, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, SetupStatus, SkillInfo, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
@@ -204,7 +204,7 @@ function ToolCallsBadge({ tools, details }: { tools: string[]; details?: (string
         }`}
       >
         <WrenchIcon />
-        {tools.length} tool call{tools.length === 1 ? "" : "s"}
+        Activity · {tools.length} completed step{tools.length === 1 ? "" : "s"}
         <ChevronIcon open={open} />
       </button>
       {open && (
@@ -279,6 +279,13 @@ export default function ChatPage() {
   const [update, setUpdate] = useState<HealthInfo["update"] | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [roomLights, setRoomLights] = useState<RoomLight[]>([]);
+  const [roomLoading, setRoomLoading] = useState(false);
+  const [roomBusy, setRoomBusy] = useState<string | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [roomSetupOpen, setRoomSetupOpen] = useState(false);
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
+  const [turnElapsed, setTurnElapsed] = useState(0);
   // Device-socket connection state — drives the calm "connecting" banner.
   const [connected, setConnected] = useState(false);
   // Milestone BE — deleting the active thread leaves it for a fresh session
@@ -418,6 +425,33 @@ export default function ChatPage() {
     getHealth().then((h) => { setHealth(h); setUpdate(h.update ?? null); }).catch(() => {});
     getSetupStatus(token).then(setSetupStatus).catch(() => {});
   }, [token]);
+
+  const refreshRoomLights = useCallback(async () => {
+    if (!token || !setupStatus?.homeassistant.configured) return;
+    setRoomLoading(true);
+    try {
+      const room = await getRoomLights(token);
+      setRoomLights(room.lights);
+    } catch {
+      // The dashboard stays usable when Home Assistant is temporarily asleep.
+    } finally {
+      setRoomLoading(false);
+    }
+  }, [token, setupStatus?.homeassistant.configured]);
+
+  useEffect(() => {
+    void refreshRoomLights();
+    if (!setupStatus?.homeassistant.configured) return;
+    const interval = window.setInterval(() => void refreshRoomLights(), 10_000);
+    return () => window.clearInterval(interval);
+  }, [refreshRoomLights, setupStatus?.homeassistant.configured]);
+
+  useEffect(() => {
+    if (turnStartedAt === null) return;
+    setTurnElapsed(Date.now() - turnStartedAt);
+    const interval = window.setInterval(() => setTurnElapsed(Date.now() - turnStartedAt), 250);
+    return () => window.clearInterval(interval);
+  }, [turnStartedAt]);
 
   // The ambient PC voice loop reports detailed, short-lived stages (STT,
   // thinking, TTS, speaking) through setup status. Poll while this page is
@@ -645,6 +679,7 @@ export default function ChatPage() {
     setActiveTool(null);
     setMessages(optimistic);
     setLoading(true);
+    setTurnStartedAt(Date.now());
 
     try {
       let fullText = "";
@@ -731,6 +766,7 @@ export default function ChatPage() {
       abortRef.current = null;
       setActiveTool(null);
       setLoading(false);
+      setTurnStartedAt(null);
       inputRef.current?.focus();
       void refreshSessions();
       // The interrupted save is a detached server-side task — give it a beat.
@@ -798,10 +834,51 @@ export default function ChatPage() {
     abortRef.current?.abort();
   }
 
+  async function toggleRoomLight(light: RoomLight) {
+    if (!token || roomBusy || !light.available) return;
+    const action = light.state === "on" ? "off" : "on";
+    setRoomBusy(light.id);
+    try {
+      await controlRoomLight(light.id, action, token);
+      setRoomLights((previous) => previous.map((item) =>
+        item.id === light.id ? { ...item, state: action === "on" ? "on" : "off" } : item
+      ));
+      toast(`${light.name} turned ${action}`, "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not control that light", "error");
+    } finally {
+      setRoomBusy(null);
+    }
+  }
+
+  function runPaletteCommand(command: "focus" | "gaming" | "listen" | "stop" | "settings") {
+    setCommandPaletteOpen(false);
+    if (command === "focus") {
+      inputRef.current?.focus();
+    } else if (command === "gaming") {
+      void sendUserMessage("Jarvis, gaming mode please", true);
+    } else if (command === "listen") {
+      handleToggleAlwaysListening();
+    } else if (command === "stop") {
+      handleStop();
+    } else {
+      router.push("/settings");
+    }
+  }
+
   // Esc interrupts the in-flight reply, same as the stop button (a no-op when
   // nothing is streaming — image sends and idle states have no controller).
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+        return;
+      }
+      if (e.key === "Escape" && commandPaletteOpen) {
+        setCommandPaletteOpen(false);
+        return;
+      }
       if (e.key === "Escape" && abortRef.current) {
         setTurnStopped(true);
         abortRef.current.abort();
@@ -809,7 +886,7 @@ export default function ChatPage() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [commandPaletteOpen]);
 
   // Milestone AU — tap a queued chip to pull its text back into the input for
   // editing (the input IS the editor). Never clobber something being typed.
@@ -1309,6 +1386,66 @@ export default function ChatPage() {
         ))}
       </section>
 
+      {(loading || pendingApproval) && (
+        <section aria-label="Current request" className="surface-card mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 border-cyan-900/50 px-4 py-3 sm:mx-6">
+          <div className="min-w-0">
+            <p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Now doing</p>
+            <p className="mt-1 truncate text-sm text-zinc-100">
+              {pendingApproval ? "Waiting for your approval" : activeTool ? `Using ${activeTool.name}` : "Generating a response"}
+            </p>
+            <p className="mt-1 truncate text-[11px] text-zinc-500">
+              {pendingApproval ? "Jarvis will continue after you choose." : activeTool?.detail || `Elapsed ${(turnElapsed / 1000).toFixed(1)} seconds`}
+            </p>
+          </div>
+          {loading && abortRef.current && (
+            <button type="button" onClick={handleStop} className="shrink-0 rounded-lg border border-red-500/40 bg-red-950/30 px-3 py-2 text-xs font-medium text-red-200 transition-colors hover:bg-red-900/40">
+              ■ Stop response <span className="ml-1 text-red-400">Esc</span>
+            </button>
+          )}
+        </section>
+      )}
+
+      <section aria-label="Room controls" className="surface-card mx-4 mt-3 shrink-0 px-4 py-3 sm:mx-6">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Room controls</p>
+            <p className="mt-1 text-xs text-zinc-500">Direct Home Assistant light controls — no AI wait.</p>
+          </div>
+          {setupStatus?.homeassistant.configured && (
+            <div className="flex items-center gap-3"><button type="button" onClick={() => setRoomSetupOpen(true)} className="text-xs text-zinc-400 hover:text-cyan-300">Room setup</button><button type="button" onClick={() => void refreshRoomLights()} disabled={roomLoading} className="text-xs text-zinc-400 hover:text-cyan-300 disabled:opacity-40">{roomLoading ? "Refreshing…" : "Refresh"}</button></div>
+          )}
+        </div>
+        {!setupStatus?.homeassistant.configured ? (
+          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-900/40 bg-amber-950/15 p-3">
+            <div><p className="text-sm text-amber-100">Connect Home Assistant to start room setup.</p><p className="mt-1 text-xs text-amber-300/60">Then Jarvis will discover lights automatically.</p></div>
+            <Link href="/settings" className="shrink-0 text-xs text-cyan-300 hover:text-cyan-100">Set up →</Link>
+          </div>
+        ) : roomLights.length === 0 && !roomLoading ? (
+          <div className="mt-3 rounded-lg border border-line bg-black/15 p-3 text-sm text-zinc-300">
+            <p>Room setup: 1. Home Assistant connected ✓  2. No lights discovered yet  3. Add or expose a light in Home Assistant, then refresh.</p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {roomLights.map((light) => {
+                const on = light.state === "on";
+                return <button key={light.id} type="button" onClick={() => void toggleRoomLight(light)} disabled={!light.available || roomBusy === light.id} className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-40 ${on ? "border-cyan-500/40 bg-cyan-950/30" : "border-line bg-black/15 hover:border-zinc-600"}`}>
+                  <span className="min-w-0"><span className="block truncate text-sm text-zinc-100">{light.name}</span><span className="mt-0.5 block text-[10px] uppercase tracking-wider text-zinc-500">{light.available ? (on ? "On · tap to turn off" : "Off · tap to turn on") : "Unavailable"}</span></span>
+                  <span className={`ml-3 h-2.5 w-2.5 shrink-0 rounded-full ${on ? "bg-cyan-300 shadow-[0_0_10px_rgba(103,232,249,.8)]" : "bg-zinc-700"}`} />
+                </button>;
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line/70 pt-3">
+              <span className="mr-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-600">Try a scene</span>
+              {[["Gaming", "Jarvis, gaming mode please"], ["Study", "Jarvis, study mode please"], ["Sleep", "Jarvis, turn off the room lights"]].map(([label, prompt]) => (
+                <button key={label} type="button" onClick={() => void sendUserMessage(prompt, true)} disabled={loading || !!pendingApproval} className="rounded-md border border-line px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-cyan-800 hover:text-cyan-200 disabled:opacity-40">{label}</button>
+              ))}
+              <span className="text-[10px] text-zinc-600">Room setup: connected ✓ · {roomLights.length} light{roomLights.length === 1 ? "" : "s"} discovered ✓</span>
+            </div>
+          </>
+        )}
+      </section>
+
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (
         <div className="surface-card mx-4 mt-3 flex shrink-0 items-center justify-between gap-3 px-3 py-2 sm:mx-6">
@@ -1688,6 +1825,43 @@ export default function ChatPage() {
         alwaysListening={alwaysListening}
         voiceState={voiceState}
       />
+
+      {commandPaletteOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[18vh] backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={() => setCommandPaletteOpen(false)}>
+          <div className="w-full max-w-md overflow-hidden rounded-xl border border-cyan-800/60 bg-[#10141c] shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="border-b border-line px-4 py-3"><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Command palette</p><p className="mt-1 text-xs text-zinc-500">Quick controls for the room and this computer.</p></div>
+            <div className="p-1.5">
+              {([
+                ["focus", "Focus composer", "Start typing a request"],
+                ["gaming", "Gaming mode", "Ask Jarvis to run your gaming scene"],
+                ["listen", alwaysListening ? "Stop always-listening" : "Start always-listening", "Toggle browser microphone mode"],
+                ["stop", "Stop response", "Cancel the current text response"],
+                ["settings", "Open settings", "Configure integrations and voice"],
+              ] as const).map(([id, label, detail]) => (
+                <button key={id} type="button" onClick={() => runPaletteCommand(id)} disabled={id === "stop" && !abortRef.current} className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-zinc-800 disabled:opacity-35">
+                  <span><span className="block text-sm text-zinc-100">{label}</span><span className="block text-[11px] text-zinc-500">{detail}</span></span>
+                  <span className="font-hudmono text-[10px] text-zinc-600">{id === "focus" ? "↵" : ""}</span>
+                </button>
+              ))}
+            </div>
+            <div className="border-t border-line px-4 py-2 font-hudmono text-[10px] text-zinc-600">Esc to close · Ctrl/⌘ K to toggle</div>
+          </div>
+        </div>
+      )}
+
+      {roomSetupOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Room setup" onMouseDown={() => setRoomSetupOpen(false)}>
+          <div className="w-full max-w-lg rounded-xl border border-cyan-800/60 bg-[#10141c] p-5 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3"><div><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Room setup</p><h2 className="mt-1 text-lg text-zinc-100">Make Jarvis useful in this room.</h2></div><button type="button" onClick={() => setRoomSetupOpen(false)} className="text-zinc-500 hover:text-zinc-200" aria-label="Close room setup">✕</button></div>
+            <ol className="mt-5 space-y-3">
+              <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">1. Connect Home Assistant {setupStatus?.homeassistant.configured ? "✓" : ""}</p><p className="mt-1 text-xs text-zinc-500">Add its URL and a long-lived token in Settings.</p>{!setupStatus?.homeassistant.configured && <Link href="/settings" className="mt-2 inline-block text-xs text-cyan-300 hover:text-cyan-100">Open settings →</Link>}</li>
+              <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">2. Discover your lights {roomLights.length > 0 ? `✓ (${roomLights.length})` : ""}</p><p className="mt-1 text-xs text-zinc-500">Jarvis reads the live Home Assistant inventory; no manual entity mapping needed.</p><button type="button" onClick={() => void refreshRoomLights()} disabled={roomLoading || !setupStatus?.homeassistant.configured} className="mt-2 text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">{roomLoading ? "Discovering…" : "Discover lights"}</button></li>
+              <li className="rounded-lg border border-line p-3"><p className="text-sm text-zinc-100">3. Try a room mode</p><p className="mt-1 text-xs text-zinc-500">Use a phrase now; you can refine scenes later in Settings → Custom phrases.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => { setRoomSetupOpen(false); void sendUserMessage("Jarvis, gaming mode please", true); }} disabled={!roomLights.length} className="text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">Try Gaming mode</button><button type="button" onClick={() => { setRoomSetupOpen(false); void sendUserMessage("Jarvis, study mode please", true); }} disabled={!roomLights.length} className="text-xs text-cyan-300 hover:text-cyan-100 disabled:opacity-40">Try Study mode</button></div></li>
+            </ol>
+            <div className="mt-5 flex justify-end"><button type="button" onClick={() => setRoomSetupOpen(false)} className="button-primary px-3 py-2 text-xs">Done</button></div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

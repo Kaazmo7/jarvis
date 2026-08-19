@@ -392,6 +392,34 @@ export async function getSetupStatus(token: string): Promise<SetupStatus> {
   return (await getAuthed("/setup/status", token)).json();
 }
 
+export type RoomLight = {
+  id: string;
+  name: string;
+  state: string;
+  available: boolean;
+  brightness: number | null;
+  color: number[] | null;
+  aliases: string[];
+};
+
+export type RoomLights = { configured: boolean; lights: RoomLight[] };
+
+export async function getRoomLights(token: string): Promise<RoomLights> {
+  return (await getAuthed("/room/lights", token)).json();
+}
+
+export async function controlRoomLight(id: string, action: "on" | "off" | "toggle", token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/room/lights/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail || "Could not control that light");
+  }
+}
+
 // Copy-pasteable troubleshooting dump (version, platform, brain, log tail).
 export async function getDiagnostics(token: string): Promise<string> {
   return (await getAuthed("/diagnostics", token)).json().then((d) => d.text as string);

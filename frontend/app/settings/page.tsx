@@ -30,6 +30,10 @@ import {
   getPerformanceMetrics,
   exportPersonalSetup,
   importPersonalSetup,
+  createScene,
+  deleteScene,
+  listScenes,
+  runScene,
   getInstallStatus,
   getMemoryOverview,
   getNote,
@@ -54,6 +58,8 @@ import {
   startInstall,
   type AuditEntry,
   type CustomPhrase,
+  type RoomScene,
+  type SceneAction,
   type MemoryContact,
   type MemoryOverview,
   type HealthInfo,
@@ -362,6 +368,16 @@ export default function SettingsPage() {
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
   const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
+  const [scenes, setScenes] = useState<RoomScene[]>([]);
+  const [sceneName, setSceneName] = useState("Gaming mode");
+  const [sceneTrigger, setSceneTrigger] = useState("gaming mode");
+  const [sceneLightTarget, setSceneLightTarget] = useState("");
+  const [sceneLightAction, setSceneLightAction] = useState<"on" | "off">("on");
+  const [sceneBrightness, setSceneBrightness] = useState("60");
+  const [sceneColor, setSceneColor] = useState("0,120,255");
+  const [sceneSpotify, setSceneSpotify] = useState("");
+  const [sceneApp, setSceneApp] = useState("");
+  const [sceneBusy, setSceneBusy] = useState(false);
   const [newPhrase, setNewPhrase] = useState("");
   const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle" | "none">("on");
   const [newPhraseFilter, setNewPhraseFilter] = useState("");
@@ -446,6 +462,7 @@ export default function SettingsPage() {
     listSchedules(token).then(setSchedules).catch(() => {});
     listWebhooks(token).then(setWebhooks).catch(() => {});
     listPhrases(token).then(setPhrases).catch(() => {});
+    listScenes(token).then(setScenes).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
     getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {});
@@ -751,6 +768,17 @@ export default function SettingsPage() {
     } finally {
       setCreatingPhrase(false);
     }
+  }
+
+  async function handleCreateScene() {
+    if (!token || !sceneName.trim() || !sceneTrigger.trim()) return;
+    const actions: SceneAction[] = [{ kind: "lights", target: sceneLightTarget.trim(), action: sceneLightAction, brightness_pct: sceneLightAction === "on" && sceneBrightness ? Number(sceneBrightness) : null, rgb_color: sceneLightAction === "on" ? sceneColor.trim() : "" }];
+    if (sceneSpotify.trim()) actions.push({ kind: "spotify", target: sceneSpotify.trim(), action: "play" });
+    if (sceneApp) actions.push({ kind: "launch", target: sceneApp, action: "on" });
+    setSceneBusy(true); setError("");
+    try { await createScene(sceneName, sceneTrigger, actions, token); setScenes(await listScenes(token)); toast(`Saved ${sceneName}`, "success"); }
+    catch (e) { setError(e instanceof Error ? e.message : "Failed to save scene"); }
+    finally { setSceneBusy(false); }
   }
 
   async function handleDeletePhrase(id: number) {
@@ -1923,6 +1951,16 @@ export default function SettingsPage() {
         )}
 
         {/* Custom zero-LLM voice/chat phrases */}
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Scene editor</h2>
+          <p className="text-[10px] text-zinc-500">Build an instant, deterministic routine. Test it from here before using the trigger with Jarvis.</p>
+          <div className="grid gap-2 sm:grid-cols-2"><input value={sceneName} onChange={(e) => setSceneName(e.target.value)} placeholder="Scene name" className={INPUT_CLASS}/><input value={sceneTrigger} onChange={(e) => setSceneTrigger(e.target.value)} placeholder="Say this phrase" className={INPUT_CLASS}/><input value={sceneLightTarget} onChange={(e) => setSceneLightTarget(e.target.value)} placeholder="Light filter (blank = all)" className={INPUT_CLASS}/><select value={sceneLightAction} onChange={(e) => setSceneLightAction(e.target.value as "on" | "off")} className={INPUT_CLASS}><option value="on">Turn lights on</option><option value="off">Turn lights off</option></select>{sceneLightAction === "on" && <><input value={sceneBrightness} onChange={(e) => setSceneBrightness(e.target.value)} type="number" min="1" max="100" placeholder="Brightness %" className={INPUT_CLASS}/><input value={sceneColor} onChange={(e) => setSceneColor(e.target.value)} placeholder="RGB color, e.g. 0,120,255" className={INPUT_CLASS}/></>}<input value={sceneSpotify} onChange={(e) => setSceneSpotify(e.target.value)} placeholder="Spotify search (optional)" className={INPUT_CLASS}/><select value={sceneApp} onChange={(e) => setSceneApp(e.target.value)} className={INPUT_CLASS}><option value="">Do not launch an app</option><option value="steam">Launch Steam</option><option value="discord">Launch Discord</option><option value="spotify">Launch Spotify</option></select></div>
+          <button onClick={handleCreateScene} disabled={sceneBusy || !sceneName.trim() || !sceneTrigger.trim()} className={BUTTON_CLASS}>{sceneBusy ? "Saving…" : "Save scene"}</button>
+          <div className="space-y-2">{scenes.length === 0 ? <p className="text-[10px] text-zinc-600">No multi-action scenes yet.</p> : scenes.map((scene) => <div key={scene.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2.5"><div className="min-w-0 flex-1"><p className="text-xs text-zinc-100">{scene.name}</p><p className="mt-1 truncate text-[10px] text-zinc-500">Say “{scene.trigger}” · {scene.actions.map((action) => action.kind).join(" + ")}</p></div><button onClick={() => token && runScene(scene.id, token).then((result) => toast(result.results.join(" "), "success")).catch((e) => setError(e.message))} className={BUTTON_CLASS}>Test</button><button onClick={() => token && deleteScene(scene.id, token).then(() => listScenes(token).then(setScenes)).catch((e) => setError(e.message))} className={BUTTON_CLASS}>Delete</button></div>)}</div>
+        </section>
+        )}
+
         {activeTab === "automation" && (
         <section className="surface-card p-5 space-y-3">
           <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Move personal setup</h2>

@@ -883,6 +883,16 @@ export async function importPersonalSetup(data: unknown, token: string): Promise
   return res.json();
 }
 
+export type SceneAction = { kind: "lights" | "spotify" | "launch"; target: string; action: "on" | "off" | "toggle" | "play"; brightness_pct?: number | null; rgb_color?: string };
+export type RoomScene = { id: number; name: string; trigger: string; actions: SceneAction[]; created_at: string; updated_at: string };
+export async function listScenes(token: string): Promise<RoomScene[]> { return (await getAuthed("/scenes", token)).json(); }
+export async function createScene(name: string, trigger: string, actions: SceneAction[], token: string): Promise<{ id: number }> {
+  const res = await fetch(`${apiBase()}/scenes`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name, trigger, actions }) });
+  handleUnauthorized(res); if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to save scene"); return res.json();
+}
+export async function runScene(id: number, token: string): Promise<{ name: string; results: string[] }> { const res = await fetch(`${apiBase()}/scenes/${id}/run`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to run scene"); return res.json(); }
+export async function deleteScene(id: number, token: string): Promise<void> { const res = await fetch(`${apiBase()}/scenes/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to delete scene"); }
+
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };
 

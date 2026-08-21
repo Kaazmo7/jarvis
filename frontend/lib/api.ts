@@ -902,6 +902,10 @@ export type Routine = { id: number; name: string; scene_trigger: string; schedul
 export async function listRoutines(token: string): Promise<Routine[]> { return (await getAuthed("/routines", token)).json(); }
 export async function updateRoutine(routine: Routine, token: string): Promise<void> { const res = await fetch(`${apiBase()}/routines/${routine.id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(routine) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to save routine"); }
 export async function runRoutine(id: number, token: string): Promise<{ results: string[] }> { const res = await fetch(`${apiBase()}/routines/${id}/run`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to run routine"); return res.json(); }
+export type MemoryFact = { key: string; value: string; pinned: boolean; updated_at: string };
+export type MemoryDashboard = { facts: MemoryFact[]; preferences: MemoryFact[]; recent_decisions: { content: string; created_at: string }[] };
+export async function getMemoryDashboard(token: string): Promise<MemoryDashboard> { return (await getAuthed("/memory/dashboard", token)).json(); }
+export async function pinMemoryFact(key: string, pinned: boolean, token: string): Promise<void> { const res = await fetch(`${apiBase()}/memory/facts/pin?key=${encodeURIComponent(key)}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ pinned }) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to pin memory"); }
 
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };

@@ -82,6 +82,7 @@ async def init_db() -> None:
             CREATE TABLE IF NOT EXISTS facts (
                 key         TEXT PRIMARY KEY,
                 value       TEXT NOT NULL,
+                pinned      BOOLEAN NOT NULL DEFAULT 0,
                 updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -304,6 +305,10 @@ async def init_db() -> None:
             columns = [row[1] for row in await cursor.fetchall()]
         if "condition" not in columns:
             await db.execute("ALTER TABLE reminders ADD COLUMN condition TEXT NOT NULL DEFAULT ''")
+        async with db.execute("PRAGMA table_info(facts)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "pinned" not in columns:
+            await db.execute("ALTER TABLE facts ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0")
         async with db.execute("PRAGMA table_info(task_results)") as cursor:
             columns = [row[1] for row in await cursor.fetchall()]
         if "status" not in columns:
@@ -1257,6 +1262,24 @@ async def list_routines() -> list[dict]:
 async def update_routine(routine_id: int, enabled: bool, scene_trigger: str, schedule: str, condition: str) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("UPDATE routines SET enabled=?, scene_trigger=?, schedule=?, condition=? WHERE id=?", (enabled, _normalize_phrase(scene_trigger), schedule.strip(), condition.strip(), routine_id))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def memory_dashboard() -> dict:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT key, value, pinned, updated_at FROM facts ORDER BY pinned DESC, updated_at DESC") as cursor:
+            facts = [dict(row) for row in await cursor.fetchall()]
+        async with db.execute("SELECT content, created_at FROM conversations WHERE role='assistant' ORDER BY id DESC LIMIT 12") as cursor:
+            decisions = [dict(row) for row in await cursor.fetchall()]
+    preferences = [fact for fact in facts if any(word in fact["key"].lower() for word in ("prefer", "favorite", "default", "usually", "like"))]
+    return {"facts": facts, "preferences": preferences, "recent_decisions": decisions}
+
+
+async def set_fact_pinned(key: str, pinned: bool) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("UPDATE facts SET pinned=? WHERE key=?", (pinned, key))
         await db.commit()
         return cursor.rowcount > 0
 

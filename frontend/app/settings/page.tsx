@@ -37,6 +37,8 @@ import {
   listRoutines,
   runRoutine,
   updateRoutine,
+  getMemoryDashboard,
+  pinMemoryFact,
   getInstallStatus,
   getMemoryOverview,
   getNote,
@@ -64,6 +66,7 @@ import {
   type RoomScene,
   type SceneAction,
   type Routine,
+  type MemoryDashboard,
   type MemoryContact,
   type MemoryOverview,
   type HealthInfo,
@@ -374,6 +377,7 @@ export default function SettingsPage() {
   const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
   const [scenes, setScenes] = useState<RoomScene[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
+  const [memoryDashboard, setMemoryDashboard] = useState<MemoryDashboard | null>(null);
   const [sceneName, setSceneName] = useState("Gaming mode");
   const [sceneTrigger, setSceneTrigger] = useState("gaming mode");
   const [sceneLightTarget, setSceneLightTarget] = useState("");
@@ -474,6 +478,7 @@ export default function SettingsPage() {
     getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {});
     getHealth().then(setHealth).catch(() => {});
     getMemoryOverview(token).then(setMemoryData).catch(() => {});
+    getMemoryDashboard(token).then(setMemoryDashboard).catch(() => {});
   }, [token]);
 
   // The native microphone loop can be unplugged or recover while Jarvis is
@@ -1317,6 +1322,7 @@ export default function SettingsPage() {
             this manages what exists. */}
         {activeTab === "memory" && (
           <>
+            <section className="surface-card p-5 space-y-3"><div className="flex items-center justify-between"><h2 className="text-[10px] uppercase tracking-[0.25em] text-zinc-500">// Memory dashboard</h2><button onClick={() => token && getMemoryDashboard(token).then(setMemoryDashboard)} className="text-[10px] uppercase tracking-wider text-zinc-500">refresh</button></div><div className="grid gap-3 lg:grid-cols-2"><div><p className="text-xs text-zinc-300">Pinned and preferences</p><div className="mt-2 space-y-2">{memoryDashboard?.facts.slice(0, 8).map((fact) => <div key={fact.key} className="flex gap-2 rounded border border-line p-2"><div className="min-w-0 flex-1"><p className="text-xs text-zinc-200">{fact.key}</p><p className="truncate text-[10px] text-zinc-500">{fact.value}</p></div><button onClick={() => token && pinMemoryFact(fact.key, !fact.pinned, token).then(() => getMemoryDashboard(token).then(setMemoryDashboard))} className="text-[10px] text-cyan-300">{fact.pinned ? "Unpin" : "Pin"}</button></div>) || <p className="text-xs text-zinc-600">No saved facts yet.</p>}</div></div><div><p className="text-xs text-zinc-300">Recent Jarvis decisions</p><div className="mt-2 space-y-2">{memoryDashboard?.recent_decisions.slice(0, 5).map((decision, index) => <div key={index} className="rounded border border-line p-2"><p className="line-clamp-3 text-xs text-zinc-300">{decision.content}</p><p className="mt-1 text-[10px] text-zinc-600">{decision.created_at}</p></div>) || <p className="text-xs text-zinc-600">No decisions recorded yet.</p>}</div></div></div></section>
             <section className="surface-card p-5 space-y-3">
               <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Facts</h2>
               <p className="text-[10px] text-zinc-500">

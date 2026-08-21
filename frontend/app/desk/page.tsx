@@ -1,0 +1,71 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { controlRoomLight, getRoomLights, getScheduled, RoomLight, ScheduledResponse, setRoomLightBrightness } from "@/lib/api";
+
+function timeNow() {
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** A deliberately quiet, touch-friendly status view for a spare monitor. */
+export default function DeskPage() {
+  const [now, setNow] = useState(timeNow());
+  const [token, setToken] = useState<string | null>(null);
+  const [lights, setLights] = useState<RoomLight[]>([]);
+  const [scheduled, setScheduled] = useState<ScheduledResponse | null>(null);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(async (auth: string) => {
+    try {
+      const [room, upcoming] = await Promise.all([getRoomLights(auth), getScheduled(auth)]);
+      setLights(room.lights);
+      setScheduled(upcoming);
+      setError("");
+    } catch {
+      setError("Jarvis is reconnecting. This display will retry automatically.");
+    }
+  }, []);
+
+  useEffect(() => {
+    const auth = localStorage.getItem("token");
+    setToken(auth);
+    if (auth) void refresh(auth);
+    const clock = window.setInterval(() => setNow(timeNow()), 1000);
+    const poll = auth ? window.setInterval(() => void refresh(auth), 15_000) : 0;
+    return () => { window.clearInterval(clock); if (poll) window.clearInterval(poll); };
+  }, [refresh]);
+
+  async function toggle(light: RoomLight) {
+    if (!token || !light.available) return;
+    await controlRoomLight(light.id, light.state === "on" ? "off" : "on", token);
+    await refresh(token);
+  }
+
+  async function dim(light: RoomLight, level: number) {
+    if (!token || !light.available) return;
+    await setRoomLightBrightness(light.id, level, token);
+    await refresh(token);
+  }
+
+  async function fullscreen() {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    else await document.exitFullscreen();
+  }
+
+  const activeTimers = scheduled?.timers ?? [];
+  return (
+    <main className="min-h-dvh bg-app-bg p-5 text-zinc-100 sm:p-10">
+      <header className="mx-auto flex max-w-6xl items-start justify-between gap-4">
+        <div><p className="font-hudmono text-xs uppercase tracking-[0.3em] text-cyan-400">Jarvis desk display</p><h1 className="mt-3 text-5xl font-light tracking-tight sm:text-7xl">{now}</h1><p className="mt-2 text-zinc-500">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p></div>
+        <div className="flex gap-2"><button onClick={() => void fullscreen()} className="rounded-lg border border-line px-3 py-2 text-xs text-zinc-300 hover:border-cyan-700">Fullscreen</button><Link href="/" className="rounded-lg border border-line px-3 py-2 text-xs text-zinc-300 hover:border-cyan-700">Dashboard</Link></div>
+      </header>
+      {error && <p className="mx-auto mt-6 max-w-6xl rounded-lg border border-amber-900/50 bg-amber-950/20 p-3 text-sm text-amber-200">{error}</p>}
+      {!token && <p className="mx-auto mt-6 max-w-6xl rounded-lg border border-amber-900/50 bg-amber-950/20 p-3 text-sm text-amber-200">Sign in on the main Jarvis dashboard to use this display.</p>}
+      <section className="mx-auto mt-10 grid max-w-6xl gap-5 lg:grid-cols-[1.4fr_1fr]">
+        <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Room lights</p><div className="mt-5 grid gap-3 sm:grid-cols-2">{lights.length ? lights.map((light) => <div key={light.id} className={`rounded-xl border p-4 ${light.state === "on" ? "border-cyan-700/60 bg-cyan-950/30" : "border-line bg-black/10"}`}><button onClick={() => void toggle(light)} className="flex w-full items-center justify-between text-left"><span className="text-lg">{light.name}</span><span className={light.state === "on" ? "text-cyan-300" : "text-zinc-500"}>{light.state === "on" ? "ON" : "OFF"}</span></button>{light.state === "on" && <div className="mt-4 flex gap-2">{[25, 60, 100].map((value) => <button key={value} onClick={() => void dim(light, value)} className="rounded border border-cyan-900/60 px-2 py-1 text-xs text-cyan-200">{value}%</button>)}</div>}</div>) : <p className="text-zinc-500">No Home Assistant lights available.</p>}</div></div>
+        <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Upcoming</p><div className="mt-5 space-y-3">{activeTimers.length ? activeTimers.map((timer) => <div key={timer.id} className="rounded-lg border border-line p-3"><p className="text-sm">{timer.label || "Timer"}</p><p className="mt-1 text-xs text-zinc-500">Ends {new Date(timer.ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p></div>) : <p className="text-zinc-500">No active timers.</p>}{(scheduled?.reminders ?? []).slice(0, 3).map((reminder) => <div key={reminder.id} className="rounded-lg border border-line p-3"><p className="text-sm">{reminder.message}</p><p className="mt-1 text-xs text-zinc-500">{new Date(reminder.fire_at).toLocaleString()}</p></div>)}</div></div>
+      </section>
+    </main>
+  );
+}

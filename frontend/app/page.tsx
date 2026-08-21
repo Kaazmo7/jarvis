@@ -1455,6 +1455,7 @@ export default function ChatPage() {
           onScheduled={openScheduled}
           onSignOut={() => { localStorage.removeItem("token"); router.replace("/login"); }}
         />
+        <Link href="/desk" className="hidden rounded border border-line px-2 py-1 font-hudmono text-[10px] uppercase tracking-wider text-zinc-500 hover:text-cyan-300 sm:block">Desk</Link>
       </header>
 
       <section aria-label="Dorm dashboard" className="mx-4 mt-3 grid shrink-0 grid-cols-2 gap-2 sm:mx-6 sm:grid-cols-4">

@@ -869,6 +869,20 @@ export async function getPerformanceMetrics(token: string): Promise<PerformanceM
   return (await getAuthed("/metrics/performance", token)).json();
 }
 
+export async function exportPersonalSetup(token: string): Promise<Blob> {
+  const res = await fetch(`${apiBase()}/transfer/export`, { headers: { Authorization: `Bearer ${token}` } });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to export setup");
+  return res.blob();
+}
+
+export async function importPersonalSetup(data: unknown, token: string): Promise<{ settings_imported: number; phrases_imported: number }> {
+  const res = await fetch(`${apiBase()}/transfer/import`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to import setup");
+  return res.json();
+}
+
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };
 

@@ -28,6 +28,8 @@ import {
   getHealth,
   getLlmMetrics,
   getPerformanceMetrics,
+  exportPersonalSetup,
+  importPersonalSetup,
   getInstallStatus,
   getMemoryOverview,
   getNote,
@@ -367,6 +369,7 @@ export default function SettingsPage() {
   const [newPhraseBrightness, setNewPhraseBrightness] = useState("");
   const [newPhraseColor, setNewPhraseColor] = useState("");
   const [creatingPhrase, setCreatingPhrase] = useState(false);
+  const importRef = useRef<HTMLInputElement>(null);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
@@ -759,6 +762,26 @@ export default function SettingsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete phrase");
     }
+  }
+
+  async function handleExportSetup() {
+    if (!token) return;
+    try {
+      const blob = await exportPersonalSetup(token);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a"); link.href = url; link.download = "jarvis-personal-setup.json"; link.click(); URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to export setup"); }
+  }
+
+  async function handleImportSetup(file: File | undefined) {
+    if (!token || !file) return;
+    try {
+      const result = await importPersonalSetup(JSON.parse(await file.text()), token);
+      setPhrases(await listPhrases(token));
+      setError("");
+      toast(`Imported ${result.phrases_imported} phrases and ${result.settings_imported} settings.`, "success");
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to import setup"); }
+    finally { if (importRef.current) importRef.current.value = ""; }
   }
 
   // Milestone AV — memory viewer/editor handlers. Every mutation refetches the
@@ -1900,6 +1923,14 @@ export default function SettingsPage() {
         )}
 
         {/* Custom zero-LLM voice/chat phrases */}
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Move personal setup</h2>
+          <p className="text-[10px] text-zinc-500">Export scenes and non-secret settings for another Jarvis PC. Credentials, passwords, and device tokens are always excluded; importing leaves existing same-name scenes unchanged.</p>
+          <div className="flex flex-wrap gap-2"><button onClick={handleExportSetup} className={BUTTON_CLASS}>Export setup</button><button onClick={() => importRef.current?.click()} className={BUTTON_CLASS}>Import setup</button><input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => void handleImportSetup(e.target.files?.[0])} /></div>
+        </section>
+        )}
+
         {activeTab === "automation" && (
         <section className="surface-card p-5 space-y-3">
           <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Custom phrases</h2>

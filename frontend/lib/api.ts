@@ -855,6 +855,13 @@ export async function getLlmMetrics(token: string, limit = 50): Promise<LlmMetri
   return (await getAuthed(`/metrics/llm?limit=${limit}`, token)).json();
 }
 
+export type PerformanceStage = { calls: number; last_ms: number; avg_ms: number; p95_ms: number };
+export type PerformanceMetrics = { stages: Record<string, PerformanceStage> };
+
+export async function getPerformanceMetrics(token: string): Promise<PerformanceMetrics> {
+  return (await getAuthed("/metrics/performance", token)).json();
+}
+
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };
 

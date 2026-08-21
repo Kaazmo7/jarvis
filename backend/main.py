@@ -26,6 +26,7 @@ import events
 import heartbeat
 import local_voice
 import memory
+import performance
 import schedules
 import secrets_store
 import skills
@@ -383,6 +384,12 @@ app.include_router(room_router)
 app.include_router(schedules_router)
 app.include_router(webhooks_router)
 app.include_router(workspace_router)
+
+
+@app.get("/metrics/performance")
+async def performance_metrics(_user: Annotated[str, Depends(get_current_user)]):
+    """Live STT, TTS, and Home Assistant timings for the current process."""
+    return {"stages": performance.snapshot()}
 
 
 class ChatRequest(BaseModel):

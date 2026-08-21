@@ -1,6 +1,7 @@
 import httpx
 
 from config import get_settings
+import performance
 
 _TIMEOUT_SECONDS = 10
 _MAX_DEVICES = 60  # a big house has hundreds of entities — cap the listing
@@ -27,14 +28,17 @@ def _config() -> tuple[str, str] | None:
 
 
 async def _request(method: str, path: str, token: str, base_url: str, **kwargs) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
-        resp = await client.request(
-            method, f"{base_url}{path}",
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            **kwargs,
-        )
-    resp.raise_for_status()
-    return resp
+    start = performance.started()
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
+            resp = await client.request(
+                method, f"{base_url}{path}",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, **kwargs,
+            )
+        resp.raise_for_status()
+        return resp
+    finally:
+        performance.record("home_assistant", start)
 
 
 def _friendly(entity: dict) -> str:

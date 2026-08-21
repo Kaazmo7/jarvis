@@ -13,6 +13,7 @@ from openwakeword.model import Model as WakewordModel
 from piper import PiperVoice
 
 from config import get_settings, install_root
+import performance
 
 # Shares config.install_root() so a frozen build (where __file__ points into the
 # PyInstaller bundle, not the project) resolves voice_models the same way .env
@@ -166,11 +167,19 @@ def _transcribe_pcm_sync(pcm_bytes: bytes) -> str:
 
 
 async def transcribe(audio_bytes: bytes) -> str:
-    return await asyncio.to_thread(_transcribe_sync, audio_bytes)
+    start = performance.started()
+    try:
+        return await asyncio.to_thread(_transcribe_sync, audio_bytes)
+    finally:
+        performance.record("stt", start)
 
 
 async def transcribe_pcm(pcm_bytes: bytes) -> str:
-    return await asyncio.to_thread(_transcribe_pcm_sync, pcm_bytes)
+    start = performance.started()
+    try:
+        return await asyncio.to_thread(_transcribe_pcm_sync, pcm_bytes)
+    finally:
+        performance.record("stt", start)
 
 
 _STOP_COMMANDS = frozenset({"stop", "cancel", "stop jarvis", "cancel jarvis"})
@@ -193,7 +202,11 @@ async def is_stop_command(pcm_bytes: bytes) -> bool:
 
 
 async def synthesize(text: str) -> bytes:
-    return await asyncio.to_thread(_synthesize_sync, text)
+    start = performance.started()
+    try:
+        return await asyncio.to_thread(_synthesize_sync, text)
+    finally:
+        performance.record("tts", start)
 
 
 def warmup_status() -> dict[str, str]:

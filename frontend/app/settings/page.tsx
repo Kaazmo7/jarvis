@@ -27,6 +27,7 @@ import {
   getContact,
   getHealth,
   getLlmMetrics,
+  getPerformanceMetrics,
   getInstallStatus,
   getMemoryOverview,
   getNote,
@@ -55,6 +56,7 @@ import {
   type MemoryOverview,
   type HealthInfo,
   type LlmMetrics,
+  type PerformanceMetrics,
   type InstallJob,
   type SatelliteDevice,
   type ScheduledTask,
@@ -350,6 +352,7 @@ export default function SettingsPage() {
   const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [llmMetrics, setLlmMetrics] = useState<LlmMetrics | null>(null);
+  const [performanceMetrics, setPerformanceMetrics] = useState<PerformanceMetrics | null>(null);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
   const [newWebhookName, setNewWebhookName] = useState("");
@@ -442,6 +445,7 @@ export default function SettingsPage() {
     listPhrases(token).then(setPhrases).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
+    getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {});
     getHealth().then(setHealth).catch(() => {});
     getMemoryOverview(token).then(setMemoryData).catch(() => {});
   }, [token]);
@@ -2031,6 +2035,14 @@ export default function SettingsPage() {
               ))
             )}
           </div>
+        </section>
+        )}
+
+        {activeTab === "system" && (
+        <section className="surface-card p-5 space-y-3">
+          <div className="flex items-center justify-between"><h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Voice + room performance</h2><button onClick={() => token && getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {})} className="text-[10px] uppercase tracking-wider text-zinc-500 hover:text-zinc-200">refresh</button></div>
+          <p className="text-[10px] text-zinc-500">Rolling measurements from this running Jarvis instance. Model timings are shown below.</p>
+          <div className="grid gap-2 sm:grid-cols-3">{[["stt", "Speech to text"], ["tts", "Text to speech"], ["home_assistant", "Home Assistant"]].map(([key, label]) => { const item = performanceMetrics?.stages[key]; return <div key={key} className="rounded-lg border border-line p-3"><p className="text-xs text-zinc-300">{label}</p>{item ? <><p className="mt-2 text-lg text-cyan-300">{item.last_ms} ms</p><p className="text-[10px] text-zinc-500">avg {item.avg_ms} · p95 {item.p95_ms} · {item.calls} calls</p></> : <p className="mt-2 text-xs text-zinc-600">Waiting for first use</p>}</div>; })}</div>
         </section>
         )}
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import WebcamAwareness from "@/app/components/WebcamAwareness";
 import { controlMedia, controlRoomLight, getDeskSnapshot, getMediaStatus, getRoomLights, getScheduled, RoomLight, ScheduledResponse, setRoomLightBrightness, DeskSnapshot, MediaStatus } from "@/lib/api";
 
 function timeNow() {
@@ -73,6 +74,7 @@ export default function DeskPage() {
         <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Room lights</p><div className="mt-5 grid gap-3 sm:grid-cols-2">{lights.length ? lights.map((light) => <div key={light.id} className={`rounded-xl border p-4 ${light.state === "on" ? "border-cyan-700/60 bg-cyan-950/30" : "border-line bg-black/10"}`}><button onClick={() => void toggle(light)} className="flex w-full items-center justify-between text-left"><span className="text-lg">{light.name}</span><span className={light.state === "on" ? "text-cyan-300" : "text-zinc-500"}>{light.state === "on" ? "ON" : "OFF"}</span></button>{light.state === "on" && <div className="mt-4 flex gap-2">{[25, 60, 100].map((value) => <button key={value} onClick={() => void dim(light, value)} className="rounded border border-cyan-900/60 px-2 py-1 text-xs text-cyan-200">{value}%</button>)}</div>}</div>) : <p className="text-zinc-500">No Home Assistant lights available.</p>}</div></div>
         <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Upcoming</p><div className="mt-5 space-y-3">{activeTimers.length ? activeTimers.map((timer) => <div key={timer.id} className="rounded-lg border border-line p-3"><p className="text-sm">{timer.label || "Timer"}</p><p className="mt-1 text-xs text-zinc-500">Ends {new Date(timer.ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p></div>) : <p className="text-zinc-500">No active timers.</p>}{(scheduled?.reminders ?? []).slice(0, 3).map((reminder) => <div key={reminder.id} className="rounded-lg border border-line p-3"><p className="text-sm">{reminder.message}</p><p className="mt-1 text-xs text-zinc-500">{new Date(reminder.fire_at).toLocaleString()}</p></div>)}{snapshot?.calendar && <div className="rounded-lg border border-line p-3"><p className="text-[10px] uppercase tracking-wider text-zinc-500">Calendar today</p><p className="mt-1 line-clamp-3 text-xs text-zinc-300">{snapshot.calendar}</p></div>}</div></div>
       </section>
+      <div className="mx-auto mt-5 max-w-6xl"><WebcamAwareness /></div>
     </main>
   );
 }

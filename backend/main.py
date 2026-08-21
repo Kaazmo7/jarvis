@@ -37,6 +37,8 @@ import version
 import voice
 import webhooks
 from tools import timers as timers_tool
+from tools import homeassistant as homeassistant_tool
+from scenes_api import _run as run_scene
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import decode_token, get_current_user, remote_bootstrap_blocked, router as auth_router
@@ -148,6 +150,57 @@ async def _backup_loop() -> None:
         except Exception as e:
             print(f"WARNING: DB backup failed: {e}")
             await asyncio.sleep(3600)  # back off, retry in an hour
+
+
+async def _routines_loop() -> None:
+    """Evaluate enabled dorm routines without an LLM or a separate scheduler.
+
+    Supported schedule text is deliberately human-editable: ``07:30 weekdays``,
+    ``20:00 weekends``, or ``23:30 daily``. Presence conditions are similarly
+    explicit: ``when occupancy is detected`` and ``after N minutes without
+    motion``. Each time routine runs at most once per local calendar day.
+    """
+    import re
+    last_run: dict[int, str] = {}
+    absent_since: datetime | None = None
+    while True:
+        try:
+            now = datetime.now()
+            sensors = await homeassistant_tool.discover_room_status()
+            presence = [s for s in sensors if s["kind"] in {"occupancy", "motion"}]
+            occupied = any(s["state"].lower() == "on" for s in presence)
+            if presence:
+                absent_since = None if occupied else absent_since or now
+            for routine in await memory.list_routines():
+                if not routine["enabled"] or last_run.get(routine["id"]) == now.date().isoformat():
+                    continue
+                schedule = routine["schedule"].strip().lower()
+                time_match = re.fullmatch(r"(\d{1,2}:\d{2})\s+(daily|weekdays|weekends)", schedule)
+                scheduled_now = False
+                if time_match:
+                    weekdays = time_match.group(2)
+                    allowed = weekdays == "daily" or (weekdays == "weekdays" and now.weekday() < 5) or (weekdays == "weekends" and now.weekday() >= 5)
+                    scheduled_now = allowed and now.strftime("%H:%M") == time_match.group(1).zfill(5)
+                condition = routine["condition"].lower()
+                presence_now = condition == "when occupancy is detected" and occupied
+                absent_match = re.fullmatch(r"after (\d+) minutes without motion", condition)
+                absent_now = bool(absent_match and absent_since and (now - absent_since).total_seconds() >= int(absent_match.group(1)) * 60)
+                if not (scheduled_now or presence_now or absent_now):
+                    continue
+                scene = await memory.find_room_scene_trigger(routine["scene_trigger"])
+                last_run[routine["id"]] = now.date().isoformat()
+                if scene is None:
+                    await activity.record("routine", f"Routine needs a scene: {routine['name']}", f"Create a scene with trigger “{routine['scene_trigger']}”.", "warning", f"routine-missing:{routine['id']}:{last_run[routine['id']]}")
+                else:
+                    results = await run_scene(scene)
+                    await activity.record("routine", f"Routine ran: {routine['name']}", " ".join(results), "info", f"routine:{routine['id']}:{last_run[routine['id']]}")
+                events.notify()
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            print(f"WARNING: routine evaluation failed: {exc}")
+            await asyncio.sleep(60)
 
 
 # How far a conditional reminder is pushed back when its condition isn't true
@@ -329,6 +382,7 @@ async def lifespan(app: FastAPI):
     )
     # Milestone Z — recurring scheduled tasks; always on (no rows = no work)
     app.state.schedules_loop = asyncio.create_task(schedules.run())
+    app.state.routines_loop = asyncio.create_task(_routines_loop())
     # Milestone AQ — daily update check; always created, no-op when disabled/dev
     app.state.update_check = asyncio.create_task(update_check.run())
 
@@ -336,7 +390,7 @@ async def lifespan(app: FastAPI):
 
     monitors = [
         app.state.screen_monitor, app.state.system_monitor, app.state.events_loop,
-        app.state.schedules_loop, app.state.update_check,
+        app.state.schedules_loop, app.state.routines_loop, app.state.update_check,
     ]
     if app.state.voice_prewarm is not None:
         monitors.append(app.state.voice_prewarm)

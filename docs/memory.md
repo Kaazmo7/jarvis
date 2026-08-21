@@ -4,6 +4,20 @@
 
 ## Memory & personality (Phase 7)
 
+### Tiered turn memory
+
+Jarvis no longer sends every saved fact with every request. A turn receives
+**pinned facts** (durable user preferences/constraints), query-relevant facts,
+a few relevance-and-recency-ranked prior outcomes from the active conversation,
+and the compact session summary. With Semantic Memory enabled, local embedding
+retrieval adds a few related facts or notes. Prior outcomes are marked as
+potentially stale so changing information is verified.
+
+This implements a local, SQLite-native version of hierarchical agent memory:
+no hosted vector database or separate memory service is required. Pin a fact in
+Settings → Memory when it must be always available; edit or delete it there
+when it changes.
+
 Single continuous session — `main.py` defaults `session_id` to a fixed `DEFAULT_SESSION_ID = "main"` instead of a random uuid (the frontend never persisted `session_id` across reloads, so every page load silently started a fresh, history-less session before this). No multi-conversation UI exists, so one ongoing relationship matches what's actually there.
 
 Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.get_history`'s most-recent-20 window, `_maybe_summarize()` folds them into a short standing summary (`summary` table in `memory.py`, tracked via a `last_summarized_id` cursor so the same messages never get re-summarized) via a plain completion call with no `tools` — sidesteps the local-model tool-calling flakiness documented in `HANDOFF.md`. The summary is replayed in the system prompt alongside facts (`_build_system_prompt`), so the prompt sent to the model stays bounded no matter how long the conversation runs — only the raw DB log keeps growing.

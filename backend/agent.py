@@ -1049,9 +1049,8 @@ async def _maybe_title(session_id: str, settings: Settings) -> None:
         await memory.set_session_title(session_id, title[:_TITLE_MAX_CHARS])
 
 
-async def _build_system_prompt(session_id: str, include_tools: bool = True) -> str:
-    facts = await memory.get_facts()
-    summary = await memory.get_summary(session_id)
+async def _build_system_prompt(session_id: str, include_tools: bool = True, query: str = "") -> str:
+    context = await memory.context_for_turn(query, session_id)
     parts = [_BASE_SYSTEM_PROMPT]
     if include_tools:
         parts.append(_TOOL_INSTRUCTIONS)
@@ -1063,10 +1062,14 @@ async def _build_system_prompt(session_id: str, include_tools: bool = True) -> s
         section = skills.skills_prompt_section()
         if section:
             parts.append(section)
-    if facts:
-        parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
-    if summary:
-        parts.append("Summary of earlier conversation:\n" + summary)
+    if context["pinned"]:
+        parts.append("Pinned user memory (treat as durable unless corrected):\n" + "\n".join(f"- {item}" for item in context["pinned"]))
+    if context["facts"]:
+        parts.append("Relevant saved memory:\n" + "\n".join(f"- {item}" for item in context["facts"]))
+    if context["episodes"]:
+        parts.append("Relevant prior outcomes (may be stale; verify when needed):\n" + "\n".join(f"- {item}" for item in context["episodes"]))
+    if context["summary"]:
+        parts.append("Summary of earlier conversation:\n" + str(context["summary"]))
     # Milestone AE — the timestamp goes last and is minute-resolution so the
     # stable prefix (persona, tool instructions, facts, summary) stays reusable
     # in Ollama's prompt cache instead of being invalidated every turn.
@@ -1278,7 +1281,7 @@ async def _turn_events(
     # LLM-facing text (no read_skill round); history keeps the slash text.
     message = skills.expand_slash(message) or message
     await _maybe_summarize(session_id, settings)
-    system = await _build_system_prompt(session_id, include_tools=image_b64 is None)
+    system = await _build_system_prompt(session_id, include_tools=image_b64 is None, query=message)
 
     if image_b64:
         user_content = [

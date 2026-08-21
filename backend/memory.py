@@ -652,6 +652,47 @@ async def get_facts() -> dict[str, str]:
     return {r["key"]: r["value"] for r in rows}
 
 
+def _query_terms(text: str) -> set[str]:
+    return {word for word in re.findall(r"[a-z0-9']+", text.lower()) if len(word) > 2}
+
+
+async def context_for_turn(query: str, session_id: str) -> dict[str, list[str] | str]:
+    """Tiered, bounded memory context for one turn.
+
+    Core memory is the user-controlled pinned facts; stable facts and episodic
+    assistant observations are scored by query overlap plus recency. Optional
+    semantic hits complement this lexical path when the local embedding model is
+    enabled. This avoids stuffing every saved fact into every prompt.
+    """
+    terms = _query_terms(query)
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT key, value, pinned, updated_at FROM facts ORDER BY updated_at DESC") as cursor:
+            facts = [dict(row) for row in await cursor.fetchall()]
+        async with db.execute("SELECT content, created_at FROM conversations WHERE role='assistant' AND session_id=? ORDER BY id DESC LIMIT 40", (session_id,)) as cursor:
+            episodes = [dict(row) for row in await cursor.fetchall()]
+    pinned = [f"{row['key']}: {row['value']}" for row in facts if row["pinned"]]
+    scored = []
+    for index, row in enumerate(facts):
+        overlap = len(terms & _query_terms(f"{row['key']} {row['value']}"))
+        if overlap or row["pinned"]:
+            scored.append((overlap * 10 + (5 if row["pinned"] else 0) - index * .05, f"{row['key']}: {row['value']}"))
+    relevant_facts = [value for _, value in sorted(scored, reverse=True) if value not in pinned][:6]
+    ranked_episodes = []
+    for index, row in enumerate(episodes):
+        overlap = len(terms & _query_terms(row["content"]))
+        if overlap:
+            ranked_episodes.append((overlap * 10 - index * .1, " ".join(row["content"].split())[:360]))
+    episodic = [value for _, value in sorted(ranked_episodes, reverse=True)[:3]]
+    if get_settings().semantic_memory_enabled and terms:
+        import semantic
+        for hit in await semantic.search(query, kinds=["fact", "note"], k=3):
+            line = f"Related {hit['kind']}: {hit['text'][:300]}"
+            if line not in relevant_facts and line not in episodic:
+                episodic.append(line)
+    return {"pinned": pinned[:8], "facts": relevant_facts, "episodes": episodic, "summary": await get_summary(session_id)}
+
+
 async def get_sleep_cursor(key: str) -> int:
     """Milestone AF — persistent cursor for the sleep-memory passes (like the
     summary table's last_summarized_id, but not tied to a summary row)."""

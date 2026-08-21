@@ -893,6 +893,9 @@ export async function createScene(name: string, trigger: string, actions: SceneA
 export async function runScene(id: number, token: string): Promise<{ name: string; results: string[] }> { const res = await fetch(`${apiBase()}/scenes/${id}/run`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to run scene"); return res.json(); }
 export async function deleteScene(id: number, token: string): Promise<void> { const res = await fetch(`${apiBase()}/scenes/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to delete scene"); }
 
+export type DeskSnapshot = { weather: string; calendar: string; now_playing: string; presence: RoomSensor | null };
+export async function getDeskSnapshot(token: string): Promise<DeskSnapshot> { return (await getAuthed("/desk/snapshot", token)).json(); }
+
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };
 

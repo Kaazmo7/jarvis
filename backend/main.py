@@ -43,6 +43,7 @@ from auth import decode_token, get_current_user, remote_bootstrap_blocked, route
 from config import Settings, get_settings
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
+from desk_api import router as desk_router
 from memory_api import router as memory_router
 from phrases_api import router as phrases_router
 from schedules_api import router as schedules_router
@@ -380,6 +381,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(devices_router)
+app.include_router(desk_router)
 app.include_router(memory_router)
 app.include_router(phrases_router)
 app.include_router(room_router)

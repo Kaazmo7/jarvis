@@ -860,6 +860,28 @@ async def skills_list(username: Annotated[str, Depends(get_current_user)]):
     return {"skills": [{"name": n, "description": d} for n, d in skills.read_all()]}
 
 
+_SKILL_STARTERS = {
+    "study-session": "# Start a focused study session\n\nHelp me choose the next concrete assignment step, set a timer if useful, and keep distractions minimal.",
+    "room-reset": "# Reset the room\n\nHelp me restore a calm room: identify a suitable saved scene, list remaining tasks, and ask before any non-scene computer action.",
+    "weekly-review": "# Run a weekly review\n\nSummarize unfinished tasks, upcoming calendar events, and recent notes. Suggest the three most useful next actions.",
+}
+
+
+@app.get("/skills/catalog")
+async def skills_catalog(username: Annotated[str, Depends(get_current_user)]):
+    installed = {name for name, _ in skills.read_all()}
+    return {"installed": [{"name": n, "description": d} for n, d in skills.read_all()], "starters": [{"name": name, "description": text.splitlines()[0].lstrip("# "), "installed": name in installed} for name, text in _SKILL_STARTERS.items()]}
+
+
+@app.post("/skills/catalog/{name}")
+async def skills_install_starter(name: str, username: Annotated[str, Depends(get_current_user)]):
+    text = _SKILL_STARTERS.get(name)
+    if text is None:
+        raise HTTPException(status_code=404, detail="No such built-in starter skill")
+    await skills.write_skill(name, text)
+    return {"ok": True}
+
+
 @app.get("/activity")
 async def activity_list(username: Annotated[str, Depends(get_current_user)]):
     return {

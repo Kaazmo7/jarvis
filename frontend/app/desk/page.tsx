@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import WebcamAwareness from "@/app/components/WebcamAwareness";
-import { applyOrganizer, controlMedia, controlRoomLight, getDeskSnapshot, getMediaStatus, getOrganizerPlan, getRoomLights, getScheduled, playMediaPlaylist, RoomLight, ScheduledResponse, setMediaVolume, setRoomLightBrightness, DeskSnapshot, MediaStatus, OrganizerFile } from "@/lib/api";
+import { applyOrganizer, controlMedia, controlRoomLight, getDeskSnapshot, getMediaStatus, getOrganizerPlan, getRoomLights, getScheduled, getSkillCatalog, installStarterSkill, playMediaPlaylist, RoomLight, ScheduledResponse, setMediaVolume, setRoomLightBrightness, DeskSnapshot, MediaStatus, OrganizerFile, SkillCatalog } from "@/lib/api";
 
 function timeNow() {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -18,6 +18,7 @@ export default function DeskPage() {
   const [snapshot, setSnapshot] = useState<DeskSnapshot | null>(null);
   const [media, setMedia] = useState<MediaStatus | null>(null);
   const [organizerFiles, setOrganizerFiles] = useState<OrganizerFile[]>([]);
+  const [skillCatalog, setSkillCatalog] = useState<SkillCatalog | null>(null);
   const [quiet, setQuiet] = useState(false);
   const [error, setError] = useState("");
 
@@ -29,6 +30,7 @@ export default function DeskPage() {
       setSnapshot(desk);
       setMedia(mediaStatus);
       getOrganizerPlan(auth).then((plan) => setOrganizerFiles(plan.files)).catch(() => {});
+      getSkillCatalog(auth).then(setSkillCatalog).catch(() => {});
       setError("");
     } catch {
       setError("Jarvis is reconnecting. This display will retry automatically.");
@@ -78,6 +80,7 @@ export default function DeskPage() {
       </section>
       <div className="mx-auto mt-5 max-w-6xl"><WebcamAwareness /></div>
       <section className="surface-card mx-auto mt-5 max-w-6xl p-5"><div className="flex items-center justify-between"><div><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Downloads organizer</p><p className="mt-1 text-xs text-zinc-500">Review before moving files into Downloads/Jarvis Organized.</p></div><button onClick={() => token && applyOrganizer(organizerFiles.map((file) => file.name), token).then(() => refresh(token))} disabled={!organizerFiles.length} className="rounded border border-cyan-900/60 px-3 py-2 text-xs text-cyan-200 disabled:opacity-40">Organize {organizerFiles.length} files</button></div><div className="mt-3 flex flex-wrap gap-2">{organizerFiles.slice(0, 12).map((file) => <span key={file.name} className="rounded border border-line px-2 py-1 text-[10px] text-zinc-400">{file.name} → {file.category}</span>)}{!organizerFiles.length && <p className="text-xs text-zinc-600">No Downloads files ready to organize.</p>}</div></section>
+      <section className="surface-card mx-auto mt-5 max-w-6xl p-5"><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Local skills catalog</p><p className="mt-1 text-xs text-zinc-500">Install reusable local procedures; invoke them in chat with /skill-name.</p><div className="mt-3 flex flex-wrap gap-2">{skillCatalog?.starters.map((skill) => <button key={skill.name} disabled={skill.installed} onClick={() => token && installStarterSkill(skill.name, token).then(() => refresh(token))} className="rounded border border-line px-3 py-2 text-left text-xs text-zinc-300 disabled:opacity-40"><span className="block text-cyan-300">{skill.installed ? "✓ " : "+ "}{skill.name}</span><span className="mt-1 block text-[10px] text-zinc-500">{skill.description}</span></button>)}</div>{skillCatalog?.installed.length ? <p className="mt-3 text-xs text-zinc-500">Installed: {skillCatalog.installed.map((skill) => `/${skill.name}`).join(", ")}</p> : null}</section>
     </main>
   );
 }

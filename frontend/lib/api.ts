@@ -906,6 +906,9 @@ export async function playMediaPlaylist(uri: string, token: string): Promise<voi
 export type OrganizerFile = { name: string; category: string; size: number };
 export async function getOrganizerPlan(token: string): Promise<{ files: OrganizerFile[] }> { return (await getAuthed("/organizer/plan", token)).json(); }
 export async function applyOrganizer(names: string[], token: string): Promise<{ moved: string[] }> { const res = await fetch(`${apiBase()}/organizer/apply`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ names }) }); handleUnauthorized(res); if (!res.ok) throw new Error("File organization failed"); return res.json(); }
+export type SkillCatalog = { installed: SkillInfo[]; starters: (SkillInfo & { installed: boolean })[] };
+export async function getSkillCatalog(token: string): Promise<SkillCatalog> { return (await getAuthed("/skills/catalog", token)).json(); }
+export async function installStarterSkill(name: string, token: string): Promise<void> { const res = await fetch(`${apiBase()}/skills/catalog/${encodeURIComponent(name)}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Skill install failed"); }
 export type Routine = { id: number; name: string; scene_trigger: string; schedule: string; condition: string; enabled: boolean };
 export async function listRoutines(token: string): Promise<Routine[]> { return (await getAuthed("/routines", token)).json(); }
 export async function updateRoutine(routine: Routine, token: string): Promise<void> { const res = await fetch(`${apiBase()}/routines/${routine.id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(routine) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to save routine"); }

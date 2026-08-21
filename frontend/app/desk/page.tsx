@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { controlRoomLight, getDeskSnapshot, getRoomLights, getScheduled, RoomLight, ScheduledResponse, setRoomLightBrightness, DeskSnapshot } from "@/lib/api";
+import { controlMedia, controlRoomLight, getDeskSnapshot, getMediaStatus, getRoomLights, getScheduled, RoomLight, ScheduledResponse, setRoomLightBrightness, DeskSnapshot, MediaStatus } from "@/lib/api";
 
 function timeNow() {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -15,15 +15,17 @@ export default function DeskPage() {
   const [lights, setLights] = useState<RoomLight[]>([]);
   const [scheduled, setScheduled] = useState<ScheduledResponse | null>(null);
   const [snapshot, setSnapshot] = useState<DeskSnapshot | null>(null);
+  const [media, setMedia] = useState<MediaStatus | null>(null);
   const [quiet, setQuiet] = useState(false);
   const [error, setError] = useState("");
 
   const refresh = useCallback(async (auth: string) => {
     try {
-      const [room, upcoming, desk] = await Promise.all([getRoomLights(auth), getScheduled(auth), getDeskSnapshot(auth)]);
+      const [room, upcoming, desk, mediaStatus] = await Promise.all([getRoomLights(auth), getScheduled(auth), getDeskSnapshot(auth), getMediaStatus(auth)]);
       setLights(room.lights);
       setScheduled(upcoming);
       setSnapshot(desk);
+      setMedia(mediaStatus);
       setError("");
     } catch {
       setError("Jarvis is reconnecting. This display will retry automatically.");
@@ -66,6 +68,7 @@ export default function DeskPage() {
       {error && <p className="mx-auto mt-6 max-w-6xl rounded-lg border border-amber-900/50 bg-amber-950/20 p-3 text-sm text-amber-200">{error}</p>}
       {!token && <p className="mx-auto mt-6 max-w-6xl rounded-lg border border-amber-900/50 bg-amber-950/20 p-3 text-sm text-amber-200">Sign in on the main Jarvis dashboard to use this display.</p>}
       <section className="mx-auto mt-8 grid max-w-6xl gap-3 sm:grid-cols-3">{[["Weather", snapshot?.weather], ["Now playing", snapshot?.now_playing], ["Room presence", snapshot?.presence ? `${snapshot.presence.name}: ${snapshot.presence.state}` : "No compatible sensor"]].map(([label, value]) => <div key={label} className="surface-card p-4"><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">{label}</p><p className="mt-2 line-clamp-2 text-sm text-zinc-300">{value || "Checking…"}</p></div>)}</section>
+      <section className="mx-auto mt-5 flex max-w-6xl flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-4"><div className="min-w-0 flex-1"><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Media + game companion</p><p className="mt-1 truncate text-sm text-zinc-300">{media?.now_playing || "Checking Spotify…"}</p><p className="mt-1 text-[10px] text-zinc-500">{media?.apps.length ? `Running: ${media.apps.join(", ")}` : "Steam and Discord not detected"}</p></div>{(["resume", "pause", "next"] as const).map((action) => <button key={action} onClick={() => token && controlMedia(action, token).then(() => refresh(token))} className="rounded border border-cyan-900/60 px-3 py-2 text-xs text-cyan-200">{action}</button>)}</section>
       <section className="mx-auto mt-5 grid max-w-6xl gap-5 lg:grid-cols-[1.4fr_1fr]">
         <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Room lights</p><div className="mt-5 grid gap-3 sm:grid-cols-2">{lights.length ? lights.map((light) => <div key={light.id} className={`rounded-xl border p-4 ${light.state === "on" ? "border-cyan-700/60 bg-cyan-950/30" : "border-line bg-black/10"}`}><button onClick={() => void toggle(light)} className="flex w-full items-center justify-between text-left"><span className="text-lg">{light.name}</span><span className={light.state === "on" ? "text-cyan-300" : "text-zinc-500"}>{light.state === "on" ? "ON" : "OFF"}</span></button>{light.state === "on" && <div className="mt-4 flex gap-2">{[25, 60, 100].map((value) => <button key={value} onClick={() => void dim(light, value)} className="rounded border border-cyan-900/60 px-2 py-1 text-xs text-cyan-200">{value}%</button>)}</div>}</div>) : <p className="text-zinc-500">No Home Assistant lights available.</p>}</div></div>
         <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Upcoming</p><div className="mt-5 space-y-3">{activeTimers.length ? activeTimers.map((timer) => <div key={timer.id} className="rounded-lg border border-line p-3"><p className="text-sm">{timer.label || "Timer"}</p><p className="mt-1 text-xs text-zinc-500">Ends {new Date(timer.ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p></div>) : <p className="text-zinc-500">No active timers.</p>}{(scheduled?.reminders ?? []).slice(0, 3).map((reminder) => <div key={reminder.id} className="rounded-lg border border-line p-3"><p className="text-sm">{reminder.message}</p><p className="mt-1 text-xs text-zinc-500">{new Date(reminder.fire_at).toLocaleString()}</p></div>)}{snapshot?.calendar && <div className="rounded-lg border border-line p-3"><p className="text-[10px] uppercase tracking-wider text-zinc-500">Calendar today</p><p className="mt-1 line-clamp-3 text-xs text-zinc-300">{snapshot.calendar}</p></div>}</div></div>

@@ -895,6 +895,9 @@ export async function deleteScene(id: number, token: string): Promise<void> { co
 
 export type DeskSnapshot = { weather: string; calendar: string; now_playing: string; presence: RoomSensor | null };
 export async function getDeskSnapshot(token: string): Promise<DeskSnapshot> { return (await getAuthed("/desk/snapshot", token)).json(); }
+export type MediaStatus = { now_playing: string; apps: string[] };
+export async function getMediaStatus(token: string): Promise<MediaStatus> { return (await getAuthed("/media/status", token)).json(); }
+export async function controlMedia(action: "pause" | "next" | "resume", token: string): Promise<{ result: string }> { const res = await fetch(`${apiBase()}/media/${action}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Media control failed"); return res.json(); }
 
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };

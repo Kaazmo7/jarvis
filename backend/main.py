@@ -53,6 +53,7 @@ from room_api import router as room_router
 from transfer_api import router as transfer_router
 from webhooks_api import router as webhooks_router
 import workspace
+from media_api import router as media_router
 from workspace import router as workspace_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
@@ -390,6 +391,7 @@ app.include_router(schedules_router)
 app.include_router(scenes_router)
 app.include_router(webhooks_router)
 app.include_router(workspace_router)
+app.include_router(media_router)
 
 
 @app.get("/metrics/performance")

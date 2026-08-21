@@ -142,6 +142,11 @@ Assistant, confirm automatic discovery, then save an exact room phrase (such
 as `gaming mode`) that directly controls all lights or one selected light
 without an LLM turn.
 
+The wizard seeds editable **Gaming**, **Study**, and **Sleep** starters. They
+are deliberately basic (`on` for Gaming/Study and `off` for Sleep, targeting
+all discovered lights by default) so the owner can customize the phrase,
+action, and target later in Settings → Custom phrases.
+
 `Ctrl+K` / `Cmd+K` opens the command palette. It provides fast access to the
 composer, gaming mode, browser always-listening, stopping the current response,
 and Settings. It filters as the user types and supports Up/Down/Enter keyboard

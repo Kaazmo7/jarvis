@@ -65,6 +65,8 @@ The last open leg of the "lethal trifecta" (private data + untrusted content + a
 
 **Accepted consequences:** a turn that chains two web searches now pauses for approval on the second (search snippets are untrusted, and an injected snippet redirecting the next search *is* the attack) — and on a speaker-only voice device that approval auto-denies (Milestone M precedent). The `taint_tool_restrictions` toggle (default ON, read per-request like `remote_tool_restrictions`, Settings → Security) is the escape hatch if that friction proves unacceptable. `evaluate_condition`'s mini-loop is deliberately out of scope — it only returns YES/NO and never sees conversation facts beyond its condition string.
 
+**Trusted satellite exception:** provisioned speaker-only satellites are currently owner-trusted and auto-approve local actions because they cannot display an approval prompt. Their device token therefore grants substantial local authority. Do not expose a satellite token, revoke it from Settings immediately if a satellite is lost, and avoid pairing satellites over an untrusted network.
+
 **Tests:** `test_tool_gating.py` — pinned floor sets (`_MUST_TAINT_GATE`/`_MUST_BE_UNTRUSTED_SOURCE`, same removal-detection reasoning as `_MUST_BLOCK_REMOTE`), clean-turn fetch ungated, tainted fetch pauses with the URL in the description, deny blocks + audits with URL, approve runs, taint dies with the turn, toggle-off restores ungated, autonomous loop refuses + `blocked-taint` audit.
 
 ## Contained code execution (VISION.md Milestone AP)

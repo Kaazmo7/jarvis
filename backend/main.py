@@ -24,6 +24,7 @@ import device
 import llm
 import events
 import heartbeat
+import game_mode
 import local_voice
 import memory
 import performance
@@ -383,6 +384,7 @@ async def lifespan(app: FastAPI):
     )
     # Milestone Z — recurring scheduled tasks; always on (no rows = no work)
     app.state.schedules_loop = asyncio.create_task(schedules.run())
+    app.state.game_mode = asyncio.create_task(game_mode.run())
     app.state.routines_loop = asyncio.create_task(_routines_loop())
     # Milestone AQ — daily update check; always created, no-op when disabled/dev
     app.state.update_check = asyncio.create_task(update_check.run())
@@ -391,7 +393,7 @@ async def lifespan(app: FastAPI):
 
     monitors = [
         app.state.screen_monitor, app.state.system_monitor, app.state.events_loop,
-        app.state.schedules_loop, app.state.routines_loop, app.state.update_check,
+        app.state.schedules_loop, app.state.routines_loop, app.state.game_mode, app.state.update_check,
     ]
     if app.state.voice_prewarm is not None:
         monitors.append(app.state.voice_prewarm)

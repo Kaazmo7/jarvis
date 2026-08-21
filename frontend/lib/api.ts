@@ -898,6 +898,10 @@ export async function getDeskSnapshot(token: string): Promise<DeskSnapshot> { re
 export type MediaStatus = { now_playing: string; apps: string[] };
 export async function getMediaStatus(token: string): Promise<MediaStatus> { return (await getAuthed("/media/status", token)).json(); }
 export async function controlMedia(action: "pause" | "next" | "resume", token: string): Promise<{ result: string }> { const res = await fetch(`${apiBase()}/media/${action}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Media control failed"); return res.json(); }
+export type Routine = { id: number; name: string; scene_trigger: string; schedule: string; condition: string; enabled: boolean };
+export async function listRoutines(token: string): Promise<Routine[]> { return (await getAuthed("/routines", token)).json(); }
+export async function updateRoutine(routine: Routine, token: string): Promise<void> { const res = await fetch(`${apiBase()}/routines/${routine.id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(routine) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to save routine"); }
+export async function runRoutine(id: number, token: string): Promise<{ results: string[] }> { const res = await fetch(`${apiBase()}/routines/${id}/run`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to run routine"); return res.json(); }
 
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };

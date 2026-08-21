@@ -34,6 +34,9 @@ import {
   deleteScene,
   listScenes,
   runScene,
+  listRoutines,
+  runRoutine,
+  updateRoutine,
   getInstallStatus,
   getMemoryOverview,
   getNote,
@@ -60,6 +63,7 @@ import {
   type CustomPhrase,
   type RoomScene,
   type SceneAction,
+  type Routine,
   type MemoryContact,
   type MemoryOverview,
   type HealthInfo,
@@ -369,6 +373,7 @@ export default function SettingsPage() {
   const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
   const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
   const [scenes, setScenes] = useState<RoomScene[]>([]);
+  const [routines, setRoutines] = useState<Routine[]>([]);
   const [sceneName, setSceneName] = useState("Gaming mode");
   const [sceneTrigger, setSceneTrigger] = useState("gaming mode");
   const [sceneLightTarget, setSceneLightTarget] = useState("");
@@ -463,6 +468,7 @@ export default function SettingsPage() {
     listWebhooks(token).then(setWebhooks).catch(() => {});
     listPhrases(token).then(setPhrases).catch(() => {});
     listScenes(token).then(setScenes).catch(() => {});
+    listRoutines(token).then(setRoutines).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
     getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {});
@@ -1954,6 +1960,10 @@ export default function SettingsPage() {
         )}
 
         {/* Custom zero-LLM voice/chat phrases */}
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3"><h2 className="text-[10px] uppercase tracking-[0.25em] text-zinc-500">// Dorm routines</h2><p className="text-[10px] text-zinc-500">Enabled routines are kept editable. Link each one to a saved scene, then test it here before relying on its schedule or presence condition.</p><div className="space-y-2">{routines.map((routine) => <div key={routine.id} className="grid gap-2 rounded-lg border border-line p-3 sm:grid-cols-[1fr_1fr_1fr_auto_auto]"><div><p className="text-xs text-zinc-100">{routine.name}</p><label className="mt-1 flex items-center gap-1 text-[10px] text-zinc-500"><input type="checkbox" checked={routine.enabled} onChange={(e) => { const next = {...routine, enabled: e.target.checked}; setRoutines((rows) => rows.map((row) => row.id === routine.id ? next : row)); void updateRoutine(next, token!).catch((err) => setError(err.message)); }} /> enabled</label></div><input value={routine.scene_trigger} onChange={(e) => setRoutines((rows) => rows.map((row) => row.id === routine.id ? {...row, scene_trigger: e.target.value} : row))} onBlur={() => token && updateRoutine(routine, token).catch((err) => setError(err.message))} placeholder="Scene trigger" className={INPUT_CLASS}/><input value={routine.schedule} onChange={(e) => setRoutines((rows) => rows.map((row) => row.id === routine.id ? {...row, schedule: e.target.value} : row))} onBlur={() => token && updateRoutine(routine, token).catch((err) => setError(err.message))} placeholder="e.g. 07:30 weekdays" className={INPUT_CLASS}/><input value={routine.condition} onChange={(e) => setRoutines((rows) => rows.map((row) => row.id === routine.id ? {...row, condition: e.target.value} : row))} onBlur={() => token && updateRoutine(routine, token).catch((err) => setError(err.message))} placeholder="Condition" className={INPUT_CLASS}/><button onClick={() => token && runRoutine(routine.id, token).then((result) => toast(result.results.join(" "), "success")).catch((err) => setError(err.message))} className={BUTTON_CLASS}>Test</button></div>)}</div></section>
+        )}
+
         {activeTab === "automation" && (
         <section className="surface-card p-5 space-y-3">
           <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Scene editor</h2>

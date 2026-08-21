@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import WebcamAwareness from "@/app/components/WebcamAwareness";
-import { controlMedia, controlRoomLight, getDeskSnapshot, getMediaStatus, getRoomLights, getScheduled, playMediaPlaylist, RoomLight, ScheduledResponse, setMediaVolume, setRoomLightBrightness, DeskSnapshot, MediaStatus } from "@/lib/api";
+import { applyOrganizer, controlMedia, controlRoomLight, getDeskSnapshot, getMediaStatus, getOrganizerPlan, getRoomLights, getScheduled, playMediaPlaylist, RoomLight, ScheduledResponse, setMediaVolume, setRoomLightBrightness, DeskSnapshot, MediaStatus, OrganizerFile } from "@/lib/api";
 
 function timeNow() {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -17,6 +17,7 @@ export default function DeskPage() {
   const [scheduled, setScheduled] = useState<ScheduledResponse | null>(null);
   const [snapshot, setSnapshot] = useState<DeskSnapshot | null>(null);
   const [media, setMedia] = useState<MediaStatus | null>(null);
+  const [organizerFiles, setOrganizerFiles] = useState<OrganizerFile[]>([]);
   const [quiet, setQuiet] = useState(false);
   const [error, setError] = useState("");
 
@@ -27,6 +28,7 @@ export default function DeskPage() {
       setScheduled(upcoming);
       setSnapshot(desk);
       setMedia(mediaStatus);
+      getOrganizerPlan(auth).then((plan) => setOrganizerFiles(plan.files)).catch(() => {});
       setError("");
     } catch {
       setError("Jarvis is reconnecting. This display will retry automatically.");
@@ -75,6 +77,7 @@ export default function DeskPage() {
         <div className="surface-card p-5 sm:p-7"><p className="font-hudmono text-xs uppercase tracking-[0.22em] text-cyan-400">Upcoming</p><div className="mt-5 space-y-3">{activeTimers.length ? activeTimers.map((timer) => <div key={timer.id} className="rounded-lg border border-line p-3"><p className="text-sm">{timer.label || "Timer"}</p><p className="mt-1 text-xs text-zinc-500">Ends {new Date(timer.ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p></div>) : <p className="text-zinc-500">No active timers.</p>}{(scheduled?.reminders ?? []).slice(0, 3).map((reminder) => <div key={reminder.id} className="rounded-lg border border-line p-3"><p className="text-sm">{reminder.message}</p><p className="mt-1 text-xs text-zinc-500">{new Date(reminder.fire_at).toLocaleString()}</p></div>)}{snapshot?.calendar && <div className="rounded-lg border border-line p-3"><p className="text-[10px] uppercase tracking-wider text-zinc-500">Calendar today</p><p className="mt-1 line-clamp-3 text-xs text-zinc-300">{snapshot.calendar}</p></div>}</div></div>
       </section>
       <div className="mx-auto mt-5 max-w-6xl"><WebcamAwareness /></div>
+      <section className="surface-card mx-auto mt-5 max-w-6xl p-5"><div className="flex items-center justify-between"><div><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Downloads organizer</p><p className="mt-1 text-xs text-zinc-500">Review before moving files into Downloads/Jarvis Organized.</p></div><button onClick={() => token && applyOrganizer(organizerFiles.map((file) => file.name), token).then(() => refresh(token))} disabled={!organizerFiles.length} className="rounded border border-cyan-900/60 px-3 py-2 text-xs text-cyan-200 disabled:opacity-40">Organize {organizerFiles.length} files</button></div><div className="mt-3 flex flex-wrap gap-2">{organizerFiles.slice(0, 12).map((file) => <span key={file.name} className="rounded border border-line px-2 py-1 text-[10px] text-zinc-400">{file.name} → {file.category}</span>)}{!organizerFiles.length && <p className="text-xs text-zinc-600">No Downloads files ready to organize.</p>}</div></section>
     </main>
   );
 }

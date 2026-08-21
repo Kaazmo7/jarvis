@@ -46,6 +46,7 @@ from devices_api import router as devices_router
 from memory_api import router as memory_router
 from phrases_api import router as phrases_router
 from schedules_api import router as schedules_router
+from scenes_api import router as scenes_router
 from setup_api import router as setup_router
 from room_api import router as room_router
 from transfer_api import router as transfer_router
@@ -384,6 +385,7 @@ app.include_router(phrases_router)
 app.include_router(room_router)
 app.include_router(transfer_router)
 app.include_router(schedules_router)
+app.include_router(scenes_router)
 app.include_router(webhooks_router)
 app.include_router(workspace_router)
 

@@ -276,6 +276,17 @@ async def init_db() -> None:
                 rgb_color TEXT NOT NULL DEFAULT '',     -- optional "r,g,b" scene color
                 created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            -- Structured multi-action room scenes. Kept separate from legacy
+            -- phrases so existing zero-LLM shortcuts stay fully compatible.
+            CREATE TABLE IF NOT EXISTS room_scenes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                trigger TEXT NOT NULL UNIQUE,
+                actions_json TEXT NOT NULL DEFAULT '[]',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -1161,6 +1172,48 @@ async def find_custom_phrase(text: str) -> dict | None:
 async def delete_custom_phrase(phrase_id: int) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM custom_phrases WHERE id = ?", (phrase_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def create_room_scene(name: str, trigger: str, actions: list[dict]) -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO room_scenes (name, trigger, actions_json) VALUES (?, ?, ?)",
+            (name.strip(), _normalize_phrase(trigger), json.dumps(actions)),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_room_scenes() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM room_scenes ORDER BY name COLLATE NOCASE") as cursor:
+            rows = await cursor.fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["actions"] = json.loads(item.pop("actions_json"))
+        result.append(item)
+    return result
+
+
+async def get_room_scene(scene_id: int) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM room_scenes WHERE id = ?", (scene_id,)) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    item["actions"] = json.loads(item.pop("actions_json"))
+    return item
+
+
+async def delete_room_scene(scene_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM room_scenes WHERE id = ?", (scene_id,))
         await db.commit()
         return cursor.rowcount > 0
 

@@ -31,6 +31,7 @@ import memory
 import tools.homeassistant as ha_tool
 import tools.spotify as spotify_tool
 import tools.timers as timers_tool
+from scenes_api import _run as run_scene
 
 
 @dataclass(frozen=True)
@@ -190,11 +191,22 @@ async def _match_custom_phrase(text: str) -> QuickResult | None:
     return QuickResult(" ".join(replies), tool_names[0], tuple(tool_names[1:]))
 
 
+async def _match_room_scene(text: str) -> QuickResult | None:
+    scene = None
+    for candidate in _scene_candidates(text):
+        scene = await memory.find_room_scene_trigger(candidate)
+        if scene is not None:
+            break
+    if scene is None:
+        return None
+    return QuickResult(f"{scene['name']}. " + " ".join(await run_scene(scene)), "run_scene")
+
+
 # Order matters: the user's own custom phrases first, then more specific
 # built-in patterns (cancel/list) before the looser "contains the word timer"
 # set-timer matcher.
 _MATCHERS = [
-    _match_custom_phrase, _match_voice_help, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
+    _match_room_scene, _match_custom_phrase, _match_voice_help, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
 ]
 
 

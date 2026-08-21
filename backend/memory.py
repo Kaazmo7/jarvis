@@ -1211,6 +1211,18 @@ async def get_room_scene(scene_id: int) -> dict | None:
     return item
 
 
+async def find_room_scene_trigger(text: str) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM room_scenes WHERE trigger = ?", (_normalize_phrase(text),)) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    item["actions"] = json.loads(item.pop("actions_json"))
+    return item
+
+
 async def delete_room_scene(scene_id: int) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM room_scenes WHERE id = ?", (scene_id,))

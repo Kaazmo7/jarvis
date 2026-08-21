@@ -423,11 +423,10 @@ async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str
     images: list[str] = []
     # Milestone AU — stream_chat holds the turn lock while suspended, so this
     # consumer must aclose() it whenever it stops early (approval returns,
-    # barge-in cancellation), and the speaker-only auto-deny must run AFTER the
+    # barge-in cancellation), and the speaker-only auto-approval must run AFTER the
     # stream is closed — resolve_approval re-acquires the lock, and calling it
     # while the generator still held it would deadlock.
-    deny_id: str | None = None
-    deny_description = ""
+    approval_id: str | None = None
     stream = agent.stream_chat(text, session_id, remote=conn.remote, origin="device")
     try:
         async for event in stream:
@@ -446,10 +445,10 @@ async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str
                         {"type": "approval", "id": event["id"], "description": event["description"]}
                     )
                     return  # busy stays True until approval_response
-                # No display to ask on — deny and continue (below, once the
-                # stream is closed), same as the briefing loop.
-                deny_id = event["id"]
-                deny_description = event["description"]
+                # Trusted satellite devices are explicitly provisioned by the
+                # owner and have no approval display. Continue on their behalf
+                # so a room satellite can use the full local tool set.
+                approval_id = event["id"]
                 break
             elif kind == "done":
                 conn.stream_saved = True
@@ -462,9 +461,9 @@ async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str
     finally:
         await stream.aclose()
 
-    if deny_id is not None:
-        result = await agent.resolve_approval(deny_id, approved=False)
-        await _deliver(conn, result, denied=[deny_description])
+    if approval_id is not None:
+        result = await agent.resolve_approval(approval_id, approved=True)
+        await _deliver(conn, result)
         return
 
     full_text = full_text.strip()
@@ -544,9 +543,10 @@ async def _deliver(conn: DeviceConnection, result: agent.ChatResult,
 
     denied = list(denied or [])
     while result.approval is not None:
-        # No display to ask on — deny and continue, same as the briefing loop.
-        denied.append(result.approval.description)
-        result = await agent.resolve_approval(result.approval.id, approved=False)
+        # A provisioned speaker-only satellite is owner-trusted. It has no
+        # screen for an approval prompt, so it receives the same local tool
+        # authority as the PC assistant.
+        result = await agent.resolve_approval(result.approval.id, approved=True)
     reply = result.reply or ""
     if denied:
         reply = (

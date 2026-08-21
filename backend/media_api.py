@@ -17,7 +17,7 @@ def _games() -> list[str]:
 
 @router.get("/status")
 async def media_status(_user: Annotated[str, Depends(get_current_user)]):
-    return {"now_playing": await spotify.spotify_now_playing(), "apps": _games()}
+    return {"spotify": await spotify.spotify_status(), "queue": await spotify.spotify_queue(), "playlists": await spotify.spotify_playlists(), "apps": _games()}
 
 
 @router.post("/{action}")
@@ -26,3 +26,13 @@ async def media_action(action: str, _user: Annotated[str, Depends(get_current_us
     fn = actions.get(action)
     if fn is None: return {"result": "Unknown media action"}
     return {"result": await fn()}
+
+
+@router.post("/volume/{level}")
+async def media_volume(level: int, _user: Annotated[str, Depends(get_current_user)]):
+    return {"result": await spotify.spotify_volume(max(0, min(100, level)))}
+
+
+@router.post("/playlist")
+async def media_playlist(uri: str, _user: Annotated[str, Depends(get_current_user)]):
+    return {"result": await spotify.spotify_play_playlist(uri)}

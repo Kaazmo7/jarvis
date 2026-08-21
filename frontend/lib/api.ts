@@ -895,9 +895,14 @@ export async function deleteScene(id: number, token: string): Promise<void> { co
 
 export type DeskSnapshot = { weather: string; calendar: string; now_playing: string; presence: RoomSensor | null };
 export async function getDeskSnapshot(token: string): Promise<DeskSnapshot> { return (await getAuthed("/desk/snapshot", token)).json(); }
-export type MediaStatus = { now_playing: string; apps: string[] };
+export type MediaTrack = { name: string; artists: string; album: string; artwork: string; duration_ms: number; progress_ms: number };
+export type MediaQueueItem = { name: string; artists: string; artwork: string };
+export type MediaPlaylist = { name: string; uri: string; artwork: string; tracks: number };
+export type MediaStatus = { spotify: { configured: boolean; playing?: boolean; volume?: number | null; track?: MediaTrack | null; error?: string }; queue: MediaQueueItem[]; playlists: MediaPlaylist[]; apps: string[] };
 export async function getMediaStatus(token: string): Promise<MediaStatus> { return (await getAuthed("/media/status", token)).json(); }
 export async function controlMedia(action: "pause" | "next" | "resume", token: string): Promise<{ result: string }> { const res = await fetch(`${apiBase()}/media/${action}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Media control failed"); return res.json(); }
+export async function setMediaVolume(level: number, token: string): Promise<void> { const res = await fetch(`${apiBase()}/media/volume/${level}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Volume change failed"); }
+export async function playMediaPlaylist(uri: string, token: string): Promise<void> { const res = await fetch(`${apiBase()}/media/playlist?uri=${encodeURIComponent(uri)}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Playlist start failed"); }
 export type Routine = { id: number; name: string; scene_trigger: string; schedule: string; condition: string; enabled: boolean };
 export async function listRoutines(token: string): Promise<Routine[]> { return (await getAuthed("/routines", token)).json(); }
 export async function updateRoutine(routine: Routine, token: string): Promise<void> { const res = await fetch(`${apiBase()}/routines/${routine.id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(routine) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to save routine"); }

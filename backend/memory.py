@@ -287,6 +287,16 @@ async def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            CREATE TABLE IF NOT EXISTS routines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                scene_trigger TEXT NOT NULL DEFAULT '',
+                schedule TEXT NOT NULL DEFAULT '',
+                condition TEXT NOT NULL DEFAULT '',
+                enabled BOOLEAN NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -335,6 +345,13 @@ async def init_db() -> None:
             columns = [row[1] for row in await cursor.fetchall()]
         if "tools_used" not in columns:
             await db.execute("ALTER TABLE conversations ADD COLUMN tools_used TEXT")
+        # Editable, disabled-by-default dorm routine starters. A scene is only
+        # run after the owner links/creates its matching trigger.
+        await db.executemany(
+            "INSERT OR IGNORE INTO routines (name, scene_trigger, schedule, condition) VALUES (?, ?, ?, ?)",
+            [("Good morning", "good morning", "07:30 weekdays", "when occupancy is detected"), ("Leaving", "leaving", "", "after 15 minutes without motion"), ("Movie night", "movie night", "20:00 weekends", ""), ("Focus mode", "focus mode", "09:00 weekdays", ""), ("Bedtime", "bedtime", "23:30 daily", "")],
+        )
+        await db.commit()
         async with db.execute("PRAGMA table_info(sessions)") as cursor:
             columns = [row[1] for row in await cursor.fetchall()]
         if "active_leaf_id" not in columns:
@@ -1226,6 +1243,20 @@ async def find_room_scene_trigger(text: str) -> dict | None:
 async def delete_room_scene(scene_id: int) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM room_scenes WHERE id = ?", (scene_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def list_routines() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM routines ORDER BY id") as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def update_routine(routine_id: int, enabled: bool, scene_trigger: str, schedule: str, condition: str) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("UPDATE routines SET enabled=?, scene_trigger=?, schedule=?, condition=? WHERE id=?", (enabled, _normalize_phrase(scene_trigger), schedule.strip(), condition.strip(), routine_id))
         await db.commit()
         return cursor.rowcount > 0
 

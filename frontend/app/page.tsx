@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { apiBase, approveAction, ChatResponse, controlRoomLight, createPhrase, getChatHistory, getHealth, getRoomLights, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, setRoomLightBrightness, SetupStatus, SkillInfo, stopLocalVoice, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
+import { apiBase, approveAction, ChatResponse, controlRoomLight, createPhrase, getChatHistory, getHealth, getRoomLights, getRoomStatus, getSetupStatus, getSkills, HealthInfo, HistoryMessage, JarvisEvent, RoomLight, RoomSensor, setRoomLightBrightness, SetupStatus, SkillInfo, stopLocalVoice, StreamEvent, streamEdit, streamMessage, streamRetry, switchBranch, sendMessageWithImage, synthesizeSpeech, transcribeAudio } from "@/lib/api";
 import { addActivityItem, addRunningTask } from "@/lib/activity";
 import { SpeakQueue } from "@/lib/speakQueue";
 import { startDeviceSocket, type DeviceSocket } from "@/lib/deviceSocket";
@@ -280,6 +280,7 @@ export default function ChatPage() {
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [roomLights, setRoomLights] = useState<RoomLight[]>([]);
+  const [roomSensors, setRoomSensors] = useState<RoomSensor[]>([]);
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [roomBusy, setRoomBusy] = useState<string | null>(null);
@@ -441,8 +442,9 @@ export default function ChatPage() {
     if (!token || !setupStatus?.homeassistant.configured) return;
     setRoomLoading(true);
     try {
-      const room = await getRoomLights(token);
+      const [room, status] = await Promise.all([getRoomLights(token), getRoomStatus(token)]);
       setRoomLights(room.lights);
+      setRoomSensors(status.sensors);
       setRoomError(null);
     } catch {
       setRoomError("Jarvis could not reach Home Assistant. Check its URL, token, and whether it is online.");
@@ -1539,6 +1541,8 @@ export default function ChatPage() {
           </>
         ) : <p className="mt-3 text-xs text-zinc-500">{roomLights.filter((light) => light.state === "on").length} on · {roomLights.length} discovered · Expand to control</p>}
       </section>
+
+      {roomSensors.length > 0 && <section aria-label="Room status" className="surface-card mx-4 mt-3 shrink-0 px-4 py-3 sm:mx-6"><p className="font-hudmono text-[10px] uppercase tracking-[0.18em] text-cyan-400">Room status</p><div className="mt-3 flex flex-wrap gap-2">{roomSensors.map((sensor) => <div key={sensor.id} className="rounded-md border border-line bg-black/15 px-2.5 py-1.5"><p className="text-[10px] uppercase tracking-wider text-zinc-500">{sensor.name}</p><p className={`mt-1 text-xs ${sensor.available ? "text-zinc-200" : "text-zinc-600"}`}>{sensor.available ? `${sensor.state}${sensor.unit ? ` ${sensor.unit}` : ""}` : "Unavailable"}</p></div>)}</div></section>}
 
       {/* Milestone AQ — update-available banner */}
       {update?.available && !updateDismissed && (

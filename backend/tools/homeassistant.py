@@ -95,6 +95,33 @@ async def discover_lights() -> list[dict]:
     return sorted(lights, key=lambda light: light["name"].lower())
 
 
+async def discover_room_status() -> list[dict]:
+    """Normalize the small set of HA sensors useful on an ambient desk view."""
+    cfg = _config()
+    if cfg is None:
+        return []
+    base_url, token = cfg
+    try:
+        states = (await _request("GET", "/api/states", token, base_url)).json()
+    except httpx.HTTPError:
+        return []
+    useful = {"occupancy", "motion", "illuminance", "door", "window", "temperature"}
+    status = []
+    for entity in states:
+        domain = entity["entity_id"].split(".", 1)[0]
+        attrs = entity.get("attributes", {})
+        device_class = str(attrs.get("device_class", "")).lower()
+        if domain not in {"sensor", "binary_sensor"} or device_class not in useful:
+            continue
+        status.append({
+            "id": entity["entity_id"], "name": str(attrs.get("friendly_name") or entity["entity_id"]),
+            "kind": device_class, "state": str(entity.get("state", "unknown")),
+            "unit": str(attrs.get("unit_of_measurement", "")),
+            "available": entity.get("state") not in {"unknown", "unavailable"},
+        })
+    return sorted(status, key=lambda item: (item["kind"], item["name"].lower()))
+
+
 async def get_device_state(entity_id: str) -> str:
     cfg = _config()
     if cfg is None:

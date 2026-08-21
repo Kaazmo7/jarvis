@@ -22,6 +22,12 @@ async def lights(_user: Annotated[str, Depends(get_current_user)]):
     return {"configured": configured, "lights": await homeassistant.discover_lights()}
 
 
+@router.get("/status")
+async def room_status(_user: Annotated[str, Depends(get_current_user)]):
+    configured = bool(get_settings().homeassistant_url and get_settings().homeassistant_token)
+    return {"configured": configured, "sensors": await homeassistant.discover_room_status()}
+
+
 @router.post("/lights/{entity_id:path}/{action}")
 async def control_light(
     entity_id: str, action: str, _user: Annotated[str, Depends(get_current_user)]

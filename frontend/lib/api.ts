@@ -418,6 +418,13 @@ export async function getRoomLights(token: string): Promise<RoomLights> {
   return (await getAuthed("/room/lights", token)).json();
 }
 
+export type RoomSensor = { id: string; name: string; kind: string; state: string; unit: string; available: boolean };
+export type RoomStatus = { configured: boolean; sensors: RoomSensor[] };
+
+export async function getRoomStatus(token: string): Promise<RoomStatus> {
+  return (await getAuthed("/room/status", token)).json();
+}
+
 export async function controlRoomLight(id: string, action: "on" | "off" | "toggle", token: string): Promise<void> {
   const res = await fetch(`${apiBase()}/room/lights/${encodeURIComponent(id)}/${action}`, {
     method: "POST",

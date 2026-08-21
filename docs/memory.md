@@ -18,6 +18,54 @@ no hosted vector database or separate memory service is required. Pin a fact in
 Settings → Memory when it must be always available; edit or delete it there
 when it changes.
 
+### Architecture decision: tiered local memory, not a graph service
+
+The project evaluated three established patterns before adopting the current
+design:
+
+| Pattern | Strength | Why it is or is not the Jarvis default |
+| --- | --- | --- |
+| Hierarchical/virtual context | Keeps a small working context while moving relevant durable information into it | **Adopted.** Pinned facts, selected facts, prior outcomes, and summaries map naturally to Jarvis's local SQLite data. |
+| Relevance + recency + reflection | Retrieves useful past observations while retaining compact higher-level summaries | **Adopted.** Query term overlap plus recency rank facts/outcomes; the rolling conversation summary supplies the reflection layer. Semantic Memory adds local embedding relevance when enabled. |
+| Temporal knowledge graph | Tracks entities, relationships, and changing facts across many sources | **Deferred.** It is valuable for multi-user or enterprise data integration, but adds a service, schema/ingestion complexity, and latency that are not justified for one dorm-room assistant today. |
+
+The evaluation was informed by *MemGPT: Towards LLMs as Operating Systems*
+(hierarchical virtual context), *Generative Agents* (memory-stream retrieval,
+reflection, and recency/relevance), and Zep/Graphiti's temporal knowledge-graph
+work. The first two patterns give Jarvis the practical benefits it needs now;
+the third is a future migration path if Jarvis begins ingesting durable,
+time-varying information from many accounts or people.
+
+#### Turn assembly order
+
+1. **Pinned memory** — user-marked durable constraints and preferences. Always
+   injected, bounded to eight entries.
+2. **Relevant saved facts** — lexical overlap with the current turn, bounded to
+   six entries. Pinned facts are not duplicated.
+3. **Relevant prior outcomes** — up to three assistant outcomes from the active
+   conversation, ranked by relevance then recency. They are labelled potentially
+   stale so the model verifies changing facts.
+4. **Semantic matches (optional)** — up to three local embedding matches from
+   facts or notes, only when Semantic Memory is enabled and its local model is
+   available.
+5. **Rolling summary** — the compact cross-turn session summary.
+
+This ordering is intentionally bounded and progressive: it avoids paying token
+and attention cost for unrelated memories while still preserving user-chosen
+constraints. The source of truth remains SQLite; embeddings are an optional
+retrieval index, never the only copy of information.
+
+#### Operating guidance
+
+- Use **Pin** for identity, safety constraints, preferred room behavior, and
+  stable defaults that should influence nearly every conversation.
+- Correct a fact rather than adding a competing variant. Updating a fact keeps
+  its pin state and refreshes its semantic index when enabled.
+- Do not pin temporary plans, current schedules, device state, or web facts.
+  Those can change and should be retrieved from their authoritative tools.
+- Re-evaluate a temporal graph only when Jarvis needs durable relationships and
+  historical validity across multiple people, services, or event streams.
+
 Single continuous session — `main.py` defaults `session_id` to a fixed `DEFAULT_SESSION_ID = "main"` instead of a random uuid (the frontend never persisted `session_id` across reloads, so every page load silently started a fresh, history-less session before this). No multi-conversation UI exists, so one ongoing relationship matches what's actually there.
 
 Rolling summarization in `agent.py`: once 10+ messages have aged past `memory.get_history`'s most-recent-20 window, `_maybe_summarize()` folds them into a short standing summary (`summary` table in `memory.py`, tracked via a `last_summarized_id` cursor so the same messages never get re-summarized) via a plain completion call with no `tools` — sidesteps the local-model tool-calling flakiness documented in `HANDOFF.md`. The summary is replayed in the system prompt alongside facts (`_build_system_prompt`), so the prompt sent to the model stays bounded no matter how long the conversation runs — only the raw DB log keeps growing.

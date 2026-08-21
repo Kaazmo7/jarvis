@@ -1102,6 +1102,8 @@ export default function SettingsPage() {
           </div>
         )}
         {section.title === "Native voice" && (
+          <div className="space-y-3">
+          <div className="rounded-lg border border-cyan-900/40 bg-cyan-950/15 px-3 py-2 text-xs text-zinc-400"><span className="text-cyan-300">Hands-free safety:</span> Jarvis asks before launching an app or changing this PC. Answer “confirm” or “yes” to proceed, or “cancel”/“no” to stop. For calibration, run the microphone check in normal room noise, then adjust the wake threshold only if you see false wakes or misses.</div>
           <div className="flex items-center gap-3">
             <button
               onClick={() => handleInstall("voice_check")}
@@ -1115,6 +1117,7 @@ export default function SettingsPage() {
                 {jobs.voice_check.detail}
               </span>
             )}
+          </div>
           </div>
         )}
       </section>

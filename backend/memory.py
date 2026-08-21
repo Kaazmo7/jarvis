@@ -272,6 +272,8 @@ async def init_db() -> None:
                 action        TEXT NOT NULL,            -- on | off | toggle | none
                 device_filter TEXT NOT NULL DEFAULT '', -- substring match; '' = all lights/switches
                 spotify_query TEXT NOT NULL DEFAULT '', -- optional query to start playing
+                brightness_pct INTEGER,                 -- optional 1-100 scene brightness
+                rgb_color TEXT NOT NULL DEFAULT '',     -- optional "r,g,b" scene color
                 created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
@@ -307,6 +309,10 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE custom_phrases ADD COLUMN spotify_query TEXT NOT NULL DEFAULT ''"
             )
+        if "brightness_pct" not in columns:
+            await db.execute("ALTER TABLE custom_phrases ADD COLUMN brightness_pct INTEGER")
+        if "rgb_color" not in columns:
+            await db.execute("ALTER TABLE custom_phrases ADD COLUMN rgb_color TEXT NOT NULL DEFAULT ''")
         # After the column exists either way — an old DB's executescript above
         # couldn't have created this index (no such column yet).
         await db.execute(
@@ -1114,15 +1120,16 @@ def _normalize_phrase(phrase: str) -> str:
 
 
 async def create_custom_phrase(
-    phrase: str, action: str, device_filter: str = "", spotify_query: str = ""
+    phrase: str, action: str, device_filter: str = "", spotify_query: str = "",
+    brightness_pct: int | None = None, rgb_color: str = "",
 ) -> int:
     """quick_commands.py trigger phrase → light/switch action. Raises
     aiosqlite.IntegrityError if the normalized phrase is already registered;
     the API turns that into a 409."""
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute(
-            "INSERT INTO custom_phrases (phrase, action, device_filter, spotify_query) VALUES (?, ?, ?, ?)",
-            (_normalize_phrase(phrase), action, device_filter, spotify_query),
+            "INSERT INTO custom_phrases (phrase, action, device_filter, spotify_query, brightness_pct, rgb_color) VALUES (?, ?, ?, ?, ?, ?)",
+            (_normalize_phrase(phrase), action, device_filter, spotify_query, brightness_pct, rgb_color),
         )
         await db.commit()
         return cursor.lastrowid
@@ -1132,7 +1139,7 @@ async def list_custom_phrases() -> list[dict]:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, phrase, action, device_filter, spotify_query, created_at "
+            "SELECT id, phrase, action, device_filter, spotify_query, brightness_pct, rgb_color, created_at "
             "FROM custom_phrases ORDER BY id"
         ) as cursor:
             rows = await cursor.fetchall()
@@ -1144,7 +1151,7 @@ async def find_custom_phrase(text: str) -> dict | None:
     async with aiosqlite.connect(_db_path()) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT id, phrase, action, device_filter, spotify_query FROM custom_phrases WHERE phrase = ?",
+            "SELECT id, phrase, action, device_filter, spotify_query, brightness_pct, rgb_color FROM custom_phrases WHERE phrase = ?",
             (_normalize_phrase(text),),
         ) as cursor:
             row = await cursor.fetchone()

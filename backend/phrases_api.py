@@ -24,6 +24,8 @@ class PhraseCreate(BaseModel):
     action: str
     device_filter: str = ""
     spotify_query: str = ""
+    brightness_pct: int | None = None
+    rgb_color: str = ""
 
 
 @router.post("")
@@ -35,11 +37,22 @@ async def create_phrase(body: PhraseCreate, _user: Annotated[str, Depends(get_cu
     if action not in _VALID_ACTIONS:
         raise HTTPException(status_code=400, detail="action must be 'on', 'off', 'toggle', or 'none'")
     spotify_query = body.spotify_query.strip()
+    brightness_pct = body.brightness_pct
+    if brightness_pct is not None and not 1 <= brightness_pct <= 100:
+        raise HTTPException(status_code=400, detail="brightness_pct must be between 1 and 100")
+    rgb_color = body.rgb_color.strip()
+    if rgb_color:
+        try:
+            values = [int(part.strip()) for part in rgb_color.split(",")]
+        except ValueError:
+            values = []
+        if len(values) != 3 or any(value < 0 or value > 255 for value in values):
+            raise HTTPException(status_code=400, detail="rgb_color must be three comma-separated values from 0 to 255")
     if action == "none" and not spotify_query:
         raise HTTPException(status_code=400, detail="choose a light action or a Spotify query")
     try:
         phrase_id = await memory.create_custom_phrase(
-            phrase, action, body.device_filter.strip(), spotify_query
+            phrase, action, body.device_filter.strip(), spotify_query, brightness_pct, rgb_color
         )
     except aiosqlite.IntegrityError:
         raise HTTPException(status_code=409, detail=f"the phrase '{phrase}' is already registered")

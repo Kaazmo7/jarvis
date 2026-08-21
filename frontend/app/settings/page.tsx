@@ -361,6 +361,8 @@ export default function SettingsPage() {
   const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle" | "none">("on");
   const [newPhraseFilter, setNewPhraseFilter] = useState("");
   const [newPhraseSpotify, setNewPhraseSpotify] = useState("");
+  const [newPhraseBrightness, setNewPhraseBrightness] = useState("");
+  const [newPhraseColor, setNewPhraseColor] = useState("");
   const [creatingPhrase, setCreatingPhrase] = useState(false);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
@@ -726,10 +728,16 @@ export default function SettingsPage() {
     setCreatingPhrase(true);
     setError("");
     try {
-      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), newPhraseSpotify.trim(), token);
+      const brightness = newPhraseBrightness.trim() ? Number(newPhraseBrightness) : null;
+      if (brightness !== null && (!Number.isInteger(brightness) || brightness < 1 || brightness > 100)) {
+        throw new Error("Scene brightness must be a whole number from 1 to 100");
+      }
+      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), newPhraseSpotify.trim(), token, brightness, newPhraseColor.trim());
       setNewPhrase("");
       setNewPhraseFilter("");
       setNewPhraseSpotify("");
+      setNewPhraseBrightness("");
+      setNewPhraseColor("");
       setPhrases(await listPhrases(token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create phrase");
@@ -1895,14 +1903,30 @@ export default function SettingsPage() {
             An exact phrase — typed or, after &quot;hey jarvis&quot;, spoken — that skips the AI
             entirely and switches lights/switches instantly (Home Assistant). E.g. &quot;daddy&apos;s
             home&quot; → on, filtered to &quot;govee&quot;. Leave the filter blank to control every
-            light and switch.
+            light and switch. Scenes can also set brightness, RGB color, and a Spotify search in one instant action.
           </p>
-          <div className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
             <input
               type="text"
               placeholder="Phrase, e.g. daddy's home"
               value={newPhrase}
               onChange={(e) => setNewPhrase(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <input
+              type="number"
+              min="1"
+              max="100"
+              placeholder="Brightness % (optional)"
+              value={newPhraseBrightness}
+              onChange={(e) => setNewPhraseBrightness(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <input
+              type="text"
+              placeholder="RGB, e.g. 0,120,255"
+              value={newPhraseColor}
+              onChange={(e) => setNewPhraseColor(e.target.value)}
               className={INPUT_CLASS}
             />
             <select
@@ -1951,6 +1975,9 @@ export default function SettingsPage() {
                     <span className="text-[10px] text-zinc-600 block truncate">
                       {p.action}
                       {p.device_filter && ` — matching "${p.device_filter}"`}
+                      {p.brightness_pct && ` · ${p.brightness_pct}%`}
+                      {p.rgb_color && ` · RGB ${p.rgb_color}`}
+                      {p.spotify_query && " · Spotify"}
                     </span>
                   </span>
                   <button onClick={() => handleDeletePhrase(p.id)} className={`${BUTTON_CLASS} shrink-0`}>

@@ -178,7 +178,9 @@ async def _match_custom_phrase(text: str) -> QuickResult | None:
     replies: list[str] = []
     tool_names: list[str] = []
     if row["action"] != "none":
-        replies.append(await ha_tool.find_and_control(row["device_filter"] or None, row["action"]))
+        replies.append(await ha_tool.set_scene_light_state(
+            row["device_filter"] or None, row["action"], row.get("brightness_pct"), row.get("rgb_color", "")
+        ))
         tool_names.append("control_device")
     if row["spotify_query"]:
         replies.append(await spotify_tool.spotify_play(row["spotify_query"]))

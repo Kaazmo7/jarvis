@@ -195,3 +195,56 @@ async def set_brightness(entity_id: str, brightness_pct: int) -> str:
     except httpx.HTTPError as e:
         return f"Home Assistant error: {e}"
     return f"{entity_id}: brightness set to {brightness_pct}%."
+
+
+async def set_scene_light_state(
+    name: str | None, action: str, brightness_pct: int | None = None, rgb_color: str = ""
+) -> str:
+    """Run a deterministic scene light action on every matching light/switch.
+
+    This intentionally uses the same friendly-name matching as existing quick
+    phrases, but sends one light.turn_on payload when a scene includes color or
+    brightness. Non-light switches still receive their normal on/off command.
+    """
+    if action != "on" or (brightness_pct is None and not rgb_color):
+        return await find_and_control(name, action)
+    cfg = _config()
+    if cfg is None:
+        return _NOT_CONFIGURED
+    base_url, token = cfg
+    try:
+        states = (await _request("GET", "/api/states", token, base_url)).json()
+    except httpx.HTTPError as exc:
+        return f"Home Assistant error: {exc}"
+    needle = name.lower() if name else ""
+    entities = [
+        entity for entity in states
+        if entity["entity_id"].split(".", 1)[0] in ("light", "switch")
+        and (not needle or needle in entity.get("attributes", {}).get("friendly_name", "").lower()
+             or needle in entity["entity_id"].lower())
+    ][:_MAX_DEVICES]
+    if not entities:
+        return f"No lights or switches found {'matching ' + repr(name) if name else 'to control'}."
+    color = [int(value.strip()) for value in rgb_color.split(",")] if rgb_color else None
+    for entity in entities:
+        is_light = entity["entity_id"].startswith("light.")
+        payload = {"entity_id": entity["entity_id"]}
+        if is_light and brightness_pct is not None:
+            payload["brightness_pct"] = brightness_pct
+        if is_light and color:
+            payload["rgb_color"] = color
+        try:
+            await _request(
+                "POST", "/api/services/light/turn_on" if is_light else "/api/services/homeassistant/turn_on",
+                token, base_url, json=payload,
+            )
+        except httpx.HTTPError as exc:
+            return f"Home Assistant error: {exc}"
+    details = []
+    if brightness_pct is not None:
+        details.append(f"{brightness_pct}%")
+    if color:
+        details.append("color")
+    return f"On ({', '.join(details)}): " + ", ".join(
+        entity.get("attributes", {}).get("friendly_name") or entity["entity_id"] for entity in entities
+    ) + "."

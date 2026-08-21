@@ -642,6 +642,8 @@ export type CustomPhrase = {
   action: "on" | "off" | "toggle" | "none";
   device_filter: string;
   spotify_query: string;
+  brightness_pct: number | null;
+  rgb_color: string;
   created_at: string;
 };
 
@@ -654,12 +656,14 @@ export async function createPhrase(
   action: string,
   deviceFilter: string,
   spotifyQuery: string,
-  token: string
+  token: string,
+  brightnessPct?: number | null,
+  rgbColor = ""
 ): Promise<{ id: number }> {
   const res = await fetch(`${apiBase()}/phrases`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ phrase, action, device_filter: deviceFilter, spotify_query: spotifyQuery }),
+    body: JSON.stringify({ phrase, action, device_filter: deviceFilter, spotify_query: spotifyQuery, brightness_pct: brightnessPct, rgb_color: rgbColor }),
   });
   handleUnauthorized(res);
   if (!res.ok) {

@@ -25,6 +25,7 @@ mutates the host, reads sensitive local data, or needs judgment belongs in
 the normal tool-calling path, not here.
 """
 import re
+import time
 from dataclasses import dataclass
 
 import memory
@@ -59,6 +60,19 @@ _VOICE_HELP_PHRASES = {
     "what can i say", "what can i say to you", "what commands can i say",
     "what can you do", "voice help", "help with voice commands",
 }
+
+# A short context window makes pronouns in spoken follow-ups useful without
+# turning ordinary ambient speech into a room-control channel. The native voice
+# follow-up listener already gates this further behind a completed reply.
+_LAST_LIGHT_TARGET: str | None = None
+_LAST_LIGHT_CONTEXT_UNTIL = 0.0
+_FOLLOWUP_SECONDS = 120
+
+
+def _remember_lights(target: str | None) -> None:
+    global _LAST_LIGHT_TARGET, _LAST_LIGHT_CONTEXT_UNTIL
+    _LAST_LIGHT_TARGET = target
+    _LAST_LIGHT_CONTEXT_UNTIL = time.monotonic() + _FOLLOWUP_SECONDS
 
 
 def _duration_seconds(match: re.Match) -> int:
@@ -133,6 +147,7 @@ async def _match_lights(text: str) -> QuickResult | None:
             continue
         name = (m.groupdict().get("name") or "").strip() or None
         reply = await ha_tool.find_and_control(name, m.group("action").lower())
+        _remember_lights(name)
         return QuickResult(reply, "control_device")
     return None
 
@@ -183,6 +198,7 @@ async def _match_custom_phrase(text: str) -> QuickResult | None:
             row["device_filter"] or None, row["action"], row.get("brightness_pct"), row.get("rgb_color", "")
         ))
         tool_names.append("control_device")
+        _remember_lights(row["device_filter"] or None)
     if row["spotify_query"]:
         replies.append(await spotify_tool.spotify_play(row["spotify_query"]))
         tool_names.append("spotify_play")
@@ -199,14 +215,36 @@ async def _match_room_scene(text: str) -> QuickResult | None:
             break
     if scene is None:
         return None
+    for action in scene["actions"]:
+        if action.get("kind") == "lights":
+            _remember_lights(action.get("target") or None)
+            break
     return QuickResult(f"{scene['name']}. " + " ".join(await run_scene(scene)), "run_scene")
+
+
+_FOLLOWUP_COLORS = {"blue": "0,120,255", "red": "255,40,30", "green": "20,220,100", "purple": "155,80,255", "warm": "255,140,60", "white": "255,255,255"}
+
+
+async def _match_light_followup(text: str) -> QuickResult | None:
+    if time.monotonic() > _LAST_LIGHT_CONTEXT_UNTIL:
+        return None
+    normalized = " ".join(text.lower().strip().rstrip(".!?").split())
+    color = next((value for name, value in _FOLLOWUP_COLORS.items() if re.fullmatch(rf"(?:make (?:it|them) )?{name}(?: please)?", normalized)), None)
+    if color:
+        return QuickResult(await ha_tool.set_scene_light_state(_LAST_LIGHT_TARGET, "on", None, color), "control_device")
+    levels = {"a little dimmer": 35, "dimmer": 35, "brighter": 85, "a little brighter": 70, "full brightness": 100}
+    if normalized in levels:
+        return QuickResult(await ha_tool.set_scene_light_state(_LAST_LIGHT_TARGET, "on", levels[normalized]), "control_device")
+    if normalized in {"turn it off", "turn them off", "turn those off", "actually cancel"}:
+        return QuickResult(await ha_tool.find_and_control(_LAST_LIGHT_TARGET, "off"), "control_device")
+    return None
 
 
 # Order matters: the user's own custom phrases first, then more specific
 # built-in patterns (cancel/list) before the looser "contains the word timer"
 # set-timer matcher.
 _MATCHERS = [
-    _match_room_scene, _match_custom_phrase, _match_voice_help, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
+    _match_light_followup, _match_room_scene, _match_custom_phrase, _match_voice_help, _match_timer_cancel, _match_timer_list, _match_timer_set, _match_lights,
 ]
 
 

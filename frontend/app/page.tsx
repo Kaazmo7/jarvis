@@ -1368,7 +1368,21 @@ export default function ChatPage() {
   ] as const;
   const visiblePaletteCommands = paletteCommands.filter(([id, label, detail]) => `${id} ${label} ${detail}`.toLowerCase().includes(commandPaletteQuery.toLowerCase()));
 
-  if (!token) return null;
+  // The auth token lives in localStorage, so the initial render cannot know
+  // whether this browser is signed in. Never return an empty document here:
+  // if hydration or client navigation is delayed, a blank page strands the
+  // user with no way to reach the sign-in form.
+  if (!token) return (
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
+      <div className="w-full max-w-sm space-y-4 text-center">
+        <h1 className="font-orbitron text-xl font-semibold tracking-[0.3em] text-zinc-100">JARVIS</h1>
+        <p className="font-hudmono text-[11px] uppercase tracking-[0.2em] text-zinc-500">Preparing your workspace</p>
+        <Link href="/login" className="button-primary inline-block px-4 py-3 text-sm font-medium">
+          Open sign in
+        </Link>
+      </div>
+    </main>
+  );
 
   return (
     <div className="app-viewport flex flex-col text-zinc-100">

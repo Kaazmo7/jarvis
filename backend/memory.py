@@ -669,8 +669,12 @@ async def context_for_turn(query: str, session_id: str) -> dict[str, list[str] |
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT key, value, pinned, updated_at FROM facts ORDER BY updated_at DESC") as cursor:
             facts = [dict(row) for row in await cursor.fetchall()]
-        async with db.execute("SELECT content, created_at FROM conversations WHERE role='assistant' AND session_id=? ORDER BY id DESC LIMIT 40", (session_id,)) as cursor:
-            episodes = [dict(row) for row in await cursor.fetchall()]
+        # Episodic memory must follow the active conversation path. Fetching
+        # every assistant row leaks replies from abandoned edit/retry branches
+        # back into the model's system prompt.
+        leaf = await _active_leaf(db, session_id)
+        path = await _get_path(db, leaf, 40) if leaf is not None else []
+        episodes = [dict(row) for row in reversed(path) if row["role"] == "assistant"]
     pinned = [f"{row['key']}: {row['value']}" for row in facts if row["pinned"]]
     scored = []
     for index, row in enumerate(facts):

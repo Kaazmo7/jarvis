@@ -445,10 +445,12 @@ async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str
                         {"type": "approval", "id": event["id"], "description": event["description"]}
                     )
                     return  # busy stays True until approval_response
-                # Trusted satellite devices are explicitly provisioned by the
-                # owner and have no approval display. Continue on their behalf
-                # so a room satellite can use the full local tool set.
+                # A speaker-only device cannot present a meaningful approval
+                # prompt. Never turn that absence into implicit consent: close
+                # the stream before resolving (the resolver takes the same
+                # turn lock) and deny the pending action below.
                 approval_id = event["id"]
+                approval_description = event["description"]
                 break
             elif kind == "done":
                 conn.stream_saved = True
@@ -462,8 +464,8 @@ async def _run_chat_streaming(conn: DeviceConnection, text: str, session_id: str
         await stream.aclose()
 
     if approval_id is not None:
-        result = await agent.resolve_approval(approval_id, approved=True)
-        await _deliver(conn, result)
+        result = await agent.resolve_approval(approval_id, approved=False)
+        await _deliver(conn, result, denied=[approval_description])
         return
 
     full_text = full_text.strip()
@@ -543,10 +545,10 @@ async def _deliver(conn: DeviceConnection, result: agent.ChatResult,
 
     denied = list(denied or [])
     while result.approval is not None:
-        # A provisioned speaker-only satellite is owner-trusted. It has no
-        # screen for an approval prompt, so it receives the same local tool
-        # authority as the PC assistant.
-        result = await agent.resolve_approval(result.approval.id, approved=True)
+        # A device with no display cannot ask the owner to approve a mutation.
+        # Treat that as a denial, rather than granting the tool by default.
+        denied.append(result.approval.description)
+        result = await agent.resolve_approval(result.approval.id, approved=False)
     reply = result.reply or ""
     if denied:
         reply = (

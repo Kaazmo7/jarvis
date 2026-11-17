@@ -189,14 +189,25 @@ def test_status_needs_onboarding_flips_after_secure(setup_env, auth_headers):
     assert after["needs_onboarding"] is False
 
 
-def test_status_reports_tunnel_origin(setup_env, auth_headers):
+def test_status_reports_tunnel_origin(setup_env, monkeypatch):
+    # Remote access requires completed local setup. Use the same isolated,
+    # secured settings for authentication and the status response.
+    settings = config.Settings(
+        _env_file=setup_env,
+        jarvis_password="test-secure-password",
+        jwt_secret="test-secure-jwt-secret-for-tunnel-status",
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, get_settings, lambda: settings)
+    monkeypatch.setattr(setup_api, "get_settings", lambda: settings)
+    headers = {
+        "Authorization": f"Bearer {create_access_token(settings)}",
+        "CF-Connecting-IP": "203.0.113.10",
+    }
     with TestClient(main.app) as client:
-        status = client.get(
-            "/setup/status",
-            headers={**auth_headers, "CF-Connecting-IP": "203.0.113.10"},
-        ).json()
+        response = client.get("/setup/status", headers=headers)
 
-    assert status["connection"] == {"origin": "tunnel", "remote_restrictions": True}
+    assert response.status_code == 200, response.text
+    assert response.json()["connection"] == {"origin": "tunnel", "remote_restrictions": True}
 
 
 # --- Installer jobs (monkeypatched runners only — no real downloads) ---------

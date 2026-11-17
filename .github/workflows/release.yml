@@ -6,7 +6,22 @@ on:
 permissions:
   contents: write
 jobs:
+  prepare-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" --notes ""
+          fi
   build:
+    needs: prepare-release
+    if: ${{ !cancelled() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,24 +71,48 @@ jobs:
         run: |
           npm ci
           npx electron-builder --publish never
-      - name: Upload platform assets
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.os }}-assets
-          path: ${{ matrix.assets }}
-          if-no-files-found: error
+      - name: Upload platform assets to release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_ASSET_PATTERNS: ${{ matrix.assets }}
+        run: |
+          shopt -s nullglob
+          assets=()
+          while IFS= read -r pattern; do
+            [[ -z "$pattern" ]] && continue
+            for asset in $pattern; do
+              assets+=("$asset")
+            done
+          done <<< "$RELEASE_ASSET_PATTERNS"
+          if (( ${#assets[@]} == 0 )); then
+            echo "No release assets were found" >&2
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-assets
+      - name: Download published build files for checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release download "$RELEASE_TAG" --dir release-assets --skip-existing
       - name: Generate SHA-256 checksums
         working-directory: release-assets
         run: |
-          find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/**/*
+          find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Upload checksums and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" release-assets/SHA256SUMS.txt --clobber
+          gh release edit "$RELEASE_TAG" --draft=false

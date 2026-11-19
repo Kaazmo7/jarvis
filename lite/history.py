@@ -1,0 +1,95 @@
+"""SQLite history kept separately from Full Jarvis."""
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+
+class ConversationMissing(Exception):
+    pass
+
+
+class ConversationChanged(Exception):
+    pass
+
+
+class History:
+    def __init__(self, path: Path):
+        self.path = path
+
+    def connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(self.connect()) as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INTEGER PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+                    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                    content TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversation_id, id);
+            """)
+
+    def list_conversations(self) -> list[dict]:
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id, title, updated_at FROM conversations ORDER BY updated_at DESC, id",
+            )]
+
+    def read(self, conversation_id: str, limit: int = -1) -> tuple[dict, list[dict]]:
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            conversation = db.execute(
+                "SELECT id, title, updated_at FROM conversations WHERE id = ?", (conversation_id,),
+            ).fetchone()
+            if conversation is None:
+                raise ConversationMissing
+            rows = db.execute(
+                """SELECT id, role, content FROM messages
+                   WHERE conversation_id = ? ORDER BY id DESC LIMIT ?""",
+                (conversation_id, limit),
+            ).fetchall()
+            return dict(conversation), [dict(row) for row in reversed(rows)]
+
+    def record_turn(
+        self, conversation_id: str | None, last_message_id: int | None, message: str, reply: str,
+    ) -> tuple[dict, list[dict]]:
+        now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if conversation_id is None:
+                conversation_id = str(uuid4())
+                title = " ".join(message.split())
+                if len(title) > 58:
+                    title = title[:57].rstrip() + "…"
+                db.execute("INSERT INTO conversations VALUES (?, ?, ?)", (conversation_id, title, now))
+            else:
+                current = db.execute(
+                    "SELECT MAX(id) FROM messages WHERE conversation_id = ?", (conversation_id,),
+                ).fetchone()[0]
+                if current != last_message_id:
+                    raise ConversationChanged
+                db.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))
+
+            messages = []
+            for role, content in (("user", message), ("assistant", reply)):
+                cursor = db.execute(
+                    "INSERT INTO messages(conversation_id, role, content) VALUES (?, ?, ?)",
+                    (conversation_id, role, content),
+                )
+                messages.append({"id": cursor.lastrowid, "role": role, "content": content})
+            row = db.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+            return dict(row), messages

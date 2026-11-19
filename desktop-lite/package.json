@@ -1,0 +1,34 @@
+{
+  "name": "jarvis-lite-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Jarvis Lite for Windows",
+  "author": "Jarvis",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.17.0"
+  },
+  "build": {
+    "appId": "com.jarvis.lite",
+    "productName": "Jarvis Lite",
+    "files": ["main.js", "package.json"],
+    "extraResources": [
+      {
+        "from": ".build/sidecar/jarvis-lite-backend.exe",
+        "to": "jarvis-lite-backend.exe"
+      }
+    ],
+    "directories": { "output": "dist" },
+    "win": {
+      "icon": "../frontend/public/icons/icon-512.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "perMachine": false,
+      "oneClick": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

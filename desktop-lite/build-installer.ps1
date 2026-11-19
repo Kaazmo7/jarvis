@@ -1,0 +1,39 @@
+param(
+    [string]$Python = "python"
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path $PSScriptRoot -Parent
+$build = Join-Path $PSScriptRoot ".build"
+$venv = Join-Path $build "venv"
+$pythonExe = Join-Path $venv "Scripts/python.exe"
+
+if (-not (Test-Path -LiteralPath $pythonExe)) {
+    & $Python -m venv $venv
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the Lite build environment." }
+}
+
+& $pythonExe -c "import sys, sysconfig; sys.exit(sysconfig.get_platform() != 'win-amd64')"
+if ($LASTEXITCODE -ne 0) { throw "The Windows x64 installer requires an x64 Python installation." }
+
+& $pythonExe -m pip install -r (Join-Path $root "lite/requirements.txt") "pyinstaller==6.21.0"
+if ($LASTEXITCODE -ne 0) { throw "Could not install the Lite build dependencies." }
+
+$static = Join-Path $root "lite/static"
+& $pythonExe -m PyInstaller --clean --noconfirm --onefile --name jarvis-lite-backend `
+    --paths $root --distpath (Join-Path $build "sidecar") --workpath (Join-Path $build "work") `
+    --specpath $build --add-data "$static;lite/static" --collect-all keyring `
+    --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl `
+    --hidden-import uvicorn.lifespan.on --exclude-module faster_whisper `
+    (Join-Path $PSScriptRoot "run-backend.py")
+if ($LASTEXITCODE -ne 0) { throw "Could not freeze the Lite backend." }
+
+Push-Location $PSScriptRoot
+try {
+    npm.cmd ci
+    if ($LASTEXITCODE -ne 0) { throw "Could not install the Lite desktop build dependencies." }
+    npx.cmd --no-install electron-builder --win --x64 --publish never
+    if ($LASTEXITCODE -ne 0) { throw "Could not build the Windows installer." }
+} finally {
+    Pop-Location
+}

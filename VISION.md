@@ -580,6 +580,25 @@ prompt remains. Committed 2026-07-10; full suite **187 passed**. Full
 behavioral confirmation (llava describing vs hallucinating) still needs
 `ollama pull llava` — folded into P. Write-up in `docs/agent.md`.
 
+**Follow-up, live-verified (2026-07-20):** with llava now pulled, ran the
+actual vision round against the real model (bypassing the LLM's tool choice,
+same convention as HANDOFF.md's direct-tool-testing). This milestone's fix
+holds — no more hallucinated tool-call JSON — but with the persona prompt
+still attached and no mention of vision, llava reliably **deflected**
+instead ("I don't have the capability to view images"), reproduced twice.
+With a minimal system prompt the same model accurately described the same
+screenshot in detail, isolating the cause to the persona prompt overwhelming
+a small vision model rather than the tool-instructions residue this
+milestone already fixed. Fixed by a new one-line `_VISION_NOTE` ("You can
+see images attached to this conversation — describe what's actually in
+them.") appended only to vision rounds — `_build_system_prompt`'s new
+`vision` param for `chat()`'s image-upload path, and a direct append in
+`_append_tool_result`'s screenshot branch — leaving the protected persona
+text itself untouched. Re-ran the same live check after the fix: llava now
+accurately describes the real screenshot content. `test_agent_chat.py` and
+`test_agent_screenshot.py` extended to assert the note is present; full
+suite 472 passed.
+
 ### V — De-brittle the packaging (two independent items)
 1. **Hardcoded `.env` path — DONE.** `config.py` and `voice.py` shared the
    fixed `C:\Users\dudle\Projects\jarvis` fallback for frozen builds. Extracted
@@ -1159,6 +1178,21 @@ windows pile up; final window 1.73s, i.e. **0.03s saved** for **8.2x total
 transcription CPU**. (Run alongside a live-model eval, so absolute numbers are
 slightly inflated — the margin isn't.) Per this milestone's own gate: parked
 until Milestone P, where the GPU re-baseline re-runs this script.
+
+**Measured (2026-07-20), parked — do not implement on CPU.**
+`backend/evals/run_stt_streaming_eval.py` benchmarks the naive rolling
+approach faster-whisper actually supports (no incremental decoder — "rolling"
+means repeated full re-transcription of a growing prefix, the worst case the
+spec above already flagged as the risk): three synthesized command-length
+utterances (3.1–4.4s) re-transcribed every 1s of growing buffer vs. today's
+single call on the full utterance, on this machine's `base`/cpu/int8 model.
+Result: **3.77x the total CPU time** for identical transcripts (no accuracy
+difference at any window length) — confirms the milestone's own hypothesis
+("overlapped windows may fight the LLM for cores") rather than the optimistic
+case. Per AM's own measure-first clause: parked until Milestone P's GPU
+re-baseline, where the addendum's Voxtral-Realtime-class streaming models are
+already the planned alternative to hand-rolled rolling faster-whisper. No
+`device.py`/`local_voice.py` changes made.
 
 **Validated by this review (no action):** single continuous session across
 origins (OpenClaw scopes sessions per chat — Jarvis's one-history design is
@@ -2136,7 +2170,29 @@ Deliberately not included: folders/pinning, bulk actions, semantic search,
 soft-delete on the server. Gate: backend pytest, `tsc --noEmit`, vitest,
 production build, plus a live check of rename/delete/undo/search/grouping.
 
-### BF — Settings and onboarding simplification
+### BF — Settings and onboarding simplification — DONE (2026-07-16)
+
+Delivered in frontend commit `acc375c` (`frontend/app/settings/page.tsx`,
+`frontend/app/setup/page.tsx`). Settings gained URL-backed category tabs
+(`?tab=`, with history sync), a settings search box that jumps to matching
+sections, a persistent unsaved-changes bar with dirty-navigation protection
+(`beforeunload` plus an in-app link guard — the App Router consumes
+cross-page `popstate` before page listeners run, so that guard was dropped
+rather than shipped broken; back-button leaves stay unguarded by design), one
+consolidated restart-required summary replacing the old per-field hints, and
+an optional-setup checklist on the Integrations tab. The setup wizard was
+reframed around two required outcomes (secure the account; choose and test a
+brain) plus the same resumable optional checklist, with step deep links via
+`?step=` guarded so they can never bypass the required outcomes, and the
+brain step now requires a passing test call before advancing (the old skip
+option was removed). Two fixes surfaced in the post-implementation smoke
+pass: refreshing setup status before advancing past the account step (stale
+`needs_onboarding` was bouncing the wizard back to step 0), and dropping the
+popstate guard noted above. No integration behavior or config schema
+changes. Gate: backend pytest, vitest, `tsc --noEmit` + production build, and
+a 17-point headless Playwright smoke of both pages (tab URL/history sync,
+search jump, dirty guards, restart banner, checklist, wizard deep-link
+guard).
 
 Make the 1,700-line settings surface easier to navigate: URL-backed tabs,
 settings search, a persistent unsaved-change bar, navigation protection for
@@ -2522,6 +2578,98 @@ instance exists, same as Milestone H.
   `--collect-all` set, torch/image-gen excluded by default (266MB exe / 342MB
   installer, down from 440/518).
 - Spotify/Discord/GitHub need credentials in Settings for live use.
-- Phase 11 (bare "Jarvis" wake word) — custom model training, still deferred.
+- Phase 11 (bare "Jarvis" wake word) — **in progress, see below**, no longer
+  simply deferred.
 - Local-CPU reality: one tool-schema-laden qwen3:8b round ≈ 3.5 min (measured
   221s). Everything above gets dramatically better on GPU or an API model.
+
+## Phase 11 — Custom "Jarvis" wake word (2026-07-20, in progress)
+
+openWakeWord only ships pretrained models for a fixed phrase list
+(`hey_jarvis` among them) — no generic "any word" mode. A bare "Jarvis" wake
+word needs actually training a new classifier. openWakeWord's own maintainer
+recommends a **two-stage approach** for exactly this (single-user) case
+rather than trying to match their production models' >100,000 positive
+examples / 30,000+ hours of negative data: (1) a modest base detector, then
+(2) a small personal "verifier" model trained on the actual user's voice,
+which their reference notebook shows taking the false-accept rate from
+unusable down to <1/hour.
+
+**Stage 1 (base model) — done, `backend/wakeword_training/`:**
+- `01_prepare_negative_speech.py` converts LibriSpeech dev-clean (openslr.org,
+  fully open, no account — swapped in for the reference recipe's Common
+  Voice 11, which turned out to be gated on HuggingFace and would have needed
+  an account, contradicting the project's no-accounts preference) to 16kHz
+  mono WAV.
+- `02_generate_positive_clips.py` synthesizes "Jarvis" via Kokoro TTS across
+  its 28 English (American + British) voices x 3 speeds = 84 clips — real
+  acoustic diversity from voices already on this machine, smaller than the
+  reference recipe's ~3400 (which used a multi-speaker interpolation TTS
+  built for exactly this purpose), deliberately accepted since the verifier
+  step is what actually drives accuracy for a single user.
+- `data_prep.py` reimplements the handful of `openwakeword.data` primitives
+  actually needed (file listing/duration filtering, foreground/background
+  mixing at a random SNR, fixed-window stacking) rather than importing that
+  module directly — it pulls a heavy, unmaintained dependency chain
+  (speechbrain/torchaudio/acoustics/...) that doesn't import cleanly against
+  this project's scipy version (`acoustics` needs the removed
+  `scipy.special.sph_harm`). `openwakeword.utils.AudioFeatures` (the actual
+  frozen feature extractor) has none of that baggage and is used directly.
+- `03_train_base_model.py` computes features for ~2,000 negative clips (fma
+  music + FSD50k noise + LibriSpeech speech, capped small — a couple hours
+  of audio, nowhere near production scale, on purpose) and the 84 positive
+  clips, trains a tiny 32-unit PyTorch FCN (mirrors
+  `openwakeword/notebooks/training_models.ipynb`), and exports to ONNX.
+  Two real bugs found and fixed along the way: `np.save` cannot overwrite a
+  path that's still open as a memmap on Windows (POSIX allows it) — fixed by
+  writing to a separate raw path and releasing the memmap handle first; and
+  copying the reference recipe's fixed "downweight positives 10x" verbatim
+  collapsed the model to a constant output that ignored its input entirely,
+  because that heuristic assumes a dataset shaped like theirs (positive count
+  comparable to negative count) — our positive set is far *smaller* than our
+  negative set (84 vs ~2000), so stacking their 10x on our own ~23x natural
+  imbalance produced a ~235x skew. Fixed with proper inverse-frequency class
+  balancing off the real counts, still modestly favoring negatives (a factor
+  of 2, not blindly inherited) — verified directly (loss curve alone wasn't
+  enough evidence; confirmed predictions actually vary across inputs before
+  trusting the eval numbers below).
+- `04_evaluate.py` measures recall on held-out-style positive clips and the
+  false-accept rate against ~1 hour of real, unrelated speech (the Santa
+  Barbara Corpus test clip openWakeWord's maintainer hosts for exactly this).
+  **Measured result: 89.3% recall, 41.4 false-accepts/hour.** The false-accept
+  rate is genuinely too high for real use — but that matches the reference
+  notebook's own reported result for their base model at this stage almost
+  exactly ("very high... expected, as the model was trained on a very small
+  amount of data"), before their verifier step fixes it. This is the base
+  model behaving as designed, not a broken result.
+- Downloaded corpora, computed features, and the trained model live in
+  `backend/wakeword_training/data/` (~2.2GB), gitignored — not source, and
+  the Common Voice/LibriSpeech data license (non-commercial) doesn't belong
+  in a repo that might ever go public. Extra one-time deps (`soundfile` for
+  FLAC decoding, `onnxscript` for `torch.onnx.export` on this torch version)
+  are in `backend/wakeword_training/requirements.txt`, not the main
+  `requirements.txt` — training-only, not a runtime dependency.
+
+**Stage 2 (personal verifier) — blocked on the user, not code.**
+`05_train_verifier.py` is written and ready: it needs 5-10 recordings of the
+user actually saying "Jarvis" (`data/my_voice/positive/`) and 5-10 recordings
+of unrelated speech (`data/my_voice/negative/`), both 16kHz mono WAV, then
+trains a fast `scikit-learn` logistic regression and produces
+`jarvis_verifier.pkl`. Not started — this is a live-microphone step no
+amount of synthetic data or further code can substitute for.
+
+**Not yet done, waits on stage 2 producing a good number:**
+- Re-run `04_evaluate.py` with the verifier active and confirm the
+  false-accept rate actually drops the way the reference recipe's demo did.
+- Wire the validated `jarvis.onnx` + `jarvis_verifier.pkl` into
+  `voice.py`/`config.py` as a selectable wake-word model (new config field,
+  off/hey_jarvis by default — same OFF-by-default precedent as every other
+  experimental voice feature) across all three wake/silence machines
+  (`device.py`, `local_voice.py`, `satellite/`), mirror-don't-extract per the
+  established convention.
+- A real threshold-tuning pass against live speech, same caveat every voice
+  milestone since Phase 10 has carried.
+**Verify (not yet reached):** false-accept rate with the verifier active is
+comparable to the reference recipe's <1/hour; saying "Jarvis" alone (no
+"hey") reliably wakes the device without materially increasing false wakes
+in normal room conversation.

@@ -28,6 +28,7 @@ backend/calendar_data/
 backend/backups/
 backend/evals/results/
 backend/build_info.json
+backend/wakeword_training/data/
 /skills/
 *.spec
 
@@ -46,6 +47,3 @@ Thumbs.db
 
 # Transfer archives — not part of the repo
 jarvis-transfer.zip
-
-# Wake-word training datasets and generated features (multi-GB, downloaded locally)
-backend/wakeword_training/

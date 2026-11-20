@@ -20,7 +20,7 @@
 | 8 | PWA wrapper — installable app-like UI on the existing Next.js frontend | Done via Milestone C — manifest + icons, installable from the phone |
 | 9 | Proactive reminders/scheduling — Jarvis can notify unprompted | Done |
 | 10 | Always-listening voice — wake-word ("hey jarvis"), continuous capture | Done |
-| 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | Later |
+| 11 | Custom "Jarvis"-only wake word (no "hey") — needs training a model from scratch | In progress — base model trained + evaluated (89% recall, 41/hour false-accepts on real speech, as expected before the verifier step); blocked on the user recording their own voice for the personal verifier model. See VISION.md's Phase 11 section and `backend/wakeword_training/`. |
 | 12 | UI redesign (HUD/sci-fi theme) + per-message tool-use transparency | Done |
 | 13 | Always-on background service — system tray + autostart | Done |
 | 14 | Automated test suite (backend, pytest) | Done |
@@ -67,7 +67,7 @@
 | 55 | Spoken proactive announcements — reminders/briefings/timers speak on idle speaker devices | Done — VISION.md Milestone AJ; off by default, enable via `ANNOUNCE_ENABLED` |
 | 56 | On-satellite wake word — openwakeword on the Pi, stream only after detection, kills the single-mic constraint | Done — VISION.md Milestone AK; `hello.wakeword="local"`, inbound `{type:wake}` barge-in, `LOCAL_WAKEWORD` on satellite |
 | 57 | Webhook ingress — POST /hooks/{name} with per-hook tokens, heartbeat-style contained agent turn | Done — VISION.md Milestone AL; `webhooks` table, taint starts closed, AG-style delivery |
-| 58 | Streaming STT + early endpointing — transcribe while capturing; measure-first, pairs with Milestone P | Planned — VISION.md Milestone AM |
+| 58 | Streaming STT + early endpointing — transcribe while capturing; measure-first, pairs with Milestone P | Measured, parked until P (3.77x CPU cost, no accuracy gain) — VISION.md Milestone AM |
 | 59 | Durable background tasks — `running_tasks` table + startup sweep, restart-visible run_task | Done — VISION.md Milestone AN; no auto-relaunch / no checkpointing (crash visibility only) |
 | 60 | LLM metrics + tool-selection eval harness — `llm.py` wrapper (latency/tokens/retry) + `evals/` live-model CLI | Done — VISION.md Milestone AO; `GET /metrics/llm` + Settings panel, `python evals/run_evals.py` |
 | 61 | Contained code execution — `CODE_SANDBOX=docker` tier for run_code python (network-none container) | Done — VISION.md Milestone AP; off by default, minimal child env always, powershell/run_shell stay host |

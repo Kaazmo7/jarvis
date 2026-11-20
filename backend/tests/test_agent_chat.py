@@ -101,6 +101,10 @@ async def test_chat_with_image_builds_multimodal_content_and_uses_vision_model(f
         {"type": "text", "text": "what's this?"},
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,ZmFrZQ=="}},
     ]
+    # Milestone U follow-up (live-verified): without an explicit vision note,
+    # llava deflects ("I don't have the capability to view images") instead
+    # of describing the attached image, even with tool instructions dropped.
+    assert agent._VISION_NOTE in call_kwargs["messages"][0]["content"]
 
 
 async def test_clear_screen_watch_runs_inline(fake_acompletion):

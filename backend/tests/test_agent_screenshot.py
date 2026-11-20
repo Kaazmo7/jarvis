@@ -45,6 +45,10 @@ async def test_screenshot_approval_injects_synthetic_image_message(fake_acomplet
     # prompt is intact.
     assert "Use screenshot to capture" not in system_content
     assert "You are Jarvis" in system_content
+    # Milestone U follow-up (live-verified): without this note, llava deflects
+    # ("I don't have the capability to view images") instead of describing
+    # the screenshot even with the tool instructions already stripped.
+    assert agent._VISION_NOTE in system_content
 
 
 async def test_screenshot_denial_does_not_inject_image_message(fake_acompletion, monkeypatch):

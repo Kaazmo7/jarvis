@@ -1,0 +1,7 @@
+# One-time setup for retraining the custom wake-word model (Phase 11).
+# Not needed to run Jarvis itself -- install into the same venv only when
+# actually working on wakeword_training/*.py.
+#
+# pip install -r wakeword_training/requirements.txt
+soundfile
+onnxscript

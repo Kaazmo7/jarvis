@@ -33,7 +33,8 @@ $collect = @(
     "language_tags", "csvw", "segments",                # phonemizer JSON data chain
     "sounddevice",                                      # Milestone E - PortAudio
     "keyring",                                          # Milestone AR - Win credential backend
-    "winpty"                                            # Milestone BI - interactive ConPTY
+    "winpty",                                           # Milestone BI - interactive ConPTY
+    "radicale"                                         # Calendar CLI and dynamic plugins
 )
 $piArgs = @("--onefile", "--noconfirm", "--name", "jarvis-backend")
 foreach ($c in $collect) { $piArgs += @("--collect-all", $c) }
@@ -62,6 +63,8 @@ try {
 
 Write-Host "== 3/5 smoke test (frozen exe must serve /health) =="
 $exe = Join-Path $root "backend\dist\jarvis-backend.exe"
+& $exe --radicale --help | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "frozen calendar entry point failed" }
 $smokePort = 18765
 $env:APP_PORT = "$smokePort"
 $env:JARVIS_HOME = $root

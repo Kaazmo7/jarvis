@@ -3,6 +3,7 @@ import base64
 import math
 import subprocess
 import sys
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ import json
 
 import activity
 import agent
+import calendar_server
 import device
 import llm
 import events
@@ -43,7 +45,7 @@ from scenes_api import _run as run_scene
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import decode_token, get_current_user, remote_bootstrap_blocked, router as auth_router
-from config import Settings, get_settings
+from config import Settings, get_settings, install_root
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
 from desk_api import router as desk_router
@@ -68,19 +70,23 @@ DEFAULT_SESSION_ID = "main"
 _BACKEND_DIR = Path(__file__).parent
 
 
-def _radicale_ready(port: int) -> bool:
+def _radicale_ready(port: int, instance_id: str) -> bool:
     try:
-        _requests.get(f"http://127.0.0.1:{port}/", timeout=1)
-        return True
+        response = _requests.get(f"http://127.0.0.1:{port}/", timeout=1, allow_redirects=False)
+        return response.headers.get(calendar_server.READY_HEADER) == instance_id
     except _requests.RequestException:
         return False
 
 
-async def _wait_for_radicale(port: int, timeout: float = 15.0) -> None:
+async def _wait_for_radicale(
+    proc: subprocess.Popen, port: int, instance_id: str, timeout: float = 15.0,
+) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
-        if await asyncio.to_thread(_radicale_ready, port):
+        if proc.poll() is not None:
+            raise RuntimeError(f"Radicale exited during startup (code {proc.returncode})")
+        if await asyncio.to_thread(_radicale_ready, port, instance_id) and proc.poll() is None:
             return
         if loop.time() >= deadline:
             raise RuntimeError(f"Radicale did not start within {timeout:.0f}s")
@@ -286,6 +292,52 @@ async def _sweep_interrupted_tasks() -> None:
         events.notify()
 
 
+async def _stop_radicale(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        await asyncio.to_thread(proc.wait, timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        await asyncio.to_thread(proc.wait)
+
+
+async def _start_calendar(settings: Settings) -> subprocess.Popen | None:
+    root = install_root() if getattr(sys, "frozen", False) else _BACKEND_DIR
+    proc = None
+    instance_id = uuid.uuid4().hex
+    try:
+        config_path = calendar_server.prepare_config(
+            root / "calendar_data", settings.calendar_port, settings.calendar_password, instance_id,
+        )
+        proc = subprocess.Popen(
+            calendar_server.command(config_path), cwd=config_path.parent, stdout=subprocess.DEVNULL,
+        )
+        await _wait_for_radicale(proc, settings.calendar_port, instance_id)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"WARNING: Could not start the calendar server: {error}")
+        if proc is not None:
+            await _stop_radicale(proc)
+        return None
+
+    import caldav
+
+    try:
+        client = caldav.DAVClient(
+            url=f"http://127.0.0.1:{settings.calendar_port}",
+            username="jarvis",
+            password=settings.calendar_password,
+        )
+        principal = await asyncio.to_thread(client.principal)
+        calendars = await asyncio.to_thread(principal.calendars)
+        if not any(calendar.name == "Jarvis" for calendar in calendars):
+            await asyncio.to_thread(principal.make_calendar, name="Jarvis", cal_id="jarvis")
+    except Exception as error:
+        print(f"WARNING: Could not ensure Jarvis calendar: {error}")
+    return proc
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -299,45 +351,7 @@ async def lifespan(app: FastAPI):
             print(f"Secured {len(migrated)} secret(s) into the credential store: {', '.join(migrated)}")
     await memory.init_db()
 
-    # Phase 15 — self-hosted CalDAV calendar server
-    app.state.radicale = None
-    if settings.calendar_password:
-        calendar_dir = _BACKEND_DIR / "calendar_data"
-        calendar_dir.mkdir(exist_ok=True)
-        htpasswd_path = calendar_dir / "htpasswd"
-        if not htpasswd_path.exists():
-            from passlib.apache import HtpasswdFile
-            ht = HtpasswdFile(str(htpasswd_path), new=True)
-            ht.set_password("jarvis", settings.calendar_password)
-            ht.save()
-
-        conf_path = _BACKEND_DIR / "radicale.conf"
-        radicale_proc = subprocess.Popen(
-            [sys.executable, "-m", "radicale", "--config", str(conf_path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        app.state.radicale = radicale_proc
-        try:
-            await _wait_for_radicale(settings.calendar_port)
-        except RuntimeError as e:
-            print(f"WARNING: {e}")
-        else:
-            import caldav
-            try:
-                client = caldav.DAVClient(
-                    url=f"http://127.0.0.1:{settings.calendar_port}",
-                    username="jarvis",
-                    password=settings.calendar_password,
-                )
-                principal = await asyncio.to_thread(client.principal)
-                calendars = await asyncio.to_thread(principal.calendars)
-                if not any(c.name == "Jarvis" for c in calendars):
-                    await asyncio.to_thread(
-                        principal.make_calendar, name="Jarvis", cal_id="jarvis"
-                    )
-            except Exception as e:
-                print(f"WARNING: Could not ensure Jarvis calendar: {e}")
+    app.state.radicale = await _start_calendar(settings) if settings.calendar_password else None
 
     # Milestone AB — catch up the vector store on any notes/facts saved while
     # semantic memory was off (idempotent; skips already-indexed refs).
@@ -419,8 +433,7 @@ async def lifespan(app: FastAPI):
     await workspace.shutdown_terminal()
 
     if app.state.radicale is not None:
-        app.state.radicale.terminate()
-        app.state.radicale.wait()
+        await _stop_radicale(app.state.radicale)
 
 
 app = FastAPI(title="Jarvis", lifespan=lifespan)

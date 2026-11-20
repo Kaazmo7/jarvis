@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 backend = root / "backend"
 version = json.loads((root / "desktop" / "package.json").read_text())["version"]
 (backend / "build_info.json").write_text(json.dumps({"version": version, "build_date": str(date.today())}))
-collect = ["ctranslate2", "onnxruntime", "av", "litellm", "tiktoken_ext", "faster_whisper", "piper", "kokoro_onnx", "espeakng_loader", "phonemizer", "language_tags", "csvw", "segments", "sounddevice", "keyring"]
+collect = ["ctranslate2", "onnxruntime", "av", "litellm", "tiktoken_ext", "faster_whisper", "piper", "kokoro_onnx", "espeakng_loader", "phonemizer", "language_tags", "csvw", "segments", "sounddevice", "keyring", "radicale"]
 if sys.platform == "win32":
     collect.append("winpty")
 cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--noconfirm", "--name", "jarvis-backend"]

@@ -60,10 +60,12 @@ def app_client(client_id: str = "", client_secret: str = "") -> ClientConfig | N
     if client_id or client_secret:
         return ClientConfig.from_fields(client_id, client_secret)
     try:
-        bundled_id = APP_CLIENT_ID.read_text(encoding="utf-8-sig").strip()
+        bundled = APP_CLIENT_ID.read_text(encoding="utf-8-sig").split()
     except FileNotFoundError:
         return None
-    return ClientConfig.from_fields(bundled_id)
+    # Google's token endpoint requires a Desktop client's secret even with PKCE;
+    # for installed apps it is not confidential, so builds may bundle it as line two.
+    return ClientConfig.from_fields(*bundled[:2]) if bundled else None
 
 
 def credential_text(value: object, *, maximum: int = 1200) -> bool:

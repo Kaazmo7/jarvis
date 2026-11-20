@@ -1,6 +1,7 @@
 param(
     [string]$Python = "python",
-    [string]$GoogleClientId = $env:JARVIS_LITE_GOOGLE_CLIENT_ID
+    [string]$GoogleClientId = $env:JARVIS_LITE_GOOGLE_CLIENT_ID,
+    [string]$GoogleClientSecret = $env:JARVIS_LITE_GOOGLE_CLIENT_SECRET
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,8 +35,16 @@ if ($GoogleClientId) {
     if ($GoogleClientId.Length -gt 240 -or $GoogleClientId -cnotmatch '^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$') {
         throw "Provide the client ID of a Google OAuth Desktop app."
     }
+    $registration = @($GoogleClientId)
+    if ($GoogleClientSecret) {
+        $GoogleClientSecret = $GoogleClientSecret.Trim()
+        if ($GoogleClientSecret.Length -gt 240 -or $GoogleClientSecret -cnotmatch '^[A-Za-z0-9_-]+$') {
+            throw "Provide the client secret of the same Google OAuth Desktop app."
+        }
+        $registration += $GoogleClientSecret
+    }
     $googleRegistration = Join-Path $build "app-client-id.txt"
-    Set-Content -LiteralPath $googleRegistration -Encoding ascii -Value $GoogleClientId
+    Set-Content -LiteralPath $googleRegistration -Encoding ascii -Value $registration
     $pluginData += @('--add-data', "$googleRegistration;lite/plugin_packages/google_workspace")
 }
 & $pythonExe -m PyInstaller --clean --noconfirm --onefile --name jarvis-lite-backend `

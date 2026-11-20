@@ -196,6 +196,8 @@ class GoogleWorkspaceTests(unittest.TestCase):
             self.assertIsNone(oauth.app_client())
             registration.write_text(CLIENT.client_id + "\n", encoding="ascii")
             self.assertEqual(oauth.app_client(), CLIENT)
+            registration.write_text(CLIENT.client_id + "\nGOCSPX-test-secret\n", encoding="ascii")
+            self.assertEqual(oauth.app_client(), oauth.ClientConfig(CLIENT.client_id, "GOCSPX-test-secret"))
             explicit = oauth.ClientConfig("override.apps.googleusercontent.com")
             self.assertEqual(oauth.app_client(explicit.client_id), explicit)
 

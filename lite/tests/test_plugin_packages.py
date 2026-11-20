@@ -121,6 +121,11 @@ class ConnectorContextTests(unittest.TestCase):
         self.home = Path(folder.name)
         self.requests = []
         self.current = {"id": "msg1", "version": "a" * 64, "title": "Plans", "content": "Dinner at 7."}
+        self.tools = {}
+        self.tool_calls = []
+
+    async def chat_tools(self):
+        return self.tools
 
     def client(self):
         from fastapi import APIRouter
@@ -131,10 +136,15 @@ class ConnectorContextTests(unittest.TestCase):
         def fake_router(*_args, **_kwargs):
             router = APIRouter()
             router.context_sources = {"gmail": approve}
+            router.chat_tools = self.chat_tools
             return router
 
         def provider(request):
-            self.requests.append(json.loads(request.content))
+            body = json.loads(request.content)
+            self.requests.append(body)
+            if body.get("tools") and self.tool_calls:
+                message = {"content": None, "tool_calls": [self.tool_calls.pop(0)]}
+                return httpx.Response(200, json={"choices": [{"message": message}]})
             return httpx.Response(200, json={"choices": [{"message": {"content": "Example reply"}}]})
 
         settings = Settings(home=self.home, api_key="test-only-key")
@@ -164,3 +174,49 @@ class ConnectorContextTests(unittest.TestCase):
             self.assertEqual(len(self.requests), 2)
             unknown = client.post("/api/chat", json={"message": "Hi", "context": {**context, "source": "drive"}})
             self.assertEqual(unknown.status_code, 422)
+
+    def test_model_checks_gmail_by_itself_and_reports_it(self):
+        async def search(arguments):
+            self.searched = arguments
+            return json.dumps([{"title": "Plans", "content": "Dinner at 7."}]), "Gmail (1 email)"
+
+        schema = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}
+        self.tools = {"search_gmail": (schema, search)}
+        self.tool_calls = [{"id": "call1", "type": "function",
+                            "function": {"name": "search_gmail", "arguments": json.dumps({"query": ""})}}]
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "What's my latest email?"})
+            self.assertEqual(sent.status_code, 200)
+            self.assertEqual(sent.json()["activity"], ["Gmail (1 email)"])
+            self.assertEqual(self.searched, {"query": ""})
+            first, second = self.requests
+            self.assertEqual(first["tools"], [schema])
+            self.assertEqual(first["messages"][0]["role"], "system")
+            tool_reply = second["messages"][-1]
+            self.assertEqual((tool_reply["role"], tool_reply["tool_call_id"]), ("tool", "call1"))
+            self.assertIn("Dinner at 7.", tool_reply["content"])
+            self.assertEqual([m["content"] for m in sent.json()["messages"]], ["What's my latest email?", "Example reply"])
+
+            # Follow-ups do not resend the fetched email.
+            conversation = sent.json()["conversation"]["id"]
+            client.post("/api/chat", json={"conversation_id": conversation, "message": "Thanks"})
+            self.assertNotIn("Dinner at 7.", json.dumps(self.requests[-1]))
+
+    def test_no_tools_are_offered_when_the_connector_is_unavailable(self):
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "What's my latest email?"})
+            self.assertEqual(sent.json()["activity"], [])
+            self.assertNotIn("tools", self.requests[-1])
+            self.assertNotEqual(self.requests[-1]["messages"][0]["role"], "system")
+
+    def test_tool_rounds_are_capped_and_unknown_tools_rejected(self):
+        schema = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}
+        self.tools = {"search_gmail": (schema, None)}
+        self.tool_calls = [{"id": "x", "type": "function", "function": {"name": "send_email", "arguments": "{}"}}
+                           for _ in range(10)]
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "Loop"})
+            self.assertEqual(sent.status_code, 200)
+            self.assertEqual(len(self.requests), 4)
+            self.assertNotIn("tools", self.requests[-1])
+            self.assertIn("Unknown tool", self.requests[1]["messages"][-1]["content"])

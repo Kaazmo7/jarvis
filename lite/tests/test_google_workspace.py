@@ -350,3 +350,16 @@ class GoogleMentionTests(unittest.TestCase):
             self.assertEqual(entry["title"], "Dentist")
             self.assertTrue(entry["content"].startswith("When: 2026-12-01T09:00:00Z to"))
             self.assertEqual(client.post(PREFIX + "/mentions/drive/search", json={"query": ""}).status_code, 404)
+
+    def test_chat_tools_only_while_connected_and_return_trimmed_results(self):
+        self.body = "x" * 9000
+        app, router = self.connected_router()
+        with TestClient(app) as client:
+            tools = client.portal.call(router.chat_tools)
+            self.assertEqual(set(tools), {"search_gmail", "search_calendar"})
+            result, label = client.portal.call(tools["search_gmail"][1], {"query": "from:pat"})
+            [item] = json.loads(result)
+            self.assertEqual(label, "Gmail (1 email)")
+            self.assertLessEqual(len(item["content"]), 4000)
+            oauth.WorkspaceVault(self.home, CLIENT.client_id).clear_refresh_token()
+            self.assertEqual(client.portal.call(router.chat_tools), {})

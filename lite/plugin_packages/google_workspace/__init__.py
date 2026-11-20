@@ -172,6 +172,27 @@ MENTION_SOURCES = {
 }
 
 
+# Read-only tools the chat model may call by itself while this plugin is enabled
+# and connected. Nothing here can send mail or change the calendar.
+TOOL_BODY_LIMIT = 4000
+CHAT_TOOLS = {
+    "search_gmail": ("gmail", "Gmail", {
+        "description": (
+            "Search the user's Gmail and return up to 5 matching messages with sender, date, subject and body. "
+            "Use Gmail search syntax (for example from:alice newer_than:7d). An empty query returns the newest inbox messages."
+        ),
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    }),
+    "search_calendar": ("calendar", "Calendar", {
+        "description": (
+            "Search upcoming events on the user's primary Google Calendar and return up to 5, soonest first. "
+            "An empty query returns the next upcoming events."
+        ),
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    }),
+}
+
+
 async def inbox_headers(client: httpx.AsyncClient, token: str) -> list[dict]:
     payload = await google_get(client, GMAIL_URL, token, {
         "labelIds": "INBOX", "maxResults": RESULT_LIMIT, "fields": "messages(id)",
@@ -425,7 +446,31 @@ def create_router(home: Path, is_enabled: Callable[[], bool], *, config: ClientC
         entry = await connector.data(lambda client, token: fetch(client, token, item_id))
         return entry if entry and secrets.compare_digest(entry["version"], version) else None
 
-    # lite.server resolves chat attachments for these sources through this hook.
+    async def chat_tools() -> dict:
+        """Tool name -> (schema, runner), offered only while enabled and connected."""
+        try:
+            if not is_enabled() or not (await connector.connection())["connected"]:
+                return {}
+        except ConnectorError:
+            return {}
+
+        def runner(source: str, label: str):
+            async def run(arguments: dict) -> tuple[str, str]:
+                query = arguments.get("query") if isinstance(arguments.get("query"), str) else ""
+                find = MENTION_SOURCES[source][0]
+                entries = await connector.data(lambda client, token: find(client, token, query.strip()[:120]))
+                items = [{"title": entry["title"], "content": entry["content"][:TOOL_BODY_LIMIT]} for entry in entries]
+                noun = "email" if source == "gmail" else "event"
+                return json.dumps(items, ensure_ascii=False), f"{label} ({len(items)} {noun}{'' if len(items) == 1 else 's'})"
+            return run
+
+        return {
+            name: ({"type": "function", "function": {"name": name, **schema}}, runner(source, label))
+            for name, (source, label, schema) in CHAT_TOOLS.items()
+        }
+
+    # lite.server resolves chat attachments and model tools through these hooks.
     router.context_sources = {source: approved for source in MENTION_SOURCES}
+    router.chat_tools = chat_tools
     install_actions(router, connector)
     return router

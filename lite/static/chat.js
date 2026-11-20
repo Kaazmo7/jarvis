@@ -399,6 +399,7 @@ composer.addEventListener("submit", async (event) => {
     messages = result.messages;
     mentions.clear();
     renderHistory();
+    if (result.activity?.length) inform(`Jarvis checked ${result.activity.join(" and ")} for this reply.`);
   } catch (error) {
     input.value = content;
     if (error.code === "note_stale" || error.code === "context_stale") mentions.clear();

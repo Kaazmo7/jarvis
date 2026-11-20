@@ -75,8 +75,20 @@ Open an inbox message to read it, or compose a message or reply. On your primary
 calendar, create an event or edit a one-time event you organize without guests. Use **Review** to
 see the exact recipient, subject, and message, or the calendar change. The
 preview requires a separate confirmation before Jarvis calls Google to send
-the email or save the event. Google results stay in the plugin and are kept
-out of NVIDIA chat requests.
+the email or save the event.
+
+#### Ask Jarvis about your email and calendar
+
+While Google Workspace is enabled and connected, Jarvis can search your Gmail
+and primary calendar by itself when a question needs it, such as "what's my
+latest email?" or "what's on my calendar this week?". It uses read-only
+searches of up to five emails or events. The results go to NVIDIA for that
+reply only and are not saved in the chat. A note under the reply names what
+Jarvis checked. Jarvis cannot send email or change events from chat. To stop
+automatic lookups, disable the plugin or disconnect.
+
+To share one specific email or event instead, type `@Gmail` or `@Calendar` in
+the composer, preview the item, and attach it, as with `@Notes`.
 
 Use **Disconnect** to remove the account connection. Jarvis Lite stores
 your connection credentials in your operating system’s credential store and
@@ -98,11 +110,14 @@ audience and can show an unverified-app notice. [Google Desktop OAuth](https://d
 Use the Desktop app's client ID when making the installer. The installer
 includes the ID. Account tokens are created separately when each user connects.
 
+Google's token endpoint also requires the Desktop app's client secret, which
+Google does not treat as confidential for installed apps.
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\desktop-lite\build-installer.ps1 -GoogleClientId '<your Desktop app client ID>'
+powershell -ExecutionPolicy Bypass -File .\desktop-lite\build-installer.ps1 -GoogleClientId '<client ID>' -GoogleClientSecret '<client secret>'
 ```
 
-For source development, set `JARVIS_LITE_GOOGLE_CLIENT_ID` in your environment
+For source development, set `JARVIS_LITE_GOOGLE_CLIENT_ID` and `JARVIS_LITE_GOOGLE_CLIENT_SECRET` in your environment
 or local `.env`. A build made without a Google client ID shows Google sign-in
 as unavailable.
 

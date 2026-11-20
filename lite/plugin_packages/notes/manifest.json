@@ -1,0 +1,10 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "description": "Save local notes and choose what to include in a chat.",
+  "kind": "entries",
+  "entry_label": "note",
+  "entries_label": "notes",
+  "content_label": "Note",
+  "mention": "Notes"
+}

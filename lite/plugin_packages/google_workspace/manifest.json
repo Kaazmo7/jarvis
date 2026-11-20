@@ -1,0 +1,7 @@
+{
+  "id": "google-workspace",
+  "name": "Google Workspace",
+  "description": "Read and send Gmail and manage events on your primary Google Calendar.",
+  "kind": "connector",
+  "mentions": {"Gmail": "gmail", "Calendar": "calendar"}
+}

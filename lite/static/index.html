@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>Jarvis Lite</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/sidebar.css">
+  <link rel="stylesheet" href="/assets/plugins.css">
+  <script type="module" src="/assets/chat.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Jarvis Lite sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><span></span></span>
+        <span>Jarvis <span class="brand-lite">Lite</span></span>
+      </div>
+      <button class="new-chat" id="new-chat" type="button">
+        <span class="plus-icon" aria-hidden="true"></span>New chat
+      </button>
+      <div class="history">
+        <h2 id="history-heading">Recent</h2>
+        <p id="history-empty">Your chats will appear here.</p>
+        <ul id="history-list" aria-labelledby="history-heading"></ul>
+      </div>
+      <nav class="workspace-nav" aria-label="Workspace">
+        <a href="#chat" id="chat-tab" aria-controls="chat-pane" aria-current="page">
+          <span class="chat-icon" aria-hidden="true"></span>Chat
+        </a>
+        <a href="#plugins" id="plugins-tab" aria-controls="plugins-pane">
+          <span class="plugins-icon" aria-hidden="true"></span>Plugins
+        </a>
+        <a href="#settings" id="settings-tab" aria-controls="settings-pane">
+          <span class="settings-icon" aria-hidden="true"></span>Settings
+        </a>
+      </nav>
+    </aside>
+    <button class="scrim" id="scrim" type="button" aria-label="Close sidebar" hidden></button>
+
+    <main class="workspace" id="main" tabindex="-1">
+      <header class="topbar">
+        <div class="heading-group">
+          <button class="menu-button icon-button" id="menu-button" type="button" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
+            <span class="menu-icon" aria-hidden="true"></span>
+          </button>
+          <p id="chat-title">New chat</p>
+        </div>
+        <a class="provider" href="#settings" aria-label="NVIDIA NIM setup">
+          <span id="provider-dot" class="provider-dot" aria-hidden="true"></span>
+          <span>NVIDIA NIM</span>
+          <span id="provider-status">Checking setup</span>
+        </a>
+      </header>
+
+      <section class="chat-pane" id="chat-pane" aria-label="Chat" data-empty="true">
+        <div class="conversation">
+          <div class="welcome" id="welcome">
+            <span class="welcome-mark brand-mark" aria-hidden="true"><span></span></span>
+            <h1>What can I help with?</h1>
+            <div class="starters" aria-label="Starter prompts">
+              <button type="button" class="starter" data-prompt="Explain [topic] in plain language with a short example.">
+                <span class="starter-icon explain-icon" aria-hidden="true"></span>
+                Explain a topic
+                <span class="starter-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button type="button" class="starter" data-prompt="Help me turn [goal] into a practical plan with clear next steps.">
+                <span class="starter-icon plan-icon" aria-hidden="true"></span>
+                Make a plan
+                <span class="starter-arrow" aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="transcript chat-width" id="transcript" role="log" aria-label="Messages" aria-relevant="additions" hidden></div>
+        </div>
+
+        <div class="compose-area">
+          <div class="chat-width">
+            <p class="notice" id="notice" role="alert" hidden></p>
+            <p class="activity" id="activity" role="status" hidden></p>
+            <form class="composer" id="composer">
+              <label class="visually-hidden" for="message">Message Jarvis</label>
+              <textarea id="message" name="message" rows="2" maxlength="12000" placeholder="Ask Jarvis anything" aria-controls="mention-picker"></textarea>
+              <div class="mention-picker" id="mention-picker" aria-label="Chat mentions" hidden></div>
+              <div class="mention-attachment" id="mention-attachment" hidden>
+                <span id="mention-attachment-label">Note attached</span><strong id="mention-attachment-title"></strong>
+                <button type="button" id="mention-remove" aria-label="Remove attachment">×</button>
+              </div>
+              <div class="compose-controls">
+                <div class="compose-secondary">
+                  <button class="mic-button icon-button" id="mic" type="button" title="Start push-to-talk" aria-label="Start push-to-talk" aria-pressed="false" hidden>
+                    <span class="mic-icon" aria-hidden="true"><span></span></span>
+                  </button>
+                  <span class="enter-hint" id="enter-hint">Enter to send · Shift + Enter for a new line</span>
+                </div>
+                <button class="send-button" id="send" type="submit" aria-label="Send" title="Send" disabled>
+                  <span class="send-arrow" aria-hidden="true"></span>
+                </button>
+              </div>
+            </form>
+            <p class="privacy">Messages go to NVIDIA. Chat history stays on this device.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-pane" id="plugins-pane" aria-labelledby="plugins-heading" hidden>
+        <div class="settings-inner plugins-inner">
+          <header class="settings-header">
+            <h1 id="plugins-heading" tabindex="-1">Plugins</h1>
+            <p>Enable the tools you want to use in Jarvis Lite.</p>
+          </header>
+          <p class="plugin-feedback" id="plugin-feedback" role="status" hidden></p>
+          <div class="plugin-catalog" id="plugin-catalog" aria-label="Available plugins"></div>
+
+          <section class="plugin-workspace" id="plugin-workspace" aria-labelledby="plugin-workspace-heading" hidden>
+            <header class="plugin-workspace-header">
+              <h2 id="plugin-workspace-heading"></h2>
+              <button class="plugin-button" type="button" id="plugin-new"></button>
+            </header>
+            <div class="plugin-workspace-grid">
+              <div class="plugin-entries">
+                <h3 id="plugin-entries-heading">Saved entries</h3>
+                <p id="plugin-entries-empty">Nothing saved yet.</p>
+                <ul id="plugin-entry-list" aria-labelledby="plugin-entries-heading"></ul>
+              </div>
+              <form class="plugin-editor" id="plugin-editor">
+                <fieldset id="plugin-fields">
+                  <label for="plugin-title">Title</label>
+                  <input id="plugin-title" type="text" maxlength="120" required>
+                  <label for="plugin-content" id="plugin-content-label">Content</label>
+                  <textarea id="plugin-content" rows="6" maxlength="12000" required></textarea>
+                  <div class="plugin-editor-actions">
+                    <button class="plugin-button plugin-primary" type="submit" id="plugin-save">Save</button>
+                    <button class="plugin-button" type="button" id="plugin-insert">Use in chat</button>
+                    <button class="plugin-button plugin-delete" type="button" id="plugin-delete" hidden>Delete</button>
+                  </div>
+                </fieldset>
+              </form>
+            </div>
+          </section>
+          <section class="plugin-workspace" id="google-workspace" aria-labelledby="google-heading" hidden>
+            <header class="plugin-workspace-header">
+              <h2 id="google-heading" tabindex="-1">Google Workspace</h2>
+              <span class="plugin-state" id="google-status" role="status"></span>
+            </header>
+            <p class="google-help" id="google-unavailable" hidden>Google sign-in is unavailable in this installation. Ask your Jarvis Lite administrator to configure Google Workspace.</p>
+            <div class="plugin-card-actions google-actions">
+              <button class="plugin-button plugin-primary" type="button" id="google-connect" hidden>Connect Google</button>
+              <button class="plugin-button" type="button" id="google-disconnect" hidden>Disconnect</button>
+            </div>
+            <p class="google-feedback" id="google-feedback" role="status"></p>
+            <div class="google-data" id="google-data" hidden>
+              <section class="plugin-entries" aria-labelledby="google-calendar-heading">
+                <h3 id="google-calendar-heading">Calendar</h3>
+                <div class="plugin-card-actions">
+                  <button class="plugin-button" type="button" id="google-calendar">Read upcoming events</button>
+                  <button class="plugin-button" type="button" id="google-new-event">New event</button>
+                </div>
+                <ul id="google-events" aria-labelledby="google-calendar-heading"></ul>
+              </section>
+              <section class="plugin-entries" aria-labelledby="google-inbox-heading">
+                <h3 id="google-inbox-heading">Gmail</h3>
+                <div class="plugin-card-actions">
+                  <button class="plugin-button" type="button" id="google-inbox">Read recent inbox</button>
+                  <button class="plugin-button" type="button" id="google-new-mail">Compose email</button>
+                </div>
+                <ul id="google-messages" aria-labelledby="google-inbox-heading"></ul>
+              </section>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="settings-pane" id="settings-pane" aria-labelledby="settings-heading" hidden>
+        <div class="settings-inner">
+          <header class="settings-header">
+            <h1 id="settings-heading" tabindex="-1">Settings</h1>
+          </header>
+
+          <section class="settings-section" aria-labelledby="preferences-heading">
+            <h2 id="preferences-heading">Preferences</h2>
+            <div class="setting-row">
+              <label for="theme">Appearance</label>
+              <select id="theme">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div>
+                <label for="enter-to-send">Enter to send</label>
+                <p id="enter-description">On desktop, use Shift + Enter to start a new line.</p>
+              </div>
+              <input class="switch" id="enter-to-send" type="checkbox" role="switch" aria-describedby="enter-description">
+            </div>
+            <div class="setting-row">
+              <div>
+                <label for="voice-preference">Push-to-talk</label>
+                <p id="voice-description">Checking microphone setup.</p>
+              </div>
+              <input class="switch" id="voice-preference" type="checkbox" role="switch" aria-describedby="voice-description" disabled>
+            </div>
+          </section>
+
+          <section class="settings-section" aria-labelledby="nvidia-heading">
+            <h2 id="nvidia-heading">NVIDIA NIM</h2>
+            <div class="setting-row">
+              <span>Model</span><code class="setting-value" id="model-value">Checking…</code>
+            </div>
+            <form class="key-form" id="nvidia-key-form" method="post" autocomplete="off">
+              <div class="setting-row">
+                <div>
+                  <label for="nvidia-key">NVIDIA API key</label>
+                  <p id="key-description">Checking setup.</p>
+                  <a class="key-help" id="nvidia-key-help" href="https://build.nvidia.com/" target="_blank" rel="noopener noreferrer" hidden>Get an NVIDIA API key</a>
+                </div>
+                <span class="key-state" id="key-state">Checking</span>
+              </div>
+              <div class="key-controls">
+                <input type="password" id="nvidia-key" maxlength="1024" placeholder="Paste your API key"
+                       autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-description">
+                <button type="submit" id="save-nvidia-key" disabled>Save key</button>
+              </div>
+              <p class="key-feedback" id="key-feedback" role="status" hidden></p>
+            </form>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog class="mention-dialog" id="mention-dialog" aria-labelledby="mention-dialog-title">
+    <h2 id="mention-dialog-title">Find in Notes</h2>
+    <form id="mention-search">
+      <label for="mention-query">Search titles</label>
+      <input type="search" id="mention-query" maxlength="120" autocomplete="off">
+    </form>
+    <p id="mention-status" role="status"></p>
+    <ul id="mention-results" aria-label="Matching entries"></ul>
+    <section id="mention-preview" aria-labelledby="mention-preview-title" hidden>
+      <h3 id="mention-preview-title" tabindex="-1"></h3>
+      <pre id="mention-preview-content"></pre>
+      <p>Only this exact item will be sent to NVIDIA, with your next message.</p>
+    </section>
+    <div class="plugin-editor-actions">
+      <button type="button" class="plugin-button" id="mention-cancel">Cancel</button>
+      <button type="button" class="plugin-button plugin-primary" id="mention-confirm" disabled>Attach</button>
+    </div>
+  </dialog>
+  <dialog class="mention-dialog google-dialog" id="google-dialog" aria-labelledby="google-dialog-title">
+    <h2 id="google-dialog-title" tabindex="-1"></h2>
+    <p id="google-dialog-feedback" class="google-feedback" role="status"></p>
+    <section id="google-message-view" hidden>
+      <dl class="google-fields" id="google-message-fields"></dl>
+      <div class="plugin-editor-actions">
+        <button class="plugin-button plugin-primary" id="google-reply" type="button">Reply</button>
+      </div>
+    </section>
+    <form class="google-form" id="google-mail-form" hidden>
+      <label for="google-mail-to">To</label>
+      <input id="google-mail-to" type="text" maxlength="1000" required autocomplete="off" spellcheck="false">
+      <label for="google-mail-subject">Subject</label>
+      <input id="google-mail-subject" type="text" maxlength="200" required>
+      <label for="google-mail-body">Message</label>
+      <textarea id="google-mail-body" rows="7" maxlength="20000" required></textarea>
+      <button class="plugin-button plugin-primary" type="submit">Review email</button>
+    </form>
+    <form class="google-form" id="google-event-form" hidden>
+      <label for="google-event-title">Title</label>
+      <input id="google-event-title" type="text" maxlength="200" required>
+      <label class="google-check"><input id="google-event-all-day" type="checkbox"> All day</label>
+      <p class="google-help" id="google-event-timezone"></p>
+      <label for="google-event-start">Start</label>
+      <input id="google-event-start" type="datetime-local" step="1" required>
+      <label for="google-event-end">End</label>
+      <input id="google-event-end" type="datetime-local" step="1" required>
+      <label for="google-event-location">Location</label>
+      <input id="google-event-location" type="text" maxlength="500">
+      <label for="google-event-description">Description</label>
+      <textarea id="google-event-description" rows="4" maxlength="12000"></textarea>
+      <button class="plugin-button plugin-primary" type="submit">Review event</button>
+    </form>
+    <section id="google-action-review" hidden>
+      <dl class="google-fields" id="google-review-fields"></dl>
+      <div class="plugin-editor-actions">
+        <button class="plugin-button" id="google-review-back" type="button">Back to editing</button>
+        <button class="plugin-button plugin-primary" id="google-review-confirm" type="button"></button>
+      </div>
+    </section>
+    <div class="plugin-editor-actions google-dismiss">
+      <button class="plugin-button" id="google-dialog-close" type="button">Cancel</button>
+    </div>
+  </dialog>
+</body>
+</html>

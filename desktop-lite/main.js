@@ -1,0 +1,193 @@
+const { app, BrowserWindow, dialog, shell } = require("electron");
+const { execFile, spawn } = require("node:child_process");
+const path = require("node:path");
+const readline = require("node:readline");
+const { setTimeout: delay } = require("node:timers/promises");
+
+let backend;
+let mainWindow;
+let stopping = false;
+let mayQuit = false;
+
+function waitForPort(child) {
+  return new Promise((resolve, reject) => {
+    const lines = readline.createInterface({ input: child.stdout });
+    const timeout = setTimeout(() => finish(new Error("The local service timed out.")), 20_000);
+
+    function finish(error, port) {
+      clearTimeout(timeout);
+      child.removeListener("error", finish);
+      child.removeListener("close", exited);
+      lines.removeListener("line", readPort);
+      lines.close();
+      child.stdout.resume();
+      if (error) reject(error);
+      else resolve(port);
+    }
+
+    function exited() {
+      finish(new Error("The local service closed before responding."));
+    }
+
+    function readPort(line) {
+      const announcement = /^JARVIS_LITE_PORT=(\d{1,5})$/.exec(line);
+      if (!announcement) return;
+      const port = Number(announcement[1]);
+      if (port > 0 && port <= 65535) finish(null, port);
+    }
+
+    child.once("error", finish);
+    child.once("close", exited);
+    lines.on("line", readPort);
+  });
+}
+
+async function startBackend() {
+  const resourceDir = app.isPackaged ? process.resourcesPath : path.join(__dirname, ".build", "sidecar");
+  const child = spawn(path.join(resourceDir, "jarvis-lite-backend.exe"), {
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  backend = child;
+  child.stdin.on("error", () => {});
+  child.stderr.on("data", (output) => console.error("Jarvis Lite service:", output.toString().trim()));
+  child.on("error", (error) => console.error("Jarvis Lite service:", error.message));
+  child.once("close", () => {
+    if (backend === child) backend = null;
+    if (mainWindow && !stopping) {
+      dialog.showErrorBox("Jarvis Lite stopped", "The local service closed. Open Jarvis Lite again to continue.");
+      app.quit();
+    }
+  });
+
+  const port = await waitForPort(child);
+  const origin = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 10_000;
+  while (backend === child && !stopping && Date.now() < deadline) {
+    try {
+      const response = await fetch(`${origin}/api/status`, {
+        signal: AbortSignal.timeout(800),
+        redirect: "error",
+      });
+      if (response.ok && (await response.json()).profile === "lite") return origin;
+    } catch {
+      // The sidecar may have reserved its socket before loading app state.
+    }
+    await delay(100);
+  }
+  throw new Error("The local service did not become ready.");
+}
+
+function openExternal(url) {
+  const target = URL.parse(url);
+  if (target?.origin === "https://build.nvidia.com") {
+    void shell.openExternal(target.href).catch(() => {});
+  }
+}
+
+async function createWindow(origin) {
+  const window = new BrowserWindow({
+    title: "Jarvis Lite",
+    width: 1120,
+    height: 820,
+    minWidth: 360,
+    minHeight: 480,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  mainWindow = window;
+
+  function canCopy(contents, permission, requestingOrigin) {
+    return contents === window.webContents && permission === "clipboard-sanitized-write" && requestingOrigin === origin;
+  }
+  window.webContents.session.setPermissionRequestHandler((contents, permission, grant, details) => {
+    grant(canCopy(contents, permission, URL.parse(details.requestingUrl)?.origin));
+  });
+  window.webContents.session.setPermissionCheckHandler(canCopy);
+  function restrictNavigation(event) {
+    if (URL.parse(event.url)?.origin !== origin) {
+      event.preventDefault();
+      openExternal(event.url);
+    }
+  }
+  window.webContents.on("will-navigate", restrictNavigation);
+  window.webContents.on("will-redirect", restrictNavigation);
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: "deny" };
+  });
+  window.on("close", (event) => {
+    if (mayQuit) return;
+    event.preventDefault();
+    app.quit();
+  });
+  window.on("closed", () => { mainWindow = null; });
+  await window.loadURL(origin);
+  if (!stopping) window.show();
+}
+
+function waitForExit(child, milliseconds) {
+  if (backend !== child) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      child.removeListener("close", closed);
+      resolve(false);
+    }, milliseconds);
+    function closed() {
+      clearTimeout(timeout);
+      resolve(true);
+    }
+    child.once("close", closed);
+  });
+}
+
+async function stopBackend() {
+  const child = backend;
+  if (!child) return;
+  child.stdin.end();
+  if (await waitForExit(child, 5_000)) return;
+
+  if (child.pid) {
+    await new Promise((resolve) => {
+      execFile("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
+        windowsHide: true,
+        timeout: 3_000,
+      }, resolve);
+    });
+  }
+  if (!(await waitForExit(child, 1_000))) {
+    dialog.showErrorBox("Jarvis Lite is still stopping", "Windows could not close the local service cleanly.");
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || stopping) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+  app.on("before-quit", (event) => {
+    if (mayQuit) return;
+    event.preventDefault();
+    if (stopping) return;
+    stopping = true;
+    void stopBackend().finally(() => {
+      mayQuit = true;
+      app.quit();
+    });
+  });
+  app.whenReady().then(async () => {
+    try {
+      const origin = await startBackend();
+      if (!stopping) await createWindow(origin);
+    } catch (error) {
+      if (stopping) return;
+      dialog.showErrorBox("Could not open Jarvis Lite", error.message);
+      app.quit();
+    }
+  });
+}

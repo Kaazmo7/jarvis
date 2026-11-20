@@ -902,10 +902,30 @@ export type MediaStatus = { spotify: { configured: boolean; playing?: boolean; v
 export async function getMediaStatus(token: string): Promise<MediaStatus> { return (await getAuthed("/media/status", token)).json(); }
 export async function controlMedia(action: "pause" | "next" | "resume", token: string): Promise<{ result: string }> { const res = await fetch(`${apiBase()}/media/${action}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Media control failed"); return res.json(); }
 export async function setMediaVolume(level: number, token: string): Promise<void> { const res = await fetch(`${apiBase()}/media/volume/${level}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Volume change failed"); }
-export async function playMediaPlaylist(uri: string, token: string): Promise<void> { const res = await fetch(`${apiBase()}/media/playlist?uri=${encodeURIComponent(uri)}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Playlist start failed"); }
-export type OrganizerFile = { name: string; category: string; size: number };
+export async function playMediaPlaylist(uri: string, token: string): Promise<{ result: string }> {
+  const res = await fetch(`${apiBase()}/media/playlist?uri=${encodeURIComponent(uri)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Playlist start failed");
+  return res.json();
+}
+export type OrganizerFile = { name: string; category: string; size: number; version: string };
+export type OrganizerResult = { moved: string[]; failed: { name: string; reason: string }[] };
 export async function getOrganizerPlan(token: string): Promise<{ files: OrganizerFile[] }> { return (await getAuthed("/organizer/plan", token)).json(); }
-export async function applyOrganizer(names: string[], token: string): Promise<{ moved: string[] }> { const res = await fetch(`${apiBase()}/organizer/apply`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ names }) }); handleUnauthorized(res); if (!res.ok) throw new Error("File organization failed"); return res.json(); }
+export async function applyOrganizer(files: OrganizerFile[], token: string): Promise<OrganizerResult> {
+  const names = files.map(({ name }) => name);
+  const versions = Object.fromEntries(files.map(({ name, version }) => [name, version]));
+  const res = await fetch(`${apiBase()}/organizer/apply`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ names, versions }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("File organization failed");
+  return res.json();
+}
 export type SkillCatalog = { installed: SkillInfo[]; starters: (SkillInfo & { installed: boolean })[] };
 export async function getSkillCatalog(token: string): Promise<SkillCatalog> { return (await getAuthed("/skills/catalog", token)).json(); }
 export async function installStarterSkill(name: string, token: string): Promise<void> { const res = await fetch(`${apiBase()}/skills/catalog/${encodeURIComponent(name)}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Skill install failed"); }

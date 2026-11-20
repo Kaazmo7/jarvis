@@ -2,7 +2,7 @@
 from typing import Annotated
 
 import psutil
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from auth import get_current_user
 from tools import spotify
@@ -20,19 +20,20 @@ async def media_status(_user: Annotated[str, Depends(get_current_user)]):
     return {"spotify": await spotify.spotify_status(), "queue": await spotify.spotify_queue(), "playlists": await spotify.spotify_playlists(), "apps": _games()}
 
 
+@router.post("/playlist")
+async def media_playlist(uri: str, _user: Annotated[str, Depends(get_current_user)]):
+    return {"result": await spotify.spotify_play_playlist(uri)}
+
+
 @router.post("/{action}")
 async def media_action(action: str, _user: Annotated[str, Depends(get_current_user)]):
     actions = {"pause": spotify.spotify_pause, "next": spotify.spotify_next, "resume": spotify.spotify_play}
     fn = actions.get(action)
-    if fn is None: return {"result": "Unknown media action"}
+    if fn is None:
+        raise HTTPException(404, "Unknown media action")
     return {"result": await fn()}
 
 
 @router.post("/volume/{level}")
 async def media_volume(level: int, _user: Annotated[str, Depends(get_current_user)]):
     return {"result": await spotify.spotify_volume(max(0, min(100, level)))}
-
-
-@router.post("/playlist")
-async def media_playlist(uri: str, _user: Annotated[str, Depends(get_current_user)]):
-    return {"result": await spotify.spotify_play_playlist(uri)}

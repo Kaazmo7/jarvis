@@ -1,5 +1,6 @@
 param(
-    [string]$Python = "python"
+    [string]$Python = "python",
+    [string]$GoogleClientId = $env:JARVIS_LITE_GOOGLE_CLIENT_ID
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +29,15 @@ $pluginData = @(Get-ChildItem -LiteralPath $pluginPackages -Directory | ForEach-
         "$manifest;lite/plugin_packages/$($_.Name)"
     }
 })
+if ($GoogleClientId) {
+    $GoogleClientId = $GoogleClientId.Trim()
+    if ($GoogleClientId.Length -gt 240 -or $GoogleClientId -cnotmatch '^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$') {
+        throw "Provide the client ID of a Google OAuth Desktop app."
+    }
+    $googleRegistration = Join-Path $build "app-client-id.txt"
+    Set-Content -LiteralPath $googleRegistration -Encoding ascii -Value $GoogleClientId
+    $pluginData += @('--add-data', "$googleRegistration;lite/plugin_packages/google_workspace")
+}
 & $pythonExe -m PyInstaller --clean --noconfirm --onefile --name jarvis-lite-backend `
     --paths $root --distpath (Join-Path $build "sidecar") --workpath (Join-Path $build "work") `
     --specpath $build --add-data "$static;lite/static" @pluginData --collect-all keyring `

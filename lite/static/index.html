@@ -145,27 +145,27 @@
               <h2 id="google-heading" tabindex="-1">Google Workspace</h2>
               <span class="plugin-state" id="google-status" role="status"></span>
             </header>
-            <form class="google-setup" id="google-setup" hidden>
-              <p>Create a Google Desktop OAuth client in a dedicated Google Cloud project, then download its JSON file.</p>
-              <label for="google-client-file">Google Desktop OAuth JSON</label>
-              <input type="file" id="google-client-file" accept="application/json,.json">
-              <button class="plugin-button" type="submit" id="google-save-client" disabled>Save client configuration</button>
-            </form>
+            <p class="google-help" id="google-unavailable" hidden>Google sign-in is unavailable in this installation. Ask your Jarvis Lite administrator to configure Google Workspace.</p>
             <div class="plugin-card-actions google-actions">
-              <button class="plugin-button plugin-primary" type="button" id="google-connect" hidden>Connect Google Workspace</button>
+              <button class="plugin-button plugin-primary" type="button" id="google-connect" hidden>Connect Google</button>
               <button class="plugin-button" type="button" id="google-disconnect" hidden>Disconnect</button>
-              <button class="plugin-button" type="button" id="google-change-client" aria-controls="google-setup" aria-expanded="false" hidden>Change client configuration</button>
             </div>
             <p class="google-feedback" id="google-feedback" role="status"></p>
             <div class="google-data" id="google-data" hidden>
               <section class="plugin-entries" aria-labelledby="google-calendar-heading">
                 <h3 id="google-calendar-heading">Calendar</h3>
-                <button class="plugin-button" type="button" id="google-calendar">Read upcoming events</button>
+                <div class="plugin-card-actions">
+                  <button class="plugin-button" type="button" id="google-calendar">Read upcoming events</button>
+                  <button class="plugin-button" type="button" id="google-new-event">New event</button>
+                </div>
                 <ul id="google-events" aria-labelledby="google-calendar-heading"></ul>
               </section>
               <section class="plugin-entries" aria-labelledby="google-inbox-heading">
                 <h3 id="google-inbox-heading">Gmail</h3>
-                <button class="plugin-button" type="button" id="google-inbox">Read recent inbox headers</button>
+                <div class="plugin-card-actions">
+                  <button class="plugin-button" type="button" id="google-inbox">Read recent inbox</button>
+                  <button class="plugin-button" type="button" id="google-new-mail">Compose email</button>
+                </div>
                 <ul id="google-messages" aria-labelledby="google-inbox-heading"></ul>
               </section>
             </div>
@@ -247,6 +247,50 @@
     <div class="plugin-editor-actions">
       <button type="button" class="plugin-button" id="mention-cancel">Cancel</button>
       <button type="button" class="plugin-button plugin-primary" id="mention-confirm" disabled>Attach note</button>
+    </div>
+  </dialog>
+  <dialog class="mention-dialog google-dialog" id="google-dialog" aria-labelledby="google-dialog-title">
+    <h2 id="google-dialog-title" tabindex="-1"></h2>
+    <p id="google-dialog-feedback" class="google-feedback" role="status"></p>
+    <section id="google-message-view" hidden>
+      <dl class="google-fields" id="google-message-fields"></dl>
+      <div class="plugin-editor-actions">
+        <button class="plugin-button plugin-primary" id="google-reply" type="button">Reply</button>
+      </div>
+    </section>
+    <form class="google-form" id="google-mail-form" hidden>
+      <label for="google-mail-to">To</label>
+      <input id="google-mail-to" type="text" maxlength="1000" required autocomplete="off" spellcheck="false">
+      <label for="google-mail-subject">Subject</label>
+      <input id="google-mail-subject" type="text" maxlength="200" required>
+      <label for="google-mail-body">Message</label>
+      <textarea id="google-mail-body" rows="7" maxlength="20000" required></textarea>
+      <button class="plugin-button plugin-primary" type="submit">Review email</button>
+    </form>
+    <form class="google-form" id="google-event-form" hidden>
+      <label for="google-event-title">Title</label>
+      <input id="google-event-title" type="text" maxlength="200" required>
+      <label class="google-check"><input id="google-event-all-day" type="checkbox"> All day</label>
+      <p class="google-help" id="google-event-timezone"></p>
+      <label for="google-event-start">Start</label>
+      <input id="google-event-start" type="datetime-local" step="1" required>
+      <label for="google-event-end">End</label>
+      <input id="google-event-end" type="datetime-local" step="1" required>
+      <label for="google-event-location">Location</label>
+      <input id="google-event-location" type="text" maxlength="500">
+      <label for="google-event-description">Description</label>
+      <textarea id="google-event-description" rows="4" maxlength="12000"></textarea>
+      <button class="plugin-button plugin-primary" type="submit">Review event</button>
+    </form>
+    <section id="google-action-review" hidden>
+      <dl class="google-fields" id="google-review-fields"></dl>
+      <div class="plugin-editor-actions">
+        <button class="plugin-button" id="google-review-back" type="button">Back to editing</button>
+        <button class="plugin-button plugin-primary" id="google-review-confirm" type="button"></button>
+      </div>
+    </section>
+    <div class="plugin-editor-actions google-dismiss">
+      <button class="plugin-button" id="google-dialog-close" type="button">Cancel</button>
     </div>
   </dialog>
 </body>

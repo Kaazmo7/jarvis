@@ -1,6 +1,6 @@
 {
   "id": "google-workspace",
   "name": "Google Workspace",
-  "description": "Preview upcoming events and recent Gmail headers in a read-only connection.",
+  "description": "Read and send Gmail and manage events on your primary Google Calendar.",
   "kind": "connector"
 }

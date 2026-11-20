@@ -15,6 +15,8 @@ class Settings:
     home: Path = Path.home() / ".jarvis-lite"
     port: int = 8001
     voice_enabled: bool = False
+    google_client_id: str = field(default="", repr=False)
+    google_client_secret: str = field(default="", repr=False)
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -34,4 +36,6 @@ class Settings:
             home=Path(value("JARVIS_LITE_HOME") or cls.home).expanduser(),
             port=int(value("JARVIS_LITE_PORT") or cls.port),
             voice_enabled=value("JARVIS_LITE_VOICE").lower() in {"1", "true", "yes", "on"},
+            google_client_id=value("JARVIS_LITE_GOOGLE_CLIENT_ID"),
+            google_client_secret=value("JARVIS_LITE_GOOGLE_CLIENT_SECRET"),
         )

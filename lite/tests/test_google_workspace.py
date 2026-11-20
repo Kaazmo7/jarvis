@@ -1,7 +1,10 @@
 import base64
 import hashlib
+import json
 import time
 import unittest
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -15,8 +18,7 @@ from lite.plugin_packages.google_workspace import create_router, oauth
 
 
 PREFIX = "/api/plugins/google-workspace"
-ORIGIN = {"Origin": "http://testserver"}
-CLIENT = {"installed": {"client_id": "fake.apps.googleusercontent.com", "client_secret": "synthetic-config"}}
+CLIENT = oauth.ClientConfig("fake.apps.googleusercontent.com")
 
 
 class FakeVault:
@@ -33,13 +35,13 @@ class FakeVault:
         del self.values[service, key]
 
 
-def make_app(test, provider, is_enabled=lambda: True):
+def make_app(test, provider, is_enabled=lambda: True, config=CLIENT):
     urls = []
     vault = FakeVault()
     test.enterContext(patch.object(oauth, "_system_keyring", lambda: vault))
     test.enterContext(patch.object(oauth.webbrowser, "open", lambda url, *_: urls.append(url) or True))
     app = FastAPI()
-    app.include_router(create_router(test.home, is_enabled, transport=httpx.MockTransport(provider)))
+    app.include_router(create_router(test.home, is_enabled, config=config, transport=httpx.MockTransport(provider)))
     return app, urls, vault
 
 
@@ -59,7 +61,7 @@ class GoogleWorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(TemporaryDirectory()))
 
-    def test_google_sign_in_and_read_only_previews(self):
+    def test_google_sign_in_and_list_views(self):
         calls = []
         challenge = None
         redirect = None
@@ -68,8 +70,8 @@ class GoogleWorkspaceTests(unittest.TestCase):
             calls.append((request.method, request.url.path))
             if request.url == oauth.TOKEN_URL:
                 form = {key: value[0] for key, value in parse_qs(request.content.decode()).items()}
-                assert form["client_id"] == CLIENT["installed"]["client_id"]
-                assert form["client_secret"] == "synthetic-config"
+                assert form["client_id"] == CLIENT.client_id
+                assert "client_secret" not in form
                 if form["grant_type"] == "authorization_code":
                     verifier = form["code_verifier"].encode()
                     assert base64.urlsafe_b64encode(hashlib.sha256(verifier).digest()).decode().rstrip("=") == challenge
@@ -92,8 +94,9 @@ class GoogleWorkspaceTests(unittest.TestCase):
                 assert request.url.params["singleEvents"] == "true"
                 assert request.url.params["maxResults"] == "10"
                 return httpx.Response(200, json={"items": [{
+                    "id": "event-1", "etag": '"version-one"', "organizer": {"self": True},
                     "summary": "Conference", "start": {"date": "2026-11-20"}, "end": {"date": "2026-11-21"},
-                    "location": "Office", "description": "Do not send this description",
+                    "location": "Office", "description": "A calendar description",
                 }]})
             if path.endswith("/messages"):
                 assert request.url.params["labelIds"] == "INBOX"
@@ -111,13 +114,10 @@ class GoogleWorkspaceTests(unittest.TestCase):
 
         app, urls, vault = make_app(self, provider)
         with TestClient(app) as client, httpx.Client(trust_env=False) as browser:
-            assert client.get(PREFIX + "/connection").json()["state"] == "unconfigured"
-            assert client.put(PREFIX + "/configuration", json=CLIENT).status_code == 403
-            malformed = client.put(PREFIX + "/configuration", headers=ORIGIN, json={"web": CLIENT["installed"]})
-            assert malformed.status_code == 422 and "synthetic-config" not in malformed.text
-            configured = client.put(PREFIX + "/configuration", headers=ORIGIN, json=CLIENT)
-            assert configured.json() == {"configured": True, "connected": False, "state": "disconnected", "error": None}
-            assert "synthetic-config" not in configured.text
+            status = client.get(PREFIX + "/connection")
+            assert status.json() == {"configured": True, "connected": False, "state": "disconnected", "error": None}
+            assert CLIENT.client_id not in status.text
+            assert client.put(PREFIX + "/configuration", json={}).status_code == 404
             assert client.post(PREFIX + "/connect").json()["state"] == "connecting"
 
             url = urlsplit(urls[0])
@@ -128,7 +128,8 @@ class GoogleWorkspaceTests(unittest.TestCase):
             assert params["code_challenge_method"] == "S256"
             assert set(params["scope"].split()) == oauth.SCOPES
             assert urlsplit(redirect).hostname == "127.0.0.1" and urlsplit(redirect).path == ""
-            assert "synthetic-config" not in urls[0]
+            assert "client_secret" not in params
+            assert "select_account" in params["prompt"].split()
             assert browser.get(redirect, params={"state": "wrong", "code": "forged-code"}).status_code == 400
             assert not calls
             returned = browser.get(redirect, params={"state": params["state"], "code": "authorized-code"})
@@ -137,10 +138,11 @@ class GoogleWorkspaceTests(unittest.TestCase):
             assert wait_for_status(client, "connected")["connected"] is True
 
             assert client.get(PREFIX + "/calendar").json() == {"events": [{
-                "title": "Conference", "start": "2026-11-20", "end": "2026-11-21", "all_day": True, "location": "Office",
+                "id": "event-1", "etag": '"version-one"', "description": "A calendar description",
+                "title": "Conference", "start": "2026-11-20", "end": "2026-11-21", "all_day": True, "location": "Office", "editable": True,
             }]}
             assert client.get(PREFIX + "/inbox").json() == {"messages": [{
-                "subject": "Meeting", "from": "Sender", "date": "Thu, 19 Nov 2026 12:00:00 +0000",
+                "id": "message-1", "subject": "Meeting", "from": "Sender", "date": "Thu, 19 Nov 2026 12:00:00 +0000",
             }]}
             assert client.post(PREFIX + "/disconnect").json()["state"] == "disconnected"
             assert client.get(PREFIX + "/inbox").status_code == 409
@@ -157,13 +159,12 @@ class GoogleWorkspaceTests(unittest.TestCase):
 
         app, urls, vault = make_app(self, provider)
         with TestClient(app) as client, httpx.Client(trust_env=False) as browser:
-            assert client.put(PREFIX + "/configuration", headers=ORIGIN, json=CLIENT).status_code == 200
             assert client.post(PREFIX + "/connect").status_code == 200
             params = parse_qs(urlsplit(urls[0]).query)
             reply = browser.get(params["redirect_uri"][0], params={"state": params["state"][0], "code": "returned"})
             assert reply.status_code == 200
             status = wait_for_status(client, "error")
-            assert not status["connected"] and "both" in status["error"]
+            assert not status["connected"] and "requested Gmail and Calendar" in status["error"]
             assert "partial-grant" not in vault.values.values()
             assert client.get(PREFIX + "/calendar").status_code == 409
             assert calls == [oauth.TOKEN_URL]
@@ -175,7 +176,116 @@ class GoogleWorkspaceTests(unittest.TestCase):
 
         app, urls, _ = make_app(self, unexpected, is_enabled=lambda: False)
         with TestClient(app) as client:
-            assert client.put(PREFIX + "/configuration", headers=ORIGIN, json=CLIENT).status_code == 409
             assert client.post(PREFIX + "/connect").status_code == 409
             assert client.get(PREFIX + "/calendar").status_code == 409
             assert not urls
+
+    def test_unconfigured_build_cannot_begin_google_sign_in(self):
+        def unexpected(_request):
+            raise AssertionError("An unconfigured build must never contact Google")
+
+        app, urls, vault = make_app(self, unexpected, config=None)
+        with TestClient(app) as client:
+            assert client.get(PREFIX + "/connection").json()["state"] == "unconfigured"
+            assert client.post(PREFIX + "/connect").status_code == 409
+            assert not urls and not vault.values
+
+    def test_build_client_id_loads_without_account_credentials(self):
+        registration = self.home / "app-client-id.txt"
+        with patch.object(oauth, "APP_CLIENT_ID", registration):
+            self.assertIsNone(oauth.app_client())
+            registration.write_text(CLIENT.client_id + "\n", encoding="ascii")
+            self.assertEqual(oauth.app_client(), CLIENT)
+            explicit = oauth.ClientConfig("override.apps.googleusercontent.com")
+            self.assertEqual(oauth.app_client(explicit.client_id), explicit)
+
+    def test_expired_refresh_does_not_remove_a_newer_google_connection(self):
+        def provider(request):
+            if request.url == oauth.TOKEN_URL:
+                if parse_qs(request.content.decode())["refresh_token"] == ["original-token"]:
+                    saved.save_refresh_token("replacement-token")
+                    return httpx.Response(400, json={"error": "invalid_grant"})
+                return httpx.Response(200, json={"access_token": "test-access"})
+            return httpx.Response(200, json={"messages": []})
+
+        app, _, _ = make_app(self, provider)
+        saved = oauth.WorkspaceVault(self.home, CLIENT.client_id)
+        saved.save_refresh_token("original-token")
+        with TestClient(app) as client:
+            self.assertEqual(client.get(PREFIX + "/inbox").status_code, 409)
+            self.assertEqual(saved.refresh_token(), "replacement-token")
+            self.assertEqual(client.get(PREFIX + "/inbox").json(), {"messages": []})
+            self.assertEqual(client.get(PREFIX + "/connection").json()["state"], "connected")
+
+    def test_mail_preview_only_sends_the_exact_approved_draft_once(self):
+        writes = []
+
+        def provider(request):
+            if request.url == oauth.TOKEN_URL:
+                return httpx.Response(200, json={"access_token": "test-access"})
+            if request.method == "GET" and request.url.path.endswith("/profile"):
+                return httpx.Response(200, json={"emailAddress": "sender@example.test"})
+            self.assertTrue(request.url.path.endswith("/messages/send"))
+            writes.append(json.loads(request.content))
+            return httpx.Response(200, json={"id": "sent-mail"})
+
+        app, _, _ = make_app(self, provider)
+        oauth.WorkspaceVault(self.home, CLIENT.client_id).save_refresh_token("test-grant")
+        origin = {"Origin": "http://testserver"}
+        draft = {"to": "friend@example.test", "subject": "Test subject", "body": "Only this exact draft"}
+        with TestClient(app) as client:
+            self.assertEqual(client.post(PREFIX + "/mail/preview", json=draft).status_code, 403)
+            response = client.post(PREFIX + "/mail/preview", json=draft, headers=origin)
+            self.assertEqual(response.status_code, 200)
+            preview = response.json()
+            self.assertEqual(preview["preview"], {**draft, "from": "sender@example.test", "reply_to_id": None})
+            proof = {"token": preview["confirmation_token"]}
+            self.assertEqual(client.post(PREFIX + "/actions/confirm", json={**proof, "body": "Altered"}, headers=origin).status_code, 422)
+            self.assertEqual(writes, [])
+            self.assertEqual(client.post(PREFIX + "/actions/confirm", json=proof, headers=origin).status_code, 200)
+            self.assertEqual(client.post(PREFIX + "/actions/confirm", json=proof, headers=origin).status_code, 409)
+        self.assertEqual(len(writes), 1)
+        mail = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(writes[0]["raw"]))
+        self.assertEqual(str(mail["From"]), "sender@example.test")
+        self.assertEqual(str(mail["To"]), draft["to"])
+        self.assertEqual(str(mail["Subject"]), draft["subject"])
+        self.assertEqual(mail.get_content().strip(), draft["body"])
+
+    def test_calendar_confirmation_checks_connection_and_only_patches_changed_fields(self):
+        writes = []
+        existing = {
+            "etag": '"original"', "organizer": {"self": True}, "summary": "Old title",
+            "start": {"dateTime": "2027-01-02T10:00:00-05:00", "timeZone": "America/New_York"},
+            "end": {"dateTime": "2027-01-02T11:00:00-05:00", "timeZone": "America/New_York"},
+            "description": "Preserve this description", "location": "Office",
+        }
+
+        def provider(request):
+            if request.url == oauth.TOKEN_URL:
+                return httpx.Response(200, json={"access_token": "test-access"})
+            self.assertTrue(request.url.path.endswith("/primary/events/event-1"))
+            if request.method == "GET":
+                return httpx.Response(200, json=existing)
+            writes.append((request.method, request.headers.get("If-Match"), request.url.params.get("sendUpdates"), json.loads(request.content)))
+            return httpx.Response(200, json={"id": "event-1"})
+
+        app, _, _ = make_app(self, provider)
+        saved = oauth.WorkspaceVault(self.home, CLIENT.client_id)
+        saved.save_refresh_token("original-grant")
+        origin = {"Origin": "http://testserver"}
+        draft = {
+            "operation": "edit", "event_id": "event-1", "etag": existing["etag"], "title": "New title",
+            "start": "2027-01-02T15:00:00Z", "end": "2027-01-02T16:00:00Z",
+            "description": existing["description"], "location": existing["location"],
+        }
+        with TestClient(app) as client:
+            first = client.post(PREFIX + "/calendar/preview", json=draft, headers=origin).json()
+            saved.save_refresh_token("new-grant")
+            rejected = client.post(PREFIX + "/actions/confirm", json={"token": first["confirmation_token"]}, headers=origin)
+            self.assertEqual(rejected.status_code, 409)
+            reviewed = client.post(PREFIX + "/calendar/preview", json=draft, headers=origin).json()
+            self.assertEqual(reviewed["preview"]["changed_fields"], ["summary"])
+            self.assertEqual(writes, [])
+            confirmed = client.post(PREFIX + "/actions/confirm", json={"token": reviewed["confirmation_token"]}, headers=origin)
+            self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(writes, [("PATCH", existing["etag"], "none", {"summary": "New title"})])

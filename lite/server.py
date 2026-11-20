@@ -179,8 +179,16 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
 
     if "google-workspace" in plugins.catalog:
         from .plugin_packages.google_workspace import create_router as create_google_router
+        from .plugin_packages.google_workspace.oauth import ConnectorError, app_client
 
-        app.include_router(create_google_router(config.home, lambda: plugins.is_enabled("google-workspace")))
+        try:
+            google_config = app_client(config.google_client_id, config.google_client_secret)
+        except (ConnectorError, OSError, UnicodeError):
+            logger.warning("Jarvis Lite could not load its Google app registration.")
+            google_config = None
+        app.include_router(create_google_router(
+            config.home, lambda: plugins.is_enabled("google-workspace"), config=google_config,
+        ))
 
     def voice_available() -> bool:
         return config.voice_enabled and find_spec("faster_whisper") is not None

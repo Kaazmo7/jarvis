@@ -203,15 +203,44 @@
 }
 .mention-dialog .plugin-editor-actions { justify-content: flex-end; }
 
-.google-setup { display: grid; justify-items: start; gap: .55rem; margin-top: .6rem; }
-.google-setup p, .google-feedback { margin: .25rem 0; color: var(--muted); font-size: .83rem; }
-.google-setup label { font-size: .85rem; font-weight: 620; }
-.google-setup input { max-width: 100%; }
+.google-help, .google-feedback { margin: .25rem 0; color: var(--muted); font-size: .83rem; }
 .google-actions { margin-block: .7rem; }
 .google-feedback:empty { display: none; }
 .google-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: .75rem; }
 .google-data li { display: grid; gap: .2rem; padding: .4rem; overflow-wrap: anywhere; font-size: .83rem; }
 .google-data li small { color: var(--muted); }
+.google-result { width: 100%; text-align: left; }
+.google-dialog { width: min(38rem, calc(100% - 1.5rem)); }
+.google-form { display: grid; gap: .35rem; }
+.google-form label { font-size: .85rem; font-weight: 620; }
+.google-form input:not([type="checkbox"]), .google-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: .5rem;
+  border: 1px solid var(--line);
+  border-radius: .48rem;
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+}
+.google-form textarea { min-height: 5rem; resize: vertical; }
+.google-form .plugin-primary { justify-self: end; }
+.google-check { display: flex; align-items: center; gap: .4rem; }
+.google-fields { display: grid; grid-template-columns: minmax(5rem, auto) minmax(0, 1fr); gap: .35rem .7rem; }
+.google-fields dt { color: var(--muted); font-size: .83rem; }
+.google-fields dd { margin: 0; overflow-wrap: anywhere; }
+.google-fields pre {
+  margin: 0;
+  max-height: 14rem;
+  overflow: auto;
+  padding: .55rem;
+  border: 1px solid var(--line);
+  border-radius: .48rem;
+  background: var(--soft);
+  font: inherit;
+  white-space: pre-wrap;
+}
+.google-dismiss { margin-top: .55rem; }
 
 @media (max-width: 570px) {
   .plugin-catalog, .plugin-workspace-grid, .google-data { grid-template-columns: minmax(0, 1fr); }

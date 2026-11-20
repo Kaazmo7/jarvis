@@ -1,11 +1,20 @@
+import { installGoogleActions } from "./google-actions.js";
+
 const route = "/api/plugins/google-workspace";
 
-function fillList(list, values, describe) {
+function fillList(list, values, describe, action) {
   list.replaceChildren(...values.map((value) => {
     const item = document.createElement("li");
     const [title, detail] = describe(value);
-    const label = document.createElement("strong");
+    const control = action(value);
+    const label = document.createElement(control ? "button" : "strong");
     label.textContent = title;
+    if (control) {
+      label.type = "button";
+      label.className = "plugin-button google-result";
+      label.setAttribute("aria-label", control.label);
+      label.addEventListener("click", control.open);
+    }
     const info = document.createElement("small");
     info.textContent = detail;
     item.append(label, info);
@@ -18,48 +27,69 @@ export function installGoogleWorkspace({ request }) {
   const panel = get("google-workspace");
   const heading = get("google-heading");
   const status = get("google-status");
-  const setup = get("google-setup");
-  const file = get("google-client-file");
-  const save = get("google-save-client");
+  const unavailable = get("google-unavailable");
   const connect = get("google-connect");
   const disconnect = get("google-disconnect");
-  const changeClient = get("google-change-client");
   const data = get("google-data");
   const calendar = get("google-calendar");
   const inbox = get("google-inbox");
+  const newEvent = get("google-new-event");
+  const newMail = get("google-new-mail");
   const events = get("google-events");
   const messages = get("google-messages");
   const feedback = get("google-feedback");
   let connection = null;
-  let replacing = false;
   let busy = false;
   let timer;
   let generation = 0;
 
+  function call(path, method = "GET", payload = undefined) {
+    const options = { method };
+    if (payload !== undefined) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(payload);
+    }
+    return request(route + path, options);
+  }
+
+  const actions = installGoogleActions({
+    call,
+    onWrite(action) {
+      if (action === "send_mail") {
+        feedback.textContent = "Email sent.";
+      } else {
+        const message = action === "create_event" ? "Event created." : "Event updated.";
+        void perform(async () => {
+          try {
+            await loadCalendar();
+            feedback.textContent = message;
+          } catch {
+            feedback.textContent = `${message} Refresh the calendar to see the change.`;
+          }
+        });
+      }
+    },
+    onError() { void refresh().catch(() => {}); },
+  });
+
   function render() {
     const state = connection?.state;
     const connecting = state === "connecting";
-    const canReplace = connection?.configured && !connection.connected && !connecting;
     status.textContent = {
-      unconfigured: "OAuth client required",
+      unconfigured: "Sign-in unavailable",
       disconnected: "Ready to connect",
       connecting: "Waiting for Google sign-in…",
       connected: "Connected",
       error: connection?.error || "Could not connect",
     }[state] ?? "Checking connection…";
-    setup.hidden = !connection || (connection.configured && !(canReplace && replacing));
-    save.disabled = busy || !file.files.length;
-    changeClient.hidden = !canReplace;
-    changeClient.disabled = busy;
-    changeClient.setAttribute("aria-expanded", String(replacing && canReplace));
-    connect.hidden = !canReplace || replacing;
+    unavailable.hidden = state !== "unconfigured";
+    connect.hidden = !connection?.configured || connection.connected || connecting;
     connect.disabled = busy;
     disconnect.hidden = !connection?.connected && !connecting;
     disconnect.textContent = connecting ? "Cancel sign-in" : "Disconnect";
     disconnect.disabled = busy;
     data.hidden = !connection?.connected;
-    calendar.disabled = busy;
-    inbox.disabled = busy;
+    for (const control of [calendar, inbox, newEvent, newMail]) control.disabled = busy;
   }
 
   async function refresh() {
@@ -80,7 +110,7 @@ export function installGoogleWorkspace({ request }) {
     }
   }
 
-  async function perform(action, errorMessage = null) {
+  async function perform(action) {
     if (busy) return;
     busy = true;
     feedback.textContent = "";
@@ -88,7 +118,7 @@ export function installGoogleWorkspace({ request }) {
     try {
       await action();
     } catch (error) {
-      feedback.textContent = errorMessage ?? error.message;
+      feedback.textContent = error.message;
     } finally {
       busy = false;
       render();
@@ -110,38 +140,6 @@ export function installGoogleWorkspace({ request }) {
     }
   }
 
-  changeClient.addEventListener("click", () => {
-    replacing = !replacing;
-    file.value = "";
-    render();
-    if (replacing) file.focus();
-  });
-
-  file.addEventListener("change", render);
-  setup.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const selected = file.files[0];
-    if (!selected) return;
-    void perform(async () => {
-      let configuration;
-      try {
-        if (selected.size > 16_384) throw new Error();
-        configuration = JSON.parse(await selected.text());
-        if (!configuration?.installed?.client_id || !configuration.installed.client_secret) throw new Error();
-      } catch {
-        feedback.textContent = "Choose the JSON file for a Google Desktop OAuth client.";
-        return;
-      }
-      update(await request(route + "/configuration", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(configuration),
-      }));
-      replacing = false;
-      file.value = "";
-    }, "Could not save the Google OAuth client configuration.");
-  });
-
   connect.addEventListener("click", () => {
     void perform(async () => update(await request(route + "/connect", { method: "POST" })));
   });
@@ -153,24 +151,36 @@ export function installGoogleWorkspace({ request }) {
     });
   });
 
+  async function loadCalendar() {
+    const showing = generation;
+    const { events: upcoming } = await read("/calendar");
+    if (showing !== generation) return;
+    fillList(events, upcoming, (event) => [
+      event.title || "Untitled event", [event.start, event.location].filter(Boolean).join(" · "),
+    ], (event) => event.editable !== false && event.id && event.etag ? {
+      label: `Edit event: ${event.title}`, open: () => actions.openEvent(event),
+    } : null);
+    feedback.textContent = upcoming.length ? "Upcoming events loaded." : "No upcoming events.";
+  }
+
   calendar.addEventListener("click", () => {
-    void perform(async () => {
-      const response = await read("/calendar");
-      fillList(events, response.events, (event) => [
-        event.title || "(Untitled event)", [event.start, event.location].filter(Boolean).join(" · "),
-      ]);
-      feedback.textContent = response.events.length ? "Upcoming events loaded." : "No upcoming events.";
-    });
+    void perform(loadCalendar);
   });
   inbox.addEventListener("click", () => {
     void perform(async () => {
-      const response = await read("/inbox");
-      fillList(messages, response.messages, (message) => [
+      const showing = generation;
+      const { messages: recent } = await read("/inbox");
+      if (showing !== generation) return;
+      fillList(messages, recent, (message) => [
         message.subject || "(No subject)", [message.from, message.date].filter(Boolean).join(" · "),
-      ]);
-      feedback.textContent = response.messages.length ? "Recent inbox headers loaded." : "No recent inbox messages.";
+      ], (message) => message.id ? {
+        label: `Read email: ${message.subject}`, open: () => actions.openMessage(message),
+      } : null);
+      feedback.textContent = recent.length ? "Inbox loaded." : "No recent inbox messages.";
     });
   });
+  newEvent.addEventListener("click", () => actions.openEvent());
+  newMail.addEventListener("click", actions.compose);
 
   return {
     heading,
@@ -184,9 +194,7 @@ export function installGoogleWorkspace({ request }) {
       if (panel.hidden) return;
       generation += 1;
       clearTimeout(timer);
-      file.value = "";
       connection = null;
-      replacing = false;
       clearResults();
       panel.hidden = true;
     },

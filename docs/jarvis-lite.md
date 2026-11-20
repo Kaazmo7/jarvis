@@ -66,29 +66,45 @@ and is saved and used in follow-up messages like other replies.
 
 ### Connect Gmail and Google Calendar
 
-Google Workspace is a read-only plugin for recent Gmail inbox metadata and
-upcoming events on your primary Google Calendar. Results appear in the Plugins
-tab and are kept out of NVIDIA chat requests.
+In a build with Google sign-in configured, open **Plugins**, enable
+**Google Workspace**, and choose **Connect Google**. Pick your Google account
+and approve access in your browser, then return to Jarvis Lite. Each person
+connects their own account on their own device.
 
-Create a dedicated Google Cloud project for Jarvis Lite, add a **Desktop app**
-OAuth client, and download its JSON file. Google's Personal mode is an option
-for a new project used by the account that creates it. For an External project in Testing, add your
-account as a test user. Authorizations in Testing expire after seven days.
-[Google OAuth setup](https://support.google.com/cloud/answer/15544987#personal-mode)
-· [Audience and testing](https://support.google.com/cloud/answer/15549945)
+Open an inbox message to read it, or compose a message or reply. On your primary
+calendar, create an event or edit a one-time event you organize without guests. Use **Review** to
+see the exact recipient, subject, and message, or the calendar change. The
+preview requires a separate confirmation before Jarvis calls Google to send
+the email or save the event. Google results stay in the plugin and are kept
+out of NVIDIA chat requests.
 
-1. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com)
-   and [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
-   in the same Google Cloud project as the client.
-2. In **Plugins**, enable **Google Workspace**, choose the downloaded JSON file,
-   and select **Save client configuration**.
-3. Choose **Connect Google Workspace**, approve both read-only permissions in your browser,
-   and return to Jarvis Lite. Open the inbox or calendar from the plugin.
+Use **Disconnect** to remove the account connection. Jarvis Lite stores
+your connection credentials in your operating system’s credential store and
+asks Google to revoke its access when you disconnect.
 
-Use **Disconnect** to remove the account connection. Jarvis Lite keeps the
-connection credentials in your operating system’s credential store and asks
-Google to revoke its access when you disconnect. Google applies revocation to
-the Cloud project. [Google token revocation](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)
+#### Configure a private Windows build
+
+The person who makes the installer registers one Google **Desktop app** OAuth
+client in a dedicated Cloud project. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com)
+and [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
+there. In Google Auth Platform, configure Gmail `gmail.readonly` and
+`gmail.send`, and Calendar `calendar.events.owned`. Google **External** in
+**Testing** lets you name the test accounts. Test authorizations expire after
+seven days. **In production** supports longer-lived sign-in for a limited
+audience and can show an unverified-app notice. [Google Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)
+· [Audience settings](https://support.google.com/cloud/answer/15549945)
+· [Limited-audience exemption](https://support.google.com/cloud/answer/13464323)
+
+Use the Desktop app's client ID when making the installer. The installer
+includes the ID. Account tokens are created separately when each user connects.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\desktop-lite\build-installer.ps1 -GoogleClientId '<your Desktop app client ID>'
+```
+
+For source development, set `JARVIS_LITE_GOOGLE_CLIENT_ID` in your environment
+or local `.env`. A build made without a Google client ID shows Google sign-in
+as unavailable.
 
 ### Add a bundled plugin
 

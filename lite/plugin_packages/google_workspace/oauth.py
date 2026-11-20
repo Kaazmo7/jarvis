@@ -2,7 +2,6 @@
 import asyncio
 import base64
 import hashlib
-import json
 import os
 import re
 import secrets
@@ -21,9 +20,11 @@ AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 SCOPES = frozenset({
-    "https://www.googleapis.com/auth/gmail.metadata",
-    "https://www.googleapis.com/auth/calendar.events.owned.readonly",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/calendar.events.owned",
 })
+APP_CLIENT_ID = Path(__file__).with_name("app-client-id.txt")
 CALLBACK_PATH = "/"
 SIGN_IN_TIMEOUT = 300
 
@@ -36,28 +37,33 @@ class ConnectorError(Exception):
 
 class ExpiredGrant(ConnectorError):
     def __init__(self):
-        super().__init__(409, "Google sign-in expired. Connect again.")
+        super().__init__(409, "Google sign-in expired. Disconnect and connect again.")
 
 
 @dataclass(frozen=True)
 class ClientConfig:
     client_id: str
-    client_secret: str = field(repr=False)
+    client_secret: str = field(default="", repr=False)
 
     @classmethod
-    def from_download(cls, data: object) -> "ClientConfig":
-        if not isinstance(data, dict) or not isinstance(data.get("installed"), dict) or "web" in data:
-            raise ConnectorError(422, "Select the JSON for a Google OAuth Desktop app client.")
-        installed = data["installed"]
-        client_id = installed.get("client_id")
-        client_secret = installed.get("client_secret", "")
+    def from_fields(cls, client_id: object, client_secret: object = "") -> "ClientConfig":
         if (
             not credential_text(client_id, maximum=240)
             or not re.fullmatch(r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com", client_id)
             or (client_secret != "" and not credential_text(client_secret, maximum=240))
         ):
-            raise ConnectorError(422, "The Google Desktop client JSON is missing valid client credentials.")
+            raise ConnectorError(422, "The Jarvis Lite Google app registration is invalid.")
         return cls(client_id, client_secret)
+
+
+def app_client(client_id: str = "", client_secret: str = "") -> ClientConfig | None:
+    if client_id or client_secret:
+        return ClientConfig.from_fields(client_id, client_secret)
+    try:
+        bundled_id = APP_CLIENT_ID.read_text(encoding="utf-8-sig").strip()
+    except FileNotFoundError:
+        return None
+    return ClientConfig.from_fields(bundled_id)
 
 
 def credential_text(value: object, *, maximum: int = 1200) -> bool:
@@ -65,28 +71,21 @@ def credential_text(value: object, *, maximum: int = 1200) -> bool:
 
 
 class WorkspaceVault:
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, client_id: str):
         profile = hashlib.sha256(os.fsencode(os.path.normcase(home.resolve()))).hexdigest()
         self.service = f"jarvis-lite/{profile}/google-workspace"
-
-    def configuration(self) -> ClientConfig | None:
-        saved = _system_keyring().get_password(self.service, "desktop-oauth-client")
-        if not saved:
-            return None
-        return ClientConfig.from_download(json.loads(saved))
-
-    def save_configuration(self, config: ClientConfig) -> None:
-        saved = {"installed": {"client_id": config.client_id, "client_secret": config.client_secret}}
-        _system_keyring().set_password(self.service, "desktop-oauth-client", json.dumps(saved))
+        grant = " ".join([client_id, *sorted(SCOPES)])
+        # Keep tokens tied to the registration and permissions that issued them.
+        self.key = "refresh-" + hashlib.sha256(grant.encode("ascii")).hexdigest()[:24]
 
     def refresh_token(self) -> str | None:
-        return _system_keyring().get_password(self.service, "refresh-token")
+        return _system_keyring().get_password(self.service, self.key)
 
     def save_refresh_token(self, token: str) -> None:
-        _system_keyring().set_password(self.service, "refresh-token", token)
+        _system_keyring().set_password(self.service, self.key, token)
 
     def clear_refresh_token(self) -> None:
-        _system_keyring().delete_password(self.service, "refresh-token")
+        _system_keyring().delete_password(self.service, self.key)
 
 
 class Authorization:
@@ -114,7 +113,7 @@ class Authorization:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
             "access_type": "offline",
-            "prompt": "consent",
+            "prompt": "consent select_account",
         }
         return await asyncio.wait_for(asyncio.to_thread(webbrowser.open, AUTH_URL + "?" + urlencode(params), 1), 10)
 
@@ -175,7 +174,7 @@ class Authorization:
         })
         scope = result.get("scope")
         if not isinstance(scope, str) or set(scope.split()) != SCOPES:
-            raise ConnectorError(409, "Allow both read-only Gmail and Calendar permissions to connect Google Workspace.")
+            raise ConnectorError(409, "Allow the requested Gmail and Calendar permissions to connect Google Workspace.")
         refresh_token = result.get("refresh_token")
         if not credential_text(refresh_token):
             raise ConnectorError(502, "Google did not return a usable refresh token. Connect again.")

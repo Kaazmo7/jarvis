@@ -1,7 +1,8 @@
-"""Read-only Gmail headers and primary Google Calendar events for Jarvis Lite."""
+"""Gmail and primary Google Calendar for Jarvis Lite."""
 import asyncio
-import json
+import hashlib
 import re
+import secrets
 import webbrowser
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -9,8 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 
+from . import google_api
+from .actions import install_actions
 from .oauth import (
     Authorization, ClientConfig, ConnectorError, ExpiredGrant, REVOKE_URL, SCOPES,
     WorkspaceVault, credential_text, token_request,
@@ -19,12 +22,11 @@ from .oauth import (
 
 CALENDAR_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 GMAIL_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
-MAX_CLIENT_FILE_BYTES = 16_384
 RESULT_LIMIT = 10
 
 
-def as_text(value: object) -> str:
-    return value[:1024] if isinstance(value, str) else ""
+def as_text(value: object, limit: int = 1024) -> str:
+    return value[:limit] if isinstance(value, str) else ""
 
 
 def objects(value: object) -> list[dict]:
@@ -57,7 +59,10 @@ async def calendar_events(client: httpx.AsyncClient, token: str) -> list[dict]:
         "singleEvents": "true",
         "orderBy": "startTime",
         "maxResults": RESULT_LIMIT,
-        "fields": "items(summary,start,end,location,status)",
+        "fields": (
+            "items(id,etag,summary,description,start,end,location,status,organizer(self),"
+            "locked,eventType,recurrence,recurringEventId,attendees(responseStatus),attendeesOmitted)"
+        ),
     })
     events = []
     for item in objects(payload.get("items"))[:RESULT_LIMIT]:
@@ -65,12 +70,20 @@ async def calendar_events(client: httpx.AsyncClient, token: str) -> list[dict]:
         if not isinstance(start, dict) or not isinstance(end, dict):
             continue
         if item.get("status") != "cancelled":
+            description = as_text(item.get("description"), 12_001)
+            title = as_text(item.get("summary")) or "Untitled event"
+            location = as_text(item.get("location"))
             events.append({
-                "title": as_text(item.get("summary")) or "Untitled event",
+                "id": as_text(item.get("id")),
+                "etag": as_text(item.get("etag")),
+                "title": title,
+                "description": description[:12_000],
                 "start": as_text(start.get("dateTime") or start.get("date")),
                 "end": as_text(end.get("dateTime") or end.get("date")),
                 "all_day": bool(start.get("date")),
-                "location": as_text(item.get("location")),
+                "location": location,
+                "editable": len(title) <= 200 and len(location) <= 500 and len(description) <= 12_000
+                            and google_api.can_edit_event(item),
             })
     return events
 
@@ -98,7 +111,7 @@ async def inbox_headers(client: httpx.AsyncClient, token: str) -> list[dict]:
             date = datetime.fromtimestamp(int(payload["internalDate"]) / 1000, timezone.utc).isoformat()
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             pass
-        return {"subject": names.get("subject") or "No subject", "from": names.get("from", ""), "date": date}
+        return {"id": message_id, "subject": names.get("subject") or "No subject", "from": names.get("from", ""), "date": date}
 
     ids = [item.get("id") for item in objects(payload.get("messages"))[:RESULT_LIMIT]]
     messages = await asyncio.gather(*(
@@ -109,11 +122,13 @@ async def inbox_headers(client: httpx.AsyncClient, token: str) -> list[dict]:
 
 
 class WorkspaceConnector:
-    def __init__(self, home: Path, is_enabled: Callable[[], bool], transport: httpx.AsyncBaseTransport | None):
-        self.vault = WorkspaceVault(home)
+    def __init__(self, home: Path, is_enabled: Callable[[], bool], transport: httpx.AsyncBaseTransport | None, config: ClientConfig | None):
+        self.config = config
+        self.vault = WorkspaceVault(home, config.client_id) if config else None
         self.is_enabled = is_enabled
         self.transport = transport
         self.lock = asyncio.Lock()
+        self.connection_nonce = secrets.token_hex(16)
         self.pending: Authorization | None = None
         self.error: str | None = None
 
@@ -129,13 +144,16 @@ class WorkspaceConnector:
         if not self.is_enabled():
             raise ConnectorError(409, "Enable Google Workspace in Plugins first.")
 
-    async def stored(self) -> tuple[ClientConfig | None, str | None]:
+    async def stored_token(self) -> str | None:
+        if self.vault is None:
+            return None
         try:
-            return await asyncio.to_thread(lambda: (self.vault.configuration(), self.vault.refresh_token()))
+            return await asyncio.to_thread(self.vault.refresh_token)
         except Exception:
             raise ConnectorError(503, "Jarvis Lite could not access the system credential store.") from None
 
-    def status(self, configured: bool, connected: bool) -> dict:
+    def status(self, connected: bool) -> dict:
+        configured = self.config is not None
         if self.pending:
             state = "connecting"
         elif self.error:
@@ -148,31 +166,17 @@ class WorkspaceConnector:
 
     async def connection(self) -> dict:
         async with self.lock:
-            config, token = await self.stored()
-            return self.status(bool(config), bool(config and token))
-
-    async def configure(self, config: ClientConfig) -> dict:
-        async with self.lock:
-            self.require_enabled()
-            _, token = await self.stored()
-            if self.pending or token:
-                raise ConnectorError(409, "Disconnect Google Workspace before changing the Desktop client configuration.")
-            try:
-                await asyncio.to_thread(self.vault.save_configuration, config)
-            except Exception:
-                raise ConnectorError(503, "Google client configuration could not be saved to the system credential store.") from None
-            self.error = None
-            return self.status(True, False)
+            return self.status(bool(await self.stored_token()))
 
     async def start(self) -> dict:
         async with self.lock:
             self.require_enabled()
-            config, token = await self.stored()
-            if config is None:
-                raise ConnectorError(409, "Add a Google Desktop client configuration first.")
+            if self.config is None:
+                raise ConnectorError(409, "Google sign-in is unavailable in this build of Jarvis Lite.")
+            token = await self.stored_token()
             if token or self.pending:
-                return self.status(True, bool(token))
-            flow = Authorization(config)
+                return self.status(bool(token))
+            flow = Authorization(self.config)
             try:
                 if not await flow.start():
                     raise OSError
@@ -185,7 +189,7 @@ class WorkspaceConnector:
             self.pending = flow
             self.error = None
             flow.task = asyncio.create_task(self.finish(flow))
-            return self.status(True, False)
+            return self.status(False)
 
     async def finish(self, flow: Authorization) -> None:
         error = None
@@ -196,13 +200,13 @@ class WorkspaceConnector:
                 if self.pending is not flow:
                     return
                 self.require_enabled()
-                config, stored_token = await self.stored()
-                if config != flow.config or stored_token:
+                if await self.stored_token():
                     raise ConnectorError(409, "Google connection changed in another window. Refresh and try again.")
                 try:
                     await asyncio.to_thread(self.vault.save_refresh_token, token)
                 except Exception:
                     raise ConnectorError(503, "Google authorized access, but Jarvis Lite could not store the connection.") from None
+                self.connection_nonce = secrets.token_hex(16)
                 self.pending = None
         except ConnectorError as exc:
             error = str(exc)
@@ -233,8 +237,9 @@ class WorkspaceConnector:
                 await flow.close()
                 if flow.task:
                     flow.task.cancel()
-            config, token = await self.stored()
+            token = await self.stored_token()
             self.error = None
+            self.connection_nonce = secrets.token_hex(16)
             if token:
                 try:
                     await asyncio.to_thread(self.vault.clear_refresh_token)
@@ -246,22 +251,33 @@ class WorkspaceConnector:
                         response.raise_for_status()
                 except httpx.HTTPError:
                     self.error = "Disconnected on this device. Remove Google access in your Google Account if needed."
-            return self.status(bool(config), False)
+            return self.status(False)
 
-    async def data(self, load):
+    def grant_key(self, token: str) -> str:
+        return hashlib.sha256(f"{self.connection_nonce}\n{token}".encode("utf-8")).hexdigest()
+
+    async def connected_token(self) -> str:
+        self.require_enabled()
+        token = await self.stored_token()
+        if not token:
+            raise ConnectorError(409, "Connect Google Workspace first.")
+        return token
+
+    async def connection_key(self) -> str:
         async with self.lock:
-            self.require_enabled()
-            config, token = await self.stored()
-            if config is None or token is None:
-                raise ConnectorError(409, "Connect Google Workspace first.")
+            return self.grant_key(await self.connected_token())
+
+    async def data(self, load, *, expected_connection: str | None = None):
+        async with self.lock:
+            token = await self.connected_token()
+            if expected_connection is not None and not secrets.compare_digest(expected_connection, self.grant_key(token)):
+                raise ConnectorError(409, "Your Google connection changed. Review the action again.")
             async with self.http() as client:
                 try:
-                    renewed = await token_request(client, config, {"grant_type": "refresh_token", "refresh_token": token})
-                except ExpiredGrant:
-                    try:
-                        await asyncio.to_thread(self.vault.clear_refresh_token)
-                    except Exception:
-                        pass
+                    renewed = await token_request(client, self.config, {"grant_type": "refresh_token", "refresh_token": token})
+                except ExpiredGrant as error:
+                    # Another Jarvis process can reconnect while this request is in flight.
+                    self.error = str(error)
                     raise
                 access_token = renewed.get("access_token")
                 scope = renewed.get("scope")
@@ -269,11 +285,13 @@ class WorkspaceConnector:
                     scope is not None and (not isinstance(scope, str) or set(scope.split()) != SCOPES)
                 ):
                     raise ConnectorError(502, "Google returned an invalid authorization. Connect again.")
+                self.require_enabled()
+                self.error = None
                 return await load(client, access_token)
 
 
-def create_router(home: Path, is_enabled: Callable[[], bool], *, transport: httpx.AsyncBaseTransport | None = None) -> APIRouter:
-    connector = WorkspaceConnector(home, is_enabled, transport)
+def create_router(home: Path, is_enabled: Callable[[], bool], *, config: ClientConfig | None = None, transport: httpx.AsyncBaseTransport | None = None) -> APIRouter:
+    connector = WorkspaceConnector(home, is_enabled, transport, config)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -294,23 +312,6 @@ def create_router(home: Path, is_enabled: Callable[[], bool], *, transport: http
     async def connection():
         return await reply(connector.connection())
 
-    @router.put("/configuration")
-    async def configuration(request: Request):
-        if request.headers.get("origin") != str(request.base_url).rstrip("/"):
-            raise HTTPException(403, "Open the local Google Workspace panel to save configuration.")
-        if request.headers.get("content-type", "").partition(";")[0].lower().strip() != "application/json":
-            raise HTTPException(415, "Select the downloaded Google Desktop client JSON file.")
-        body = bytearray()
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > MAX_CLIENT_FILE_BYTES:
-                raise HTTPException(413, "The Google Desktop client JSON is too large.")
-            body.extend(chunk)
-        try:
-            config = ClientConfig.from_download(json.loads(body))
-        except (ValueError, RecursionError, ConnectorError):
-            raise HTTPException(422, "Select a valid Google Desktop OAuth client JSON file.") from None
-        return await reply(connector.configure(config))
-
     @router.post("/connect")
     async def connect():
         return await reply(connector.start())
@@ -327,4 +328,5 @@ def create_router(home: Path, is_enabled: Callable[[], bool], *, transport: http
     async def inbox():
         return {"messages": await reply(connector.data(inbox_headers))}
 
+    install_actions(router, connector)
     return router

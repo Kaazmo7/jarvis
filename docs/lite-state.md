@@ -1,0 +1,97 @@
+# Jarvis Lite — current state (dev handoff)
+
+Last updated 2026-11-20 (Lite 0.4.0). User-facing guide: `docs/jarvis-lite.md`.
+
+## What it is
+
+A barebones, standalone Windows desktop app that lives in this repo but shares
+no code with Full Jarvis. Chat goes to NVIDIA NIM (`google/gemma-4-31b-it`
+by default, `JARVIS_LITE_MODEL` to override); everything else is opt-in
+plugins.
+
+| | Full Jarvis | Jarvis Lite |
+|---|---|---|
+| Code | `backend/`, `frontend/`, `desktop/` | `lite/`, `desktop-lite/` |
+| Data | `backend/` DBs | `~/.jarvis-lite/` (`JARVIS_LITE_HOME`) |
+| Secrets | keyring entries for Jarvis | keyring under `jarvis-lite/<profile-hash>` |
+| Port | 8000 | 8001 from source; packaged sidecar picks its own (8002 seen) and announces `JARVIS_LITE_PORT=` |
+
+Lite imports nothing from `backend/`. Keep it that way.
+
+## Layout
+
+- `lite/server.py`: FastAPI app, loopback-only + same-origin checks; `/api/chat`
+  runs the NVIDIA tool loop (max 3 rounds, last round withholds tools).
+- `lite/plugins.py`: catalog loaded from `lite/plugin_packages/*/manifest.json`
+  (manifests are read, never executed). Kinds: `entries` (local text, e.g.
+  Notes/Templates) and `connector` (code-backed, e.g. Google).
+  Mentions: `mention` (entries) or `mentions: {Name: source}` (connectors).
+- `lite/plugin_packages/google_workspace/`: OAuth (`oauth.py`), Google REST
+  (`google_api.py`), preview/confirm writes (`actions.py`), router + chat hooks
+  (`__init__.py`).
+- `lite/static/`: vanilla ES modules (no build step). `chat.js`, `mentions.js`,
+  `plugins.js`, `google-workspace.js`, `google-actions.js`.
+- `desktop-lite/`: Electron shell + `build-installer.ps1` (PyInstaller sidecar
+  → electron-builder NSIS, x64, unsigned).
+
+## Plugin → chat contract
+
+A connector router exposes two hooks that `server.py` collects:
+
+- `router.context_sources[source](source, id, version)`: resolves an
+  `@Mention` attachment at send time; returns `{title, content}` or `None` if
+  the item no longer matches the previewed version hash (→ 409 `context_stale`).
+- `router.chat_tools()`: async; returns `{name: (openai_tool_schema, runner)}`
+  only while the plugin is enabled and connected. `runner(args)` returns
+  `(text_for_model, activity_label | None, proposal | None)`.
+  - Read tools (`search_gmail`, `search_calendar`) return results + an activity
+    label shown as "Jarvis checked …".
+  - Draft tools (`draft_email`, `draft_calendar_event` create-only) return a
+    **proposal** with a one-time `confirmation_token`. The token goes ONLY to
+    the UI (`proposals` in the chat response), never to the model. The UI opens
+    the plugin's Review dialog; `/actions/confirm` performs the write. Tokens
+    last 10 min (`PREVIEW_LIFETIME`).
+
+Invariants (tested): attachments and tool results reach only that turn's
+NVIDIA request and are not stored in history; the model never sees a
+confirmation token; no tool writes to Google without user confirmation.
+
+## Google setup (done for the owner)
+
+- Cloud project `jarvis-lite-515301` on dudleym707@gmail.com, External/Testing,
+  test user dudleym707@gmail.com; scopes `gmail.readonly`, `gmail.send`,
+  `calendar.events.owned`; Desktop OAuth client "Jarvis Lite Desktop".
+- Google's token endpoint REQUIRES the Desktop client secret (verified). Build
+  with `-GoogleClientId` and `-GoogleClientSecret` (or
+  `JARVIS_LITE_GOOGLE_CLIENT_ID/SECRET`); they're written to the gitignored
+  `desktop-lite/.build/app-client-id.txt` and bundled. Never commit them.
+- Testing mode → refresh tokens expire ~7 days; user must reconnect.
+
+## Testing
+
+```powershell
+backend\.venv\Scripts\python.exe -m pytest lite/tests -q   # 32 tests, ~6s
+```
+
+`test_static_scripts.py` runs `node --check` on every `lite/static/*.js`; the
+Python tests never load the browser code, so this is the only guard against a
+module SyntaxError blanking the UI (it happened once). **CI does not run
+`lite/tests`** (it runs backend pytest only); run them locally.
+
+Live checks were done by installing the build and driving
+`http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
+
+## Status (0.4.0)
+
+Working and verified live: install/launch, collapsible sidebar, plugins tab,
+Notes/Templates, Google connect, `@Notes`/`@Gmail`/`@Calendar` attach,
+automatic Gmail/Calendar lookups, chat-drafted email → Review dialog
+(cancelled in test; the confirm path is the same code the Plugins panel uses).
+
+Known gaps / next candidates:
+- Add `lite/tests` to CI.
+- Replies render raw markdown (`**bold**`).
+- Calendar = primary calendar only; chat can create but not edit events.
+- Push-to-talk only when running from source.
+- Installer unsigned; Google app in Testing mode.
+- MCP connectors: deferred by the user.

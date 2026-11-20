@@ -258,6 +258,8 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const historyRequestRef = useRef(0);
   const [token, setToken] = useState<string | null>(null);
   // Milestone BA — the active thread survives reloads; null falls back to the
   // backend's default "main" session, so pre-BA behavior is unchanged until
@@ -302,6 +304,8 @@ export default function ChatPage() {
   // right away; if the delete is undone the conversation is still in Recent.
   const handleSessionDeleted = useCallback((id: string) => {
     if (id !== sessionId) return;
+    historyRequestRef.current += 1;
+    setHistoryLoading(false);
     turnSeqRef.current += 1;
     setSessionId(crypto.randomUUID());
     setMessages([]);
@@ -398,29 +402,35 @@ export default function ChatPage() {
     if (sessionId) localStorage.setItem("session", sessionId);
   }, [sessionId]);
 
-  // Click-to-resume: swap the active thread and replace the transcript with
-  // its server-side history. Blocked mid-stream — the reply belongs to the
-  // thread it started on.
+  // Keep the current conversation visible until the latest selection loads.
   const switchSession = useCallback(async (id: string) => {
-    if (!token || loading) return;
-    turnSeqRef.current += 1;
-    setEditing(null);
-    setSessionId(id);
+    if (!token || loading || pendingApproval || recording) return;
+    const request = ++historyRequestRef.current;
+    setHistoryLoading(true);
     try {
       const hist = await getChatHistory(token, 50, id);
+      if (request !== historyRequestRef.current) return;
+      turnSeqRef.current += 1;
+      setEditing(null);
+      setSessionId(id);
       setMessages(hist.map(toMessage));
-    } catch { toast("Failed to load conversation", "error"); }
-  }, [token, loading, toast]);
+    } catch {
+      if (request === historyRequestRef.current) toast("Failed to load conversation", "error");
+    } finally {
+      if (request === historyRequestRef.current) setHistoryLoading(false);
+    }
+  }, [token, loading, pendingApproval, recording, toast]);
 
-  // New chat: a fresh client-side id. The session row (and its Recent entry)
-  // materializes server-side on the first message, so abandoning it is free.
+  // The server saves a new chat when its first message arrives.
   const newChat = useCallback(() => {
-    if (loading) return;
+    if (loading || pendingApproval || recording) return;
+    historyRequestRef.current += 1;
+    setHistoryLoading(false);
     turnSeqRef.current += 1;
     setEditing(null);
     setSessionId(crypto.randomUUID());
     setMessages([]);
-  }, [loading]);
+  }, [loading, pendingApproval, recording]);
 
   useEffect(() => {
     const t = localStorage.getItem("token");
@@ -488,8 +498,10 @@ export default function ChatPage() {
   useEffect(() => {
     if (!token || historyLoadedRef.current) return;
     historyLoadedRef.current = true;
+    const seq = turnSeqRef.current;
     getChatHistory(token, 50, sessionId)
       .then((hist) => {
+        if (seq !== turnSeqRef.current) return;
         const restored: Message[] = hist.map(toMessage);
         if (restored.length > 0) setMessages((prev) => [...restored, ...prev]);
       })
@@ -692,7 +704,7 @@ export default function ChatPage() {
     optimistic: (prev: Message[]) => Message[],
     autoSpeak = false,
   ) {
-    if (!token) return;
+    if (!token || historyLoading) return;
     turnSeqRef.current += 1;
     setEditing(null);
     const ac = new AbortController();
@@ -840,14 +852,19 @@ export default function ChatPage() {
   // Milestone BG — jump to the branch containing the clicked sibling; the
   // server descends to that branch's newest tip and returns the new path.
   async function handleBranch(targetId: number) {
-    if (!token || loading || pendingApproval) return;
+    if (!token || loading || historyLoading || pendingApproval || recording) return;
+    const request = ++historyRequestRef.current;
+    setHistoryLoading(true);
     try {
       const res = await switchBranch(targetId, token);
+      if (request !== historyRequestRef.current) return;
       turnSeqRef.current += 1;
       setEditing(null);
       setMessages(res.messages.map(toMessage));
     } catch {
-      toast("Couldn't switch branches", "error");
+      if (request === historyRequestRef.current) toast("Couldn't switch branches", "error");
+    } finally {
+      if (request === historyRequestRef.current) setHistoryLoading(false);
     }
   }
 
@@ -979,14 +996,14 @@ export default function ChatPage() {
   // Milestone AU — drain the type-ahead queue: whenever the turn (and any
   // pending approval) finishes, send the next queued message.
   useEffect(() => {
-    if (loading || pendingApproval || queuedMsgs.length === 0) return;
+    if (loading || historyLoading || pendingApproval || queuedMsgs.length === 0) return;
     const next = queuedMsgs[0];
     setQueuedMsgs((q) => q.slice(1));
     // A queued built-in (Milestone AW) runs locally instead of being sent.
     if (runBuiltin(next)) return;
     sendUserMessage(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, pendingApproval, queuedMsgs]);
+  }, [loading, historyLoading, pendingApproval, queuedMsgs]);
 
   // Milestone AW — slash-command menu, derived from the input. Esc dismisses
   // it (slashDismissed resets on the next keystroke); the skills list loads
@@ -1106,7 +1123,7 @@ export default function ChatPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
-    if (!token) return;
+    if (!token || historyLoading) return;
     // Busy → queue instead of dropping the keystroke (Milestone AU). Built-ins
     // queue too — the drain runs them once the turn finishes.
     if (loading || pendingApproval) {
@@ -1354,7 +1371,7 @@ export default function ChatPage() {
     : voiceState === "processing" ? "thinking"
     : (recording || voiceState === "awake") ? "listening"
     : "idle";
-  const currentChatStatus = pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool.name}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
+  const currentChatStatus = historyLoading ? "Loading conversation" : pendingApproval ? "Awaiting approval" : activeTool ? `Using ${activeTool.name}` : loading ? "Thinking" : turnStopped ? "Stopped" : "Idle";
   const localVoice = setupStatus?.voice.local;
   const voicePipeline = localVoice && localVoice.state !== "off"
     ? { value: localVoice.state, detail: localVoice.detail, active: localVoice.state !== "error" }
@@ -1453,11 +1470,11 @@ export default function ChatPage() {
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-              loading || pendingApproval ? "animate-pulse bg-amber-400" : connected ? "bg-emerald-400" : "bg-zinc-600"
+              loading || historyLoading || pendingApproval ? "animate-pulse bg-amber-400" : connected ? "bg-emerald-400" : "bg-zinc-600"
             }`}
             aria-hidden="true"
           />
-          <p className="truncate font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-600">{currentChatStatus}</p>
+          <p role="status" className="truncate font-hudmono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{currentChatStatus}</p>
         </div>
         <WorkspacePanels
           token={token}
@@ -1642,7 +1659,7 @@ export default function ChatPage() {
             if (msg.role === "jarvis" && !msg.text && !msg.imageUrl) return null;
             const nav = siblingNav(msg.siblings, msg.id);
             const isEditing = editing?.index === i;
-            const busy = loading || !!pendingApproval;
+            const busy = loading || historyLoading || !!pendingApproval;
             return (
             <div key={i} className={`msg-in flex items-end gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
               {/* Milestone BG — edit-and-resend, only once the message has a
@@ -1897,7 +1914,7 @@ export default function ChatPage() {
                 aria-label="Message Jarvis"
                 className="max-h-36 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-5 text-zinc-100 outline-none placeholder:text-zinc-600"
               />
-              <button type="button" onClick={handleMicClick} disabled={loading || !!pendingApproval} title={recording ? "Stop recording" : "Push to talk"} aria-label={recording ? "Stop recording" : "Push to talk"} className={`rounded-full p-2 transition-colors disabled:opacity-40 ${recording ? "bg-red-500/20 text-red-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
+              <button type="button" onClick={handleMicClick} disabled={loading || historyLoading || !!pendingApproval} title={recording ? "Stop recording" : "Push to talk"} aria-label={recording ? "Stop recording" : "Push to talk"} className={`rounded-full p-2 transition-colors disabled:opacity-40 ${recording ? "bg-red-500/20 text-red-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
                 <MicIcon />
               </button>
               <button type="button" onClick={handleToggleAlwaysListening} title={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"} aria-label={alwaysListening ? "Stop always-listening mode" : "Start always-listening mode"} className={`rounded-full p-2 transition-colors ${alwaysListening ? "bg-amber-500/15 text-amber-300" : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"}`}>
@@ -1906,7 +1923,7 @@ export default function ChatPage() {
               <button
                 type={loading && abortRef.current ? "button" : "submit"}
                 onClick={loading && abortRef.current ? handleStop : undefined}
-                disabled={!(loading && abortRef.current) && !input.trim() && !attachedImage}
+                disabled={historyLoading || (!(loading && abortRef.current) && !input.trim() && !attachedImage)}
                 title={loading && abortRef.current ? "Stop the reply (Esc)" : loading || pendingApproval ? "Queue message" : "Send"}
                 aria-label={loading && abortRef.current ? "Stop the reply" : loading || pendingApproval ? "Queue message" : "Send"}
                 className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-cyan-300 to-cyan-500 text-[#04121a] shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_2px_10px_rgba(34,211,238,0.35)] transition-all hover:brightness-110 disabled:bg-none disabled:bg-zinc-800 disabled:text-zinc-600 disabled:shadow-none"
@@ -1923,7 +1940,7 @@ export default function ChatPage() {
         open={showHelp}
         onClose={() => setShowHelp(false)}
         setupStatus={setupStatus}
-        busy={loading || !!pendingApproval}
+        busy={loading || historyLoading || !!pendingApproval}
         onTry={(ex) => sendUserMessage(ex)}
       />
       </main>

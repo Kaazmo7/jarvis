@@ -12,10 +12,10 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import google_api
-from .actions import install_actions
+from .actions import CalendarDraft, MailDraft, install_actions
 from .oauth import (
     Authorization, ClientConfig, ConnectorError, ExpiredGrant, REVOKE_URL, SCOPES,
     WorkspaceVault, credential_text, token_request,
@@ -197,6 +197,38 @@ CHAT_TOOLS = {
             "An empty query returns the next upcoming events."
         ),
         "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    }),
+}
+
+# Drafting tools only stage a write; the user confirms it in the review dialog.
+DRAFT_TOOLS = {
+    "draft_email": ("mail", MailDraft, {
+        "description": (
+            "Prepare an email for the user to review and send. This does NOT send it: the user sees the exact "
+            "draft and must confirm. To reply, pass reply_to_id from search_gmail and keep the original sender "
+            "as 'to' and the subject as 'Re: <original subject>'."
+        ),
+        "parameters": {"type": "object", "properties": {
+            "to": {"type": "string", "description": "One recipient email address."},
+            "subject": {"type": "string"},
+            "body": {"type": "string", "description": "Plain-text message body."},
+            "reply_to_id": {"type": "string", "description": "Optional Gmail message id being replied to."},
+        }, "required": ["to", "subject", "body"]},
+    }),
+    "draft_calendar_event": ("calendar", CalendarDraft, {
+        "description": (
+            "Prepare a new event on the user's primary Google Calendar for the user to review and save. This does "
+            "NOT create it until the user confirms. Timed events use ISO 8601 with a UTC offset, for example "
+            "2026-11-21T15:00:00-05:00. All-day events use YYYY-MM-DD with an exclusive end date."
+        ),
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string"},
+            "start": {"type": "string"},
+            "end": {"type": "string"},
+            "all_day": {"type": "boolean"},
+            "location": {"type": "string"},
+            "description": {"type": "string"},
+        }, "required": ["title", "start", "end"]},
     }),
 }
 
@@ -463,22 +495,45 @@ def create_router(home: Path, is_enabled: Callable[[], bool], *, config: ClientC
             return {}
 
         def runner(source: str, label: str):
-            async def run(arguments: dict) -> tuple[str, str]:
+            async def run(arguments: dict) -> tuple[str, str, None]:
                 query = arguments.get("query") if isinstance(arguments.get("query"), str) else ""
                 find = MENTION_SOURCES[source][0]
                 entries = await connector.data(lambda client, token: find(client, token, query.strip()[:120]))
-                items = [{"title": entry["title"], "content": entry["content"][:TOOL_BODY_LIMIT]} for entry in entries]
+                items = [
+                    {"id": entry["id"], "title": entry["title"], "content": entry["content"][:TOOL_BODY_LIMIT]}
+                    for entry in entries
+                ]
                 noun = "email" if source == "gmail" else "event"
-                return json.dumps(items, ensure_ascii=False), f"{label} ({len(items)} {noun}{'' if len(items) == 1 else 's'})"
+                return json.dumps(items, ensure_ascii=False), f"{label} ({len(items)} {noun}{'' if len(items) == 1 else 's'})", None
             return run
 
-        return {
+        def drafter(kind: str, model):
+            async def run(arguments: dict) -> tuple[str, None, dict | None]:
+                try:
+                    draft = model(**arguments) if kind == "mail" else model(operation="create", **arguments)
+                except (TypeError, ValidationError) as error:
+                    return json.dumps({"error": f"Invalid draft: {error}"}), None, None
+                response = await previews[kind](draft)
+                # The confirmation token goes to the local UI only, never back to the model.
+                proposal = {"plugin": "google-workspace", **response}
+                note = (
+                    "Draft prepared and shown to the user for review. It has NOT been sent or saved; "
+                    "the user must confirm it in the review dialog."
+                )
+                return json.dumps({"status": "awaiting_user_review", "preview": response["preview"], "note": note},
+                                  ensure_ascii=False), None, proposal
+            return run
+
+        tools = {
             name: ({"type": "function", "function": {"name": name, **schema}}, runner(source, label))
             for name, (source, label, schema) in CHAT_TOOLS.items()
         }
+        for name, (kind, model, schema) in DRAFT_TOOLS.items():
+            tools[name] = ({"type": "function", "function": {"name": name, **schema}}, drafter(kind, model))
+        return tools
 
     # lite.server resolves chat attachments and model tools through these hooks.
     router.context_sources = {source: approved for source in MENTION_SOURCES}
     router.chat_tools = chat_tools
-    install_actions(router, connector)
+    previews = install_actions(router, connector)
     return router

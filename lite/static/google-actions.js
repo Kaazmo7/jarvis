@@ -179,6 +179,34 @@ export function installGoogleActions({ call, onWrite, onError }) {
     }
   }
 
+  // A draft Jarvis prepared in chat: load it into the editor (so Back can edit
+  // it) and open the same review screen; nothing is sent until Confirm.
+  function review(response, onDone) {
+    if (dialog.open || writing) return false;
+    const { action, preview } = response;
+    if (action === "send_mail") {
+      reply = preview.reply_to_id ? { id: preview.reply_to_id } : null;
+      to.value = preview.to;
+      subject.value = preview.subject;
+      to.readOnly = subject.readOnly = Boolean(reply);
+      body.value = preview.body;
+    } else {
+      event = null;
+      eventForm.reset();
+      title.value = preview.title;
+      allDay.checked = preview.all_day;
+      allDay.disabled = false;
+      setTimeFields();
+      start.value = preview.all_day ? preview.start : localTimestamp(preview.start);
+      end.value = preview.all_day ? preview.end : localTimestamp(preview.end);
+      locationInput.value = preview.location;
+      description.value = preview.description;
+    }
+    showReview(response, action === "send_mail" ? "mail" : "event");
+    approval.onDone = onDone;
+    return true;
+  }
+
   replyButton.addEventListener("click", () => {
     if (selectedMail?.reply_to) showMail(selectedMail);
   });
@@ -216,7 +244,7 @@ export function installGoogleActions({ call, onWrite, onError }) {
   });
   confirm.addEventListener("click", async () => {
     if (!approval || pending) return;
-    const { token, previous, action } = approval;
+    const { token, previous, action, onDone } = approval;
     approval = null;
     writing = pending = true;
     feedback.textContent = "Applying to Google…";
@@ -225,6 +253,7 @@ export function installGoogleActions({ call, onWrite, onError }) {
       await call("/actions/confirm", "POST", { token });
       dialog.close();
       onWrite(action);
+      onDone?.(action);
     } catch (error) {
       showEditor(previous);
       feedback.textContent = error.message;
@@ -248,5 +277,5 @@ export function installGoogleActions({ call, onWrite, onError }) {
     get("review-fields").replaceChildren();
   });
 
-  return { openMessage, openEvent, compose: () => showMail() };
+  return { openMessage, openEvent, compose: () => showMail(), review };
 }

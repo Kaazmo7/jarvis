@@ -184,6 +184,7 @@ export function installGoogleWorkspace({ request }) {
 
   return {
     heading,
+    review: actions.review,
     show(plugin) {
       generation += 1;
       heading.textContent = plugin.name;

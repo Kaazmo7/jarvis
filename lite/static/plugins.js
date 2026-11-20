@@ -250,5 +250,8 @@ export function installPlugins({ request, insertIntoChat, previewNote }) {
     return result.plugins;
   }
 
-  return { show, available };
+  // Open a write that Jarvis drafted in chat in its plugin's own review dialog.
+  const review = (proposal, onDone) => connectors.get(proposal.plugin)?.review?.(proposal, onDone) ?? false;
+
+  return { show, available, review };
 }

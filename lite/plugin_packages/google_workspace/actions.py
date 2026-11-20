@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from . import google_api
 from .oauth import ConnectorError
 
-PREVIEW_LIFETIME = 180
+PREVIEW_LIFETIME = 600
 MAX_PENDING = 64
 _DATE = r"\d{4}-\d{2}-\d{2}"
 _TIMESTAMP = _DATE + r"T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})"
@@ -99,8 +99,56 @@ def calendar_times(start: str, end: str, all_day: bool) -> tuple[str, str]:
     return start_value.isoformat(), end_value.isoformat()
 
 
-def install_actions(router: APIRouter, connector) -> None:
+def install_actions(router: APIRouter, connector) -> dict:
+    """Install the review/confirm routes; returns the preview builders for chat drafting."""
     confirmations = Confirmations()
+
+    async def mail_preview(draft: MailDraft) -> dict:
+        if not draft.body.strip() or any(ord(char) < 32 or ord(char) == 127 for char in draft.subject + draft.to):
+            raise ConnectorError(422, "Enter a message body and a valid recipient and subject.")
+        recipient = google_api.plain_address(draft.to)
+        subject = draft.subject.strip()
+        connection = await connector.connection_key()
+        sender = await connector.data(google_api.sender_address, expected_connection=connection)
+        reply = None
+        if draft.reply_to_id:
+            reply = await connector.data(partial(
+                google_api.reply_headers, message_id=draft.reply_to_id, recipient=recipient, subject=subject,
+            ), expected_connection=connection)
+        payload = google_api.mail_payload(sender, recipient, subject, draft.body, reply)
+        preview = {"from": sender, "to": recipient, "subject": subject, "body": draft.body, "reply_to_id": draft.reply_to_id}
+        return confirmations.issue(connection, "send_mail", preview, partial(google_api.send_mail, payload=payload))
+
+    async def calendar_preview(draft: CalendarDraft) -> dict:
+        creating = draft.operation == "create"
+        if creating and (draft.event_id is not None or draft.etag is not None):
+            raise ConnectorError(422, "A new event cannot reference an existing event.")
+        if not creating and not (draft.event_id and draft.etag):
+            raise ConnectorError(422, "Choose an existing event to edit.")
+        title = draft.title.strip()
+        if not title:
+            raise ConnectorError(422, "Enter an event title.")
+        start, end = calendar_times(draft.start, draft.end, draft.all_day)
+        connection = await connector.connection_key()
+        current = None
+        if not creating:
+            current = await connector.data(partial(
+                google_api.check_event_edit, event_id=draft.event_id, etag=draft.etag, all_day=draft.all_day,
+            ), expected_connection=connection)
+        location = draft.location.strip()
+        preview = {
+            "operation": draft.operation, "event_id": draft.event_id, "etag": draft.etag,
+            "title": title, "start": start, "end": end, "all_day": draft.all_day,
+            "location": location, "description": draft.description, "send_updates": "none",
+        }
+        payload = google_api.calendar_payload(title, start, end, draft.all_day, location, draft.description, creating=creating)
+        if current is not None:
+            payload = google_api.changed_event_fields(payload, current)
+            preview["changed_fields"] = list(payload)
+        return confirmations.issue(
+            connection, "create_event" if creating else "edit_event", preview,
+            partial(google_api.save_event, payload=payload, event_id=draft.event_id, etag=draft.etag),
+        )
 
     @router.get("/inbox/{message_id}")
     async def inbox_message(message_id: Annotated[str, Path(pattern=f"^{google_api.GMAIL_ID}$")]):
@@ -114,20 +162,7 @@ def install_actions(router: APIRouter, connector) -> None:
     async def preview_mail(draft: MailDraft, request: Request):
         require_same_origin(request)
         try:
-            if not draft.body.strip() or any(ord(char) < 32 or ord(char) == 127 for char in draft.subject + draft.to):
-                raise ConnectorError(422, "Enter a message body and a valid recipient and subject.")
-            recipient = google_api.plain_address(draft.to)
-            subject = draft.subject.strip()
-            connection = await connector.connection_key()
-            sender = await connector.data(google_api.sender_address, expected_connection=connection)
-            reply = None
-            if draft.reply_to_id:
-                reply = await connector.data(partial(
-                    google_api.reply_headers, message_id=draft.reply_to_id, recipient=recipient, subject=subject,
-                ), expected_connection=connection)
-            payload = google_api.mail_payload(sender, recipient, subject, draft.body, reply)
-            preview = {"from": sender, "to": recipient, "subject": subject, "body": draft.body, "reply_to_id": draft.reply_to_id}
-            return confirmations.issue(connection, "send_mail", preview, partial(google_api.send_mail, payload=payload))
+            return await mail_preview(draft)
         except ConnectorError as error:
             raise HTTPException(error.status, str(error)) from None
 
@@ -135,35 +170,7 @@ def install_actions(router: APIRouter, connector) -> None:
     async def preview_calendar(draft: CalendarDraft, request: Request):
         require_same_origin(request)
         try:
-            creating = draft.operation == "create"
-            if creating and (draft.event_id is not None or draft.etag is not None):
-                raise ConnectorError(422, "A new event cannot reference an existing event.")
-            if not creating and not (draft.event_id and draft.etag):
-                raise ConnectorError(422, "Choose an existing event to edit.")
-            title = draft.title.strip()
-            if not title:
-                raise ConnectorError(422, "Enter an event title.")
-            start, end = calendar_times(draft.start, draft.end, draft.all_day)
-            connection = await connector.connection_key()
-            current = None
-            if not creating:
-                current = await connector.data(partial(
-                    google_api.check_event_edit, event_id=draft.event_id, etag=draft.etag, all_day=draft.all_day,
-                ), expected_connection=connection)
-            location = draft.location.strip()
-            preview = {
-                "operation": draft.operation, "event_id": draft.event_id, "etag": draft.etag,
-                "title": title, "start": start, "end": end, "all_day": draft.all_day,
-                "location": location, "description": draft.description, "send_updates": "none",
-            }
-            payload = google_api.calendar_payload(title, start, end, draft.all_day, location, draft.description, creating=creating)
-            if current is not None:
-                payload = google_api.changed_event_fields(payload, current)
-                preview["changed_fields"] = list(payload)
-            return confirmations.issue(
-                connection, "create_event" if creating else "edit_event", preview,
-                partial(google_api.save_event, payload=payload, event_id=draft.event_id, etag=draft.etag),
-            )
+            return await calendar_preview(draft)
         except ConnectorError as error:
             raise HTTPException(error.status, str(error)) from None
 
@@ -176,3 +183,5 @@ def install_actions(router: APIRouter, connector) -> None:
         except ConnectorError as error:
             raise HTTPException(error.status, str(error)) from None
         return {"action": pending.action, "result": result}
+
+    return {"mail": mail_preview, "calendar": calendar_preview}

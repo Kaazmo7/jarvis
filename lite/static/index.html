@@ -82,7 +82,12 @@
             <p class="activity" id="activity" role="status" hidden></p>
             <form class="composer" id="composer">
               <label class="visually-hidden" for="message">Message Jarvis</label>
-              <textarea id="message" name="message" rows="2" maxlength="12000" placeholder="Ask Jarvis anything"></textarea>
+              <textarea id="message" name="message" rows="2" maxlength="12000" placeholder="Ask Jarvis anything" aria-controls="mention-picker"></textarea>
+              <div class="mention-picker" id="mention-picker" aria-label="Chat mentions" hidden></div>
+              <div class="mention-attachment" id="mention-attachment" hidden>
+                <span>Note attached</span><strong id="mention-attachment-title"></strong>
+                <button type="button" id="mention-remove" aria-label="Remove attached note">×</button>
+              </div>
               <div class="compose-controls">
                 <div class="compose-secondary">
                   <button class="mic-button icon-button" id="mic" type="button" title="Start push-to-talk" aria-label="Start push-to-talk" aria-pressed="false" hidden>
@@ -133,6 +138,36 @@
                   </div>
                 </fieldset>
               </form>
+            </div>
+          </section>
+          <section class="plugin-workspace" id="google-workspace" aria-labelledby="google-heading" hidden>
+            <header class="plugin-workspace-header">
+              <h2 id="google-heading" tabindex="-1">Google Workspace</h2>
+              <span class="plugin-state" id="google-status" role="status"></span>
+            </header>
+            <form class="google-setup" id="google-setup" hidden>
+              <p>Create a Google Desktop OAuth client in a dedicated Google Cloud project, then download its JSON file.</p>
+              <label for="google-client-file">Google Desktop OAuth JSON</label>
+              <input type="file" id="google-client-file" accept="application/json,.json">
+              <button class="plugin-button" type="submit" id="google-save-client" disabled>Save client configuration</button>
+            </form>
+            <div class="plugin-card-actions google-actions">
+              <button class="plugin-button plugin-primary" type="button" id="google-connect" hidden>Connect Google Workspace</button>
+              <button class="plugin-button" type="button" id="google-disconnect" hidden>Disconnect</button>
+              <button class="plugin-button" type="button" id="google-change-client" aria-controls="google-setup" aria-expanded="false" hidden>Change client configuration</button>
+            </div>
+            <p class="google-feedback" id="google-feedback" role="status"></p>
+            <div class="google-data" id="google-data" hidden>
+              <section class="plugin-entries" aria-labelledby="google-calendar-heading">
+                <h3 id="google-calendar-heading">Calendar</h3>
+                <button class="plugin-button" type="button" id="google-calendar">Read upcoming events</button>
+                <ul id="google-events" aria-labelledby="google-calendar-heading"></ul>
+              </section>
+              <section class="plugin-entries" aria-labelledby="google-inbox-heading">
+                <h3 id="google-inbox-heading">Gmail</h3>
+                <button class="plugin-button" type="button" id="google-inbox">Read recent inbox headers</button>
+                <ul id="google-messages" aria-labelledby="google-inbox-heading"></ul>
+              </section>
             </div>
           </section>
         </div>
@@ -196,5 +231,23 @@
       </section>
     </main>
   </div>
+  <dialog class="mention-dialog" id="mention-dialog" aria-labelledby="mention-dialog-title">
+    <h2 id="mention-dialog-title">Find in Notes</h2>
+    <form id="mention-search">
+      <label for="mention-query">Search titles</label>
+      <input type="search" id="mention-query" maxlength="120" autocomplete="off">
+    </form>
+    <p id="mention-status" role="status"></p>
+    <ul id="mention-results" aria-label="Matching entries"></ul>
+    <section id="mention-preview" aria-labelledby="mention-preview-title" hidden>
+      <h3 id="mention-preview-title" tabindex="-1"></h3>
+      <pre id="mention-preview-content"></pre>
+      <p>This exact note will be sent to NVIDIA when you send your message.</p>
+    </section>
+    <div class="plugin-editor-actions">
+      <button type="button" class="plugin-button" id="mention-cancel">Cancel</button>
+      <button type="button" class="plugin-button plugin-primary" id="mention-confirm" disabled>Attach note</button>
+    </div>
+  </dialog>
 </body>
 </html>

@@ -197,7 +197,7 @@ class LiteTests(unittest.TestCase):
     def test_plugin_endpoints_are_opt_in_and_persist_local_entries(self):
         with self.client() as client:
             catalog = client.get("/api/plugins").json()["plugins"]
-            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates"})
+            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace"})
             self.assertTrue(all(not plugin["enabled"] for plugin in catalog))
             self.assertEqual(client.get("/api/plugins/notes/entries").status_code, 409)
             self.assertEqual(client.put("/api/plugins/missing", json={"enabled": True}).status_code, 404)

@@ -1,4 +1,4 @@
-const entryNames = { notes: "note", templates: "template" };
+import { installGoogleWorkspace } from "./google-workspace.js";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -20,7 +20,7 @@ const jsonOptions = (method, body) => ({
   body: JSON.stringify(body),
 });
 
-export function installPlugins({ request, insertIntoChat }) {
+export function installPlugins({ request, insertIntoChat, previewNote }) {
   const get = (id) => document.getElementById(id);
   const catalog = get("plugin-catalog");
   const workspace = get("plugin-workspace");
@@ -34,6 +34,7 @@ export function installPlugins({ request, insertIntoChat }) {
   const insert = get("plugin-insert");
   const remove = get("plugin-delete");
   const list = get("plugin-entry-list");
+  const connectors = new Map([["google-workspace", installGoogleWorkspace({ request })]]);
   let plugins = [];
   let active = null;
   let entries = [];
@@ -51,7 +52,7 @@ export function installPlugins({ request, insertIntoChat }) {
     fields.disabled = busy;
     add.disabled = busy;
     save.disabled = !title.value.trim() || !content.value.trim();
-    insert.disabled = !content.value.trim();
+    insert.disabled = !content.value.trim() || Boolean(active?.mention && (!selected || isDraftDirty()));
     remove.hidden = !selected;
   }
 
@@ -63,20 +64,25 @@ export function installPlugins({ request, insertIntoChat }) {
     updateEditor();
   }
 
+  function isDraftDirty() {
+    return title.value !== (selected?.title ?? "") || content.value !== (selected?.content ?? "");
+  }
+
   function canLeaveDraft() {
-    if (!active) return true;
-    const dirty = title.value !== (selected?.title ?? "") || content.value !== (selected?.content ?? "");
-    return !dirty || window.confirm("Discard unsaved changes?");
+    return active?.kind !== "entries" || !isDraftDirty() || window.confirm("Discard unsaved changes?");
   }
 
   function renderWorkspace() {
-    workspace.hidden = !active;
-    if (!active) return;
-    const name = entryNames[active.id];
+    workspace.hidden = active?.kind !== "entries";
+    for (const [id, connector] of connectors) {
+      if (id !== active?.id) connector.hide();
+    }
+    if (workspace.hidden) return;
+    const name = active.entry_label;
     get("plugin-workspace-heading").textContent = active.name;
-    get("plugin-entries-heading").textContent = "Saved " + (active.id === "notes" ? "notes" : "templates");
+    get("plugin-entries-heading").textContent = "Saved " + active.entries_label;
     get("plugin-entries-empty").hidden = entries.length > 0;
-    get("plugin-content-label").textContent = active.id === "notes" ? "Note" : "Prompt";
+    get("plugin-content-label").textContent = active.content_label;
     add.textContent = "New " + name;
     save.textContent = "Save " + name;
     list.replaceChildren(...entries.map((entry) => {
@@ -106,12 +112,13 @@ export function installPlugins({ request, insertIntoChat }) {
       state.dataset.enabled = String(plugin.enabled);
       heading.append(name, state);
       const actions = element("div", "", "plugin-card-actions");
-      if (plugin.enabled) {
+      const control = plugin.kind === "entries" ? title : connectors.get(plugin.id)?.heading;
+      if (plugin.enabled && control) {
         const open = button("Open", () => {
           if (active?.id === plugin.id) {
-            title.focus();
+            control.focus();
           } else if (canLeaveDraft()) {
-            void perform(() => openPlugin(plugin), title);
+            void perform(() => openPlugin(plugin), control);
           }
         }, true);
         open.setAttribute("aria-label", "Open " + plugin.name);
@@ -121,7 +128,7 @@ export function installPlugins({ request, insertIntoChat }) {
       const toggleLabel = plugin.enabled ? "Disable" : "Enable";
       const toggle = button(toggleLabel, () => {
         if ((!plugin.enabled || active?.id === plugin.id) && !canLeaveDraft()) return;
-        void perform(() => setEnabled(plugin), plugin.enabled ? null : title);
+        void perform(() => setEnabled(plugin), plugin.enabled ? null : control);
       }, !plugin.enabled);
       toggle.setAttribute("aria-label", toggleLabel + " " + plugin.name);
       toggle.disabled = busy;
@@ -154,6 +161,13 @@ export function installPlugins({ request, insertIntoChat }) {
   const entriesUrl = (plugin) => "/api/plugins/" + encodeURIComponent(plugin.id) + "/entries";
 
   async function openPlugin(plugin) {
+    if (plugin.kind !== "entries") {
+      const connector = connectors.get(plugin.id);
+      if (!connector) return;
+      await connector.show(plugin);
+      active = plugin;
+      return;
+    }
     const data = await request(entriesUrl(plugin));
     active = plugin;
     entries = data.entries;
@@ -200,13 +214,13 @@ export function installPlugins({ request, insertIntoChat }) {
   });
 
   insert.addEventListener("click", () => {
-    if (busy || !content.value.trim()) return;
-    const error = insertIntoChat(content.value.trim());
+    if (busy || insert.disabled) return;
+    const error = active.mention ? previewNote(active, selected) : insertIntoChat(content.value.trim());
     if (error) notice(error, true);
   });
 
   remove.addEventListener("click", () => {
-    if (!active || !selected || busy || !window.confirm("Delete this " + entryNames[active.id] + "?")) return;
+    if (!active || !selected || busy || !window.confirm("Delete this " + active.entry_label + "?")) return;
     void perform(async () => {
       await request(entriesUrl(active) + "/" + encodeURIComponent(selected.id), { method: "DELETE" });
       entries = entries.filter((item) => item.id !== selected.id);
@@ -230,5 +244,11 @@ export function installPlugins({ request, insertIntoChat }) {
     if (!loaded) catalog.replaceChildren(button("Try again", () => void show()));
   }
 
-  return { show };
+  async function available() {
+    if (loaded) return plugins;
+    const result = await request("/api/plugins");
+    return result.plugins;
+  }
+
+  return { show, available };
 }

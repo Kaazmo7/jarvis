@@ -1,15 +1,62 @@
-"""Built-in, opt-in tools that store their entries on this device."""
+"""Bundled plugin catalog and opt-in local storage."""
+import hashlib
+import json
+import re
 import sqlite3
 from contextlib import closing
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 
-PLUGINS = {
-    "notes": ("Notes", "Save and organize snippets to use when you need them."),
-    "templates": ("Prompt Templates", "Keep reusable prompts ready to add to a chat draft."),
-}
+PLUGIN_PACKAGES = Path(__file__).with_name("plugin_packages")
+NOTE_SEARCH_LIMIT = 5
+
+
+@dataclass(frozen=True)
+class PluginDefinition:
+    id: str
+    name: str
+    description: str
+    kind: str
+    entry_label: str | None = None
+    entries_label: str | None = None
+    content_label: str | None = None
+    mention: str | None = None
+
+
+def load_catalog(root: Path = PLUGIN_PACKAGES) -> dict[str, PluginDefinition]:
+    """Read manifests from the application bundle, without executing plugin code."""
+    if not root.is_dir():
+        raise RuntimeError(f"Bundled plugin folder is missing: {root}")
+    catalog: dict[str, PluginDefinition] = {}
+    for path in sorted(root.glob("*/manifest.json")):
+        if path.is_symlink() or path.parent.is_symlink():
+            continue
+        try:
+            definition = PluginDefinition(**json.loads(path.read_text(encoding="utf-8")))
+            fields = (definition.id, definition.name, definition.description, definition.kind)
+            if any(not isinstance(value, str) or not value.strip() for value in fields):
+                raise ValueError("Plugin id, name, description and kind are required.")
+            if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", definition.id):
+                raise ValueError("Plugin id must be a lowercase slug.")
+            if path.parent.name not in {definition.id, definition.id.replace("-", "_")}:
+                raise ValueError("The plugin folder must match its id.")
+            if definition.kind not in {"entries", "connector"}:
+                raise ValueError("Unknown plugin kind.")
+            labels = (definition.entry_label, definition.entries_label, definition.content_label)
+            if definition.kind == "entries" and not all(labels):
+                raise ValueError("An entries plugin needs all entry labels.")
+            if any(value is not None and (not isinstance(value, str) or not value.strip())
+                   for value in (*labels, definition.mention)):
+                raise ValueError("Entry labels and mentions must be nonempty text.")
+            if definition.id in catalog:
+                raise ValueError("Duplicate plugin id.")
+        except (OSError, TypeError, ValueError) as error:
+            raise RuntimeError(f"Invalid bundled plugin manifest: {path}") from error
+        catalog[definition.id] = definition
+    return catalog
 
 
 class UnknownPlugin(Exception):
@@ -24,9 +71,23 @@ class EntryMissing(Exception):
     pass
 
 
+class NoteChanged(Exception):
+    pass
+
+
+def _entry_view(plugin_id: str, row: sqlite3.Row) -> dict:
+    entry = dict(row)
+    if plugin_id == "notes":
+        # Bind a user's approval to the exact note fields they could preview.
+        snapshot = json.dumps([entry["id"], entry["title"], entry["content"]], ensure_ascii=False)
+        entry["version"] = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+    return entry
+
+
 class PluginStore:
     def __init__(self, path: Path):
         self.path = path
+        self.catalog = load_catalog()
 
     def connect(self):
         db = sqlite3.connect(self.path)
@@ -53,21 +114,20 @@ class PluginStore:
                 CREATE INDEX IF NOT EXISTS plugin_entries_recent ON plugin_entries (plugin_id, updated_at DESC);
             """)
 
-    @staticmethod
-    def _definition(plugin_id):
-        if plugin_id not in PLUGINS:
+    def _definition(self, plugin_id: str) -> PluginDefinition:
+        if plugin_id not in self.catalog:
             raise UnknownPlugin
-        return PLUGINS[plugin_id]
+        return self.catalog[plugin_id]
 
     @staticmethod
-    def _descriptor(plugin_id, definition, enabled):
-        name, description = definition
-        return {"id": plugin_id, "name": name, "description": description, "enabled": enabled}
+    def _descriptor(definition: PluginDefinition, enabled: bool) -> dict:
+        return {**asdict(definition), "enabled": enabled}
 
     def list_plugins(self):
         with closing(self.connect()) as db:
             enabled = {row["id"] for row in db.execute("SELECT id FROM plugin_state WHERE enabled = 1")}
-        return [self._descriptor(plugin_id, definition, plugin_id in enabled) for plugin_id, definition in PLUGINS.items()]
+        definitions = sorted(self.catalog.values(), key=lambda definition: definition.kind != "entries")
+        return [self._descriptor(definition, definition.id in enabled) for definition in definitions]
 
     def set_enabled(self, plugin_id, enabled):
         definition = self._definition(plugin_id)
@@ -76,24 +136,60 @@ class PluginStore:
                 "INSERT INTO plugin_state VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled",
                 (plugin_id, int(enabled)),
             )
-        return self._descriptor(plugin_id, definition, enabled)
+        return self._descriptor(definition, enabled)
 
-    def _require_enabled(self, db, plugin_id):
-        self._definition(plugin_id)
+    @staticmethod
+    def _is_enabled(db: sqlite3.Connection, plugin_id: str) -> bool:
         row = db.execute("SELECT enabled FROM plugin_state WHERE id = ?", (plugin_id,)).fetchone()
-        if row is None or not row["enabled"]:
+        return row is not None and bool(row["enabled"])
+
+    def is_enabled(self, plugin_id: str) -> bool:
+        self._definition(plugin_id)
+        with closing(self.connect()) as db:
+            return self._is_enabled(db, plugin_id)
+
+    def _require_entries(self, db: sqlite3.Connection, plugin_id: str) -> None:
+        if self._definition(plugin_id).kind != "entries":
+            raise UnknownPlugin
+        if not self._is_enabled(db, plugin_id):
             raise PluginDisabled
 
     def list_entries(self, plugin_id):
         with closing(self.connect()) as db:
             db.execute("BEGIN")
-            self._require_enabled(db, plugin_id)
+            self._require_entries(db, plugin_id)
             entries = db.execute(
                 "SELECT id, title, content, created_at, updated_at FROM plugin_entries WHERE plugin_id = ? "
                 "ORDER BY updated_at DESC, id",
                 (plugin_id,),
             )
-            return [dict(row) for row in entries]
+            return [_entry_view(plugin_id, row) for row in entries]
+
+    def search_notes(self, query: str) -> list[dict]:
+        normalized = query.strip().casefold()
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            self._require_entries(db, "notes")
+            db.create_function("casefold", 1, str.casefold, deterministic=True)
+            rows = db.execute(
+                """SELECT id, title, content, created_at, updated_at
+                   FROM plugin_entries
+                   WHERE plugin_id = 'notes' AND instr(casefold(title), ?) > 0
+                   ORDER BY (casefold(title) = ?) DESC, (instr(casefold(title), ?) = 1) DESC,
+                            updated_at DESC, id
+                   LIMIT ?""",
+                (normalized, normalized, normalized, NOTE_SEARCH_LIMIT),
+            )
+            return [_entry_view("notes", row) for row in rows]
+
+    def approved_note(self, entry_id: str, version: str) -> dict:
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            self._require_entries(db, "notes")
+            entry = self._entry(db, "notes", entry_id)
+            if entry["version"] != version:
+                raise NoteChanged
+            return entry
 
     @staticmethod
     def _entry(db, plugin_id, entry_id):
@@ -103,14 +199,14 @@ class PluginStore:
         ).fetchone()
         if row is None:
             raise EntryMissing
-        return dict(row)
+        return _entry_view(plugin_id, row)
 
     def create_entry(self, plugin_id, title, content):
         entry_id = str(uuid4())
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self._require_enabled(db, plugin_id)
+            self._require_entries(db, plugin_id)
             db.execute("INSERT INTO plugin_entries VALUES (?, ?, ?, ?, ?, ?)", (entry_id, plugin_id, title, content, now, now))
             return self._entry(db, plugin_id, entry_id)
 
@@ -118,7 +214,7 @@ class PluginStore:
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self._require_enabled(db, plugin_id)
+            self._require_entries(db, plugin_id)
             db.execute(
                 "UPDATE plugin_entries SET title = ?, content = ?, updated_at = ? WHERE plugin_id = ? AND id = ?",
                 (title, content, now, plugin_id, entry_id),
@@ -128,7 +224,7 @@ class PluginStore:
     def delete_entry(self, plugin_id, entry_id):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self._require_enabled(db, plugin_id)
+            self._require_entries(db, plugin_id)
             deleted = db.execute("DELETE FROM plugin_entries WHERE plugin_id = ? AND id = ?", (plugin_id, entry_id))
             if not deleted.rowcount:
                 raise EntryMissing

@@ -50,10 +50,54 @@ store. To replace a saved key, enter a new one in the same field.
 Use the sidebar button next to the chat title to collapse or reopen the
 sidebar. Desktop Lite remembers your choice.
 
-Open **Plugins** to enable **Notes** or **Prompt Templates**. Both start off.
-After enabling a plugin, open it to save and edit entries. **Use in chat**
-adds that entry to the current draft so you can review it before sending.
-Disabling a plugin keeps its saved entries on this device.
+Open **Plugins** to enable **Notes**, **Prompt Templates**, or **Google Workspace**.
+Plugins start off. Notes and templates are stored on your device and kept
+when you disable the plugin.
+
+### Look up a note in chat
+
+Enable **Notes** and save a note. In the composer, type `@` and choose **Notes**.
+Search by title, select a match, and read the preview. Attach the note if you
+want to include it, then send your question. You can remove the attachment
+before sending. The lookup and preview happen on your device. Sending the
+message shares the approved note with NVIDIA for that reply. The note itself
+is kept out of the saved chat and later requests. The reply can quote the note
+and is saved and used in follow-up messages like other replies.
+
+### Connect Gmail and Google Calendar
+
+Google Workspace is a read-only plugin for recent Gmail inbox metadata and
+upcoming events on your primary Google Calendar. Results appear in the Plugins
+tab and are kept out of NVIDIA chat requests.
+
+Create a dedicated Google Cloud project for Jarvis Lite, add a **Desktop app**
+OAuth client, and download its JSON file. Google's Personal mode is an option
+for a new project used by the account that creates it. For an External project in Testing, add your
+account as a test user. Authorizations in Testing expire after seven days.
+[Google OAuth setup](https://support.google.com/cloud/answer/15544987#personal-mode)
+· [Audience and testing](https://support.google.com/cloud/answer/15549945)
+
+1. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com)
+   and [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
+   in the same Google Cloud project as the client.
+2. In **Plugins**, enable **Google Workspace**, choose the downloaded JSON file,
+   and select **Save client configuration**.
+3. Choose **Connect Google Workspace**, approve both read-only permissions in your browser,
+   and return to Jarvis Lite. Open the inbox or calendar from the plugin.
+
+Use **Disconnect** to remove the account connection. Jarvis Lite keeps the
+connection credentials in your operating system’s credential store and asks
+Google to revoke its access when you disconnect. Google applies revocation to
+the Cloud project. [Google token revocation](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke)
+
+### Add a bundled plugin
+
+For a plugin that stores text, copy the `templates` folder under
+`lite/plugin_packages/` and give it a unique folder name and manifest `id`.
+Set the name, description, and entry labels in `manifest.json`. Restart Lite
+from source to see the plugin in the catalog. The existing editor and storage
+work for entries plugins. Launcher builds include each bundled manifest, so
+rebuild the Windows installer to distribute the new plugin.
 
 ## Enable push-to-talk
 

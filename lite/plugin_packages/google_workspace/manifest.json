@@ -1,0 +1,6 @@
+{
+  "id": "google-workspace",
+  "name": "Google Workspace",
+  "description": "Preview upcoming events and recent Gmail headers in a read-only connection.",
+  "kind": "connector"
+}

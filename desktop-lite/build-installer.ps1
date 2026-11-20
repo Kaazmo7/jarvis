@@ -20,9 +20,17 @@ if ($LASTEXITCODE -ne 0) { throw "The Windows x64 installer requires an x64 Pyth
 if ($LASTEXITCODE -ne 0) { throw "Could not install the Lite build dependencies." }
 
 $static = Join-Path $root "lite/static"
+$pluginPackages = Join-Path $root "lite/plugin_packages"
+$pluginData = @(Get-ChildItem -LiteralPath $pluginPackages -Directory | ForEach-Object {
+    $manifest = Join-Path $_.FullName "manifest.json"
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        '--add-data'
+        "$manifest;lite/plugin_packages/$($_.Name)"
+    }
+})
 & $pythonExe -m PyInstaller --clean --noconfirm --onefile --name jarvis-lite-backend `
     --paths $root --distpath (Join-Path $build "sidecar") --workpath (Join-Path $build "work") `
-    --specpath $build --add-data "$static;lite/static" --collect-all keyring `
+    --specpath $build --add-data "$static;lite/static" @pluginData --collect-all keyring `
     --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl `
     --hidden-import uvicorn.lifespan.on --exclude-module faster_whisper `
     (Join-Path $PSScriptRoot "run-backend.py")

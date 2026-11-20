@@ -1,3 +1,4 @@
+import { installMentions } from "./mentions.js";
 import { installPlugins } from "./plugins.js";
 import { installPushToTalk } from "./push-to-talk.js";
 import { installSidebar } from "./sidebar.js";
@@ -120,14 +121,24 @@ async function request(path, options) {
   const response = await fetch(path, options);
   const body = await response.json().catch(() => null);
   if (!response.ok || body === null) {
-    const detail = typeof body?.detail === "string" ? body.detail : "Jarvis Lite could not complete the request.";
-    throw new Error(detail);
+    const detail = body?.detail;
+    const message = typeof detail === "string" ? detail : detail?.message;
+    const error = new Error(message ?? "Jarvis Lite could not complete the request.");
+    error.code = detail?.code;
+    throw error;
   }
   return body;
 }
 
 const sidebarController = installSidebar({ sidebar, button: menu, scrim, workspace: byId("main"), mobile });
-const pluginsController = installPlugins({ request, insertIntoChat });
+const mentions = installMentions({
+  input,
+  request,
+  loadPlugins: () => pluginsController.available(),
+  onChange: updateControls,
+  isLocked: () => locked() || loadingHistory,
+});
+const pluginsController = installPlugins({ request, insertIntoChat, previewNote });
 
 function renderHeading() {
   chatTitle.textContent = views[currentView].title
@@ -137,6 +148,7 @@ function renderHeading() {
 
 function showView(view, focus = false) {
   if (view !== "chat" && voiceState !== "idle") cancelVoice();
+  if (view !== "chat") mentions.dismiss();
   if (view !== "settings" && currentView === "settings") {
     keyInput.value = "";
     showKeyFeedback("");
@@ -161,6 +173,13 @@ function openChat() {
   showView("chat");
 }
 
+function previewNote(plugin, entry) {
+  if (locked() || loadingHistory) return "Wait for the current chat to finish before attaching a note.";
+  openChat();
+  mentions.preview(plugin, entry);
+  return null;
+}
+
 function insertIntoChat(text) {
   if (locked() || loadingHistory) return "Wait for the current chat to finish before inserting.";
   const draft = input.value.trimEnd();
@@ -182,7 +201,7 @@ function updateControls() {
   const busy = locked();
   newChat.disabled = busy;
   for (const button of recent.querySelectorAll("button")) button.disabled = busy;
-  send.disabled = busy || loadingHistory || !input.value.trim();
+  send.disabled = busy || loadingHistory || mentions.pending() || !input.value.trim();
   for (const button of starterButtons) button.disabled = busy || loadingHistory || Boolean(input.value.trim());
   input.readOnly = Boolean(pendingMessage) || loadingHistory;
   microphone.disabled = Boolean(pendingMessage) || loadingHistory || voiceState === "transcribing";
@@ -290,6 +309,10 @@ async function selectConversation(id, focus = true) {
   try {
     const result = await request("/api/conversations/" + encodeURIComponent(id));
     if (currentRequest !== navigation) return;
+    if (conversationId !== result.conversation.id) {
+      mentions.dismiss();
+      mentions.clear();
+    }
     conversationId = result.conversation.id;
     messages = result.messages;
     rememberSelection(conversationId);
@@ -314,6 +337,8 @@ newChat.addEventListener("click", () => {
   conversationId = null;
   messages = [];
   input.value = "";
+  mentions.dismiss();
+  mentions.clear();
   rememberSelection(null);
   inform("");
   renderHistory();
@@ -335,8 +360,12 @@ for (const button of starterButtons) {
   });
 }
 
-input.addEventListener("input", updateControls);
+input.addEventListener("input", () => {
+  void mentions.showPicker();
+  updateControls();
+});
 input.addEventListener("keydown", (event) => {
+  if (mentions.handleKeydown(event)) return;
   if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
   if (!preferences.enterToSend || mobile.matches || coarsePointer.matches) return;
   event.preventDefault();
@@ -346,7 +375,8 @@ input.addEventListener("keydown", (event) => {
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const content = input.value.trim();
-  if (locked() || loadingHistory || !content) return;
+  if (locked() || loadingHistory || mentions.pending() || !content) return;
+  const noteContext = mentions.context();
   navigation += 1;
   pendingMessage = content;
   input.value = "";
@@ -357,15 +387,21 @@ composer.addEventListener("submit", async (event) => {
     const result = await request("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversation_id: conversationId, message: content }),
+      body: JSON.stringify({
+        conversation_id: conversationId,
+        message: content,
+        ...(noteContext ? { note_context: noteContext } : {}),
+      }),
     });
     conversationId = result.conversation.id;
     rememberSelection(conversationId);
     conversations = [result.conversation, ...conversations.filter((item) => item.id !== conversationId)];
     messages = result.messages;
+    mentions.clear();
     renderHistory();
   } catch (error) {
     input.value = content;
+    if (error.code === "note_stale") mentions.clear();
     inform(error.message);
   } finally {
     pendingMessage = "";

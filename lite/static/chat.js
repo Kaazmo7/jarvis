@@ -376,7 +376,7 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const content = input.value.trim();
   if (locked() || loadingHistory || mentions.pending() || !content) return;
-  const noteContext = mentions.context();
+  const attached = mentions.context();
   navigation += 1;
   pendingMessage = content;
   input.value = "";
@@ -390,7 +390,7 @@ composer.addEventListener("submit", async (event) => {
       body: JSON.stringify({
         conversation_id: conversationId,
         message: content,
-        ...(noteContext ? { note_context: noteContext } : {}),
+        ...(attached ? { context: attached } : {}),
       }),
     });
     conversationId = result.conversation.id;
@@ -401,7 +401,7 @@ composer.addEventListener("submit", async (event) => {
     renderHistory();
   } catch (error) {
     input.value = content;
-    if (error.code === "note_stale") mentions.clear();
+    if (error.code === "note_stale" || error.code === "context_stale") mentions.clear();
     inform(error.message);
   } finally {
     pendingMessage = "";

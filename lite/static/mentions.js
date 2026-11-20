@@ -27,7 +27,10 @@ export function installMentions({ input, request, loadPlugins, onChange, isLocke
   const attachment = get("mention-attachment");
   const attachmentTitle = get("mention-attachment-title");
   const remove = get("mention-remove");
+  const attachmentLabel = get("mention-attachment-label");
+  const queryLabel = dialog.querySelector('label[for="mention-query"]');
   let currentPlugin = null;
+  let currentMention = null;
   let currentMatch = null;
   let approved = null;
   let selected = null;
@@ -69,7 +72,7 @@ export function installMentions({ input, request, loadPlugins, onChange, isLocke
 
   async function search(generation) {
     try {
-      const { entries } = await request(`/api/plugins/${encodeURIComponent(currentPlugin.id)}/search`, {
+      const { entries } = await request(currentMention.search, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: queryInput.value.trim() }),
@@ -94,17 +97,19 @@ export function installMentions({ input, request, loadPlugins, onChange, isLocke
 
   function queueSearch(delay = 0) {
     clearSearch();
-    searchStatus.textContent = "Searching on this device…";
+    searchStatus.textContent = currentPlugin.kind === "connector" ? `Searching ${currentMention.name}…` : "Searching on this device…";
     const generation = searchGeneration;
     searchTimer = setTimeout(() => void search(generation), delay);
   }
 
-  function open(plugin, entry = null, match = null) {
+  function open(plugin, entry = null, match = null, mention = plugin.mentions[0]) {
     if (isLocked() || dialog.open) return;
     dismissPicker();
     currentPlugin = plugin;
+    currentMention = mention;
     stagedMatch = match;
-    get("mention-dialog-title").textContent = `Find in ${plugin.name}`;
+    get("mention-dialog-title").textContent = `Find in ${mention.name}`;
+    queryLabel.textContent = plugin.kind === "connector" ? `Search ${mention.name}` : "Search titles";
     queryInput.value = "";
     dialog.showModal();
     if (entry) {
@@ -131,15 +136,17 @@ export function installMentions({ input, request, loadPlugins, onChange, isLocke
     try {
       const plugins = await loadPlugins();
       if (generation !== pickerGeneration) return;
-      const matches = plugins.filter((plugin) => plugin.mention?.toLowerCase().startsWith(match.name));
+      const matches = plugins.flatMap((plugin) => plugin.mentions
+        .filter((mention) => mention.name.toLowerCase().startsWith(match.name))
+        .map((mention) => ({ plugin, mention })));
       picker.replaceChildren();
       if (!matches.length) {
         dismissPicker();
         return;
       }
-      for (const plugin of matches) {
+      for (const { plugin, mention } of matches) {
         if (plugin.enabled) {
-          picker.append(option(`@${plugin.mention}`, () => open(plugin, null, match)));
+          picker.append(option(`@${mention.name}`, () => open(plugin, null, match, mention)));
         } else {
           picker.append(option(`Enable ${plugin.name} in Plugins`, () => {
             dismissPicker();
@@ -189,10 +196,11 @@ export function installMentions({ input, request, loadPlugins, onChange, isLocke
   });
   confirm.addEventListener("click", () => {
     if (!selected || isLocked()) return;
-    approved = { id: selected.id, version: selected.version };
+    approved = { source: currentMention.source, id: selected.id, version: selected.version };
+    attachmentLabel.textContent = `${currentMention.name} attached`;
     attachmentTitle.textContent = selected.title;
     attachment.hidden = false;
-    remove.setAttribute("aria-label", `Remove attached note: ${selected.title}`);
+    remove.setAttribute("aria-label", `Remove attached ${currentMention.name} item: ${selected.title}`);
     dialog.close();
     onChange();
   });

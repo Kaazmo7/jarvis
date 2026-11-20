@@ -112,3 +112,55 @@ class PluginPackageTests(unittest.TestCase):
             self.assertEqual(deleted.status_code, 409)
             self.assertEqual(client.get("/api/conversations").json()["conversations"], [])
         self.assertEqual(self.requests, [])
+
+
+class ConnectorContextTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        self.requests = []
+        self.current = {"id": "msg1", "version": "a" * 64, "title": "Plans", "content": "Dinner at 7."}
+
+    def client(self):
+        from fastapi import APIRouter
+
+        async def approve(source, item_id, version):
+            return self.current if (item_id, version) == (self.current["id"], self.current["version"]) else None
+
+        def fake_router(*_args, **_kwargs):
+            router = APIRouter()
+            router.context_sources = {"gmail": approve}
+            return router
+
+        def provider(request):
+            self.requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Example reply"}}]})
+
+        settings = Settings(home=self.home, api_key="test-only-key")
+        with patch("lite.server.NvidiaKeyVault") as vault, \
+                patch("lite.plugin_packages.google_workspace.create_router", fake_router):
+            vault.return_value.read.return_value = None
+            app = create_app(settings, transport=httpx.MockTransport(provider))
+        return TestClient(app, base_url="http://localhost:8001", client=("127.0.0.1", 40000))
+
+    def test_approved_connector_item_reaches_one_provider_request_only(self):
+        context = {"source": "gmail", "id": "msg1", "version": "a" * 64}
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "When is dinner?", "context": context})
+            self.assertEqual(sent.status_code, 200)
+            provider_turn = self.requests[-1]["messages"][-1]["content"]
+            self.assertIn('"attached_item"', provider_turn)
+            self.assertIn("Dinner at 7.", provider_turn)
+            self.assertEqual(sent.json()["messages"][0]["content"], "When is dinner?")
+
+            conversation = sent.json()["conversation"]["id"]
+            client.post("/api/chat", json={"conversation_id": conversation, "message": "Thanks"})
+            self.assertNotIn("Dinner at 7.", json.dumps(self.requests[-1]))
+
+            stale = client.post("/api/chat", json={"message": "Again?", "context": {**context, "version": "b" * 64}})
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(stale.json()["detail"]["code"], "context_stale")
+            self.assertEqual(len(self.requests), 2)
+            unknown = client.post("/api/chat", json={"message": "Hi", "context": {**context, "source": "drive"}})
+            self.assertEqual(unknown.status_code, 422)

@@ -1,6 +1,7 @@
 """Gmail and primary Google Calendar for Jarvis Lite."""
 import asyncio
 import hashlib
+import json
 import re
 import secrets
 import webbrowser
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from . import google_api
 from .actions import install_actions
@@ -23,6 +25,10 @@ from .oauth import (
 CALENDAR_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 GMAIL_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 RESULT_LIMIT = 10
+
+
+class MentionSearch(BaseModel):
+    query: str = Field(max_length=120)
 
 
 def as_text(value: object, limit: int = 1024) -> str:
@@ -53,39 +59,117 @@ async def google_get(client: httpx.AsyncClient, url: str, token: str, params, *,
     raise ConnectorError(502, "Could not load Google Workspace data. Try again.")
 
 
-async def calendar_events(client: httpx.AsyncClient, token: str) -> list[dict]:
-    payload = await google_get(client, CALENDAR_URL, token, {
+EVENT_FIELDS = (
+    "id,etag,summary,description,start,end,location,status,organizer(self),"
+    "locked,eventType,recurrence,recurringEventId,attendees(responseStatus),attendeesOmitted"
+)
+
+
+def event_view(item: dict) -> dict | None:
+    start, end = item.get("start"), item.get("end")
+    if not isinstance(start, dict) or not isinstance(end, dict) or item.get("status") == "cancelled":
+        return None
+    description = as_text(item.get("description"), 12_001)
+    title = as_text(item.get("summary")) or "Untitled event"
+    location = as_text(item.get("location"))
+    return {
+        "id": as_text(item.get("id")),
+        "etag": as_text(item.get("etag")),
+        "title": title,
+        "description": description[:12_000],
+        "start": as_text(start.get("dateTime") or start.get("date")),
+        "end": as_text(end.get("dateTime") or end.get("date")),
+        "all_day": bool(start.get("date")),
+        "location": location,
+        "editable": len(title) <= 200 and len(location) <= 500 and len(description) <= 12_000
+                    and google_api.can_edit_event(item),
+    }
+
+
+async def calendar_events(client: httpx.AsyncClient, token: str, query: str = "", limit: int = RESULT_LIMIT) -> list[dict]:
+    params = {
         "timeMin": datetime.now(timezone.utc).isoformat(),
         "singleEvents": "true",
         "orderBy": "startTime",
-        "maxResults": RESULT_LIMIT,
-        "fields": (
-            "items(id,etag,summary,description,start,end,location,status,organizer(self),"
-            "locked,eventType,recurrence,recurringEventId,attendees(responseStatus),attendeesOmitted)"
-        ),
-    })
-    events = []
-    for item in objects(payload.get("items"))[:RESULT_LIMIT]:
-        start, end = item.get("start"), item.get("end")
-        if not isinstance(start, dict) or not isinstance(end, dict):
-            continue
-        if item.get("status") != "cancelled":
-            description = as_text(item.get("description"), 12_001)
-            title = as_text(item.get("summary")) or "Untitled event"
-            location = as_text(item.get("location"))
-            events.append({
-                "id": as_text(item.get("id")),
-                "etag": as_text(item.get("etag")),
-                "title": title,
-                "description": description[:12_000],
-                "start": as_text(start.get("dateTime") or start.get("date")),
-                "end": as_text(end.get("dateTime") or end.get("date")),
-                "all_day": bool(start.get("date")),
-                "location": location,
-                "editable": len(title) <= 200 and len(location) <= 500 and len(description) <= 12_000
-                            and google_api.can_edit_event(item),
-            })
-    return events
+        "maxResults": limit,
+        "fields": f"items({EVENT_FIELDS})",
+    }
+    if query:
+        params["q"] = query
+    payload = await google_get(client, CALENDAR_URL, token, params)
+    views = (event_view(item) for item in objects(payload.get("items"))[:limit])
+    return [view for view in views if view is not None]
+
+
+# Chat mentions. An entry's version hashes exactly what the user previewed, so
+# the turn is refused if Google's copy changed between preview and send.
+MENTION_LIMIT = 5
+
+
+def mention_entry(source: str, item_id: str, title: str, content: str) -> dict:
+    snapshot = json.dumps([source, item_id, title, content], ensure_ascii=False)
+    version = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+    return {"id": item_id, "version": version, "title": title, "content": content}
+
+
+def gmail_entry(message: dict) -> dict:
+    title = message["subject"] or "No subject"
+    content = (
+        f"From: {message['from']}\nTo: {message['to']}\nDate: {message['date']}\n"
+        f"Subject: {title}\n\n{message['body']}"
+    )
+    return mention_entry("gmail", message["id"], title, content)
+
+
+def calendar_entry(event: dict) -> dict:
+    lines = [f"When: {event['start']} to {event['end']}" + (" (all day)" if event["all_day"] else "")]
+    if event["location"]:
+        lines.append(f"Where: {event['location']}")
+    if event["description"]:
+        lines += ["", event["description"]]
+    return mention_entry("calendar", event["id"], event["title"], "\n".join(lines))
+
+
+async def gmail_mentions(client: httpx.AsyncClient, token: str, query: str) -> list[dict]:
+    # An empty query lists the inbox; otherwise it uses Gmail's own search syntax.
+    params = {"maxResults": MENTION_LIMIT, "fields": "messages(id)"}
+    params.update({"q": query} if query else {"labelIds": "INBOX"})
+    payload = await google_get(client, GMAIL_URL, token, params)
+    ids = [
+        item.get("id") for item in objects(payload.get("messages"))[:MENTION_LIMIT]
+        if isinstance(item.get("id"), str) and re.fullmatch(google_api.GMAIL_ID, item["id"])
+    ]
+    messages = await asyncio.gather(*(google_api.read_message(client, token, message_id) for message_id in ids))
+    return [gmail_entry(message) for message in messages]
+
+
+async def calendar_mentions(client: httpx.AsyncClient, token: str, query: str) -> list[dict]:
+    return [calendar_entry(event) for event in await calendar_events(client, token, query, MENTION_LIMIT)]
+
+
+async def gmail_mention(client: httpx.AsyncClient, token: str, item_id: str) -> dict | None:
+    if not re.fullmatch(google_api.GMAIL_ID, item_id):
+        return None
+    try:
+        return gmail_entry(await google_api.read_message(client, token, item_id))
+    except ConnectorError as error:
+        if error.status == 404:
+            return None
+        raise
+
+
+async def calendar_mention(client: httpx.AsyncClient, token: str, item_id: str) -> dict | None:
+    if not re.fullmatch(google_api.EVENT_ID, item_id):
+        return None
+    item = await google_get(client, f"{CALENDAR_URL}/{item_id}", token, {"fields": EVENT_FIELDS}, missing_ok=True)
+    event = event_view(item) if item else None
+    return calendar_entry(event) if event else None
+
+
+MENTION_SOURCES = {
+    "gmail": (gmail_mentions, gmail_mention),
+    "calendar": (calendar_mentions, calendar_mention),
+}
 
 
 async def inbox_headers(client: httpx.AsyncClient, token: str) -> list[dict]:
@@ -328,5 +412,20 @@ def create_router(home: Path, is_enabled: Callable[[], bool], *, config: ClientC
     async def inbox():
         return {"messages": await reply(connector.data(inbox_headers))}
 
+    @router.post("/mentions/{source}/search")
+    async def search_mentions(source: str, search: MentionSearch):
+        if source not in MENTION_SOURCES:
+            raise HTTPException(404, "Unknown mention.")
+        find = MENTION_SOURCES[source][0]
+        return {"entries": await reply(connector.data(lambda client, token: find(client, token, search.query.strip())))}
+
+    async def approved(source: str, item_id: str, version: str) -> dict | None:
+        """Refetch an attached item for one chat turn; None if it no longer matches the preview."""
+        fetch = MENTION_SOURCES[source][1]
+        entry = await connector.data(lambda client, token: fetch(client, token, item_id))
+        return entry if entry and secrets.compare_digest(entry["version"], version) else None
+
+    # lite.server resolves chat attachments for these sources through this hook.
+    router.context_sources = {source: approved for source in MENTION_SOURCES}
     install_actions(router, connector)
     return router

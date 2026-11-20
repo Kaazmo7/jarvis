@@ -24,6 +24,8 @@ class PluginDefinition:
     entries_label: str | None = None
     content_label: str | None = None
     mention: str | None = None
+    # Connector mentions: display name -> source key served by the plugin's own routes.
+    mentions: dict[str, str] | None = None
 
 
 def load_catalog(root: Path = PLUGIN_PACKAGES) -> dict[str, PluginDefinition]:
@@ -51,6 +53,13 @@ def load_catalog(root: Path = PLUGIN_PACKAGES) -> dict[str, PluginDefinition]:
             if any(value is not None and (not isinstance(value, str) or not value.strip())
                    for value in (*labels, definition.mention)):
                 raise ValueError("Entry labels and mentions must be nonempty text.")
+            if definition.mentions is not None and (
+                not isinstance(definition.mentions, dict) or not definition.mentions
+                or not all(isinstance(name, str) and re.fullmatch(r"[A-Za-z][\w-]{0,31}", name)
+                           and isinstance(source, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", source)
+                           for name, source in definition.mentions.items())
+            ):
+                raise ValueError("Mentions must map names to source keys.")
             if definition.id in catalog:
                 raise ValueError("Duplicate plugin id.")
         except (OSError, TypeError, ValueError) as error:
@@ -121,7 +130,15 @@ class PluginStore:
 
     @staticmethod
     def _descriptor(definition: PluginDefinition, enabled: bool) -> dict:
-        return {**asdict(definition), "enabled": enabled}
+        base = f"/api/plugins/{definition.id}"
+        if definition.mention:
+            mentions = [{"name": definition.mention, "source": definition.id, "search": f"{base}/search"}]
+        else:
+            mentions = [
+                {"name": name, "source": source, "search": f"{base}/mentions/{source}/search"}
+                for name, source in (definition.mentions or {}).items()
+            ]
+        return {**asdict(definition), "mentions": mentions, "enabled": enabled}
 
     def list_plugins(self):
         with closing(self.connect()) as db:

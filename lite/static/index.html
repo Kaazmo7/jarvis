@@ -85,7 +85,7 @@
               <textarea id="message" name="message" rows="2" maxlength="12000" placeholder="Ask Jarvis anything" aria-controls="mention-picker"></textarea>
               <div class="mention-picker" id="mention-picker" aria-label="Chat mentions" hidden></div>
               <div class="mention-attachment" id="mention-attachment" hidden>
-                <span>Note attached</span><strong id="mention-attachment-title"></strong>
+                <span id="mention-attachment-label">Note attached</span><strong id="mention-attachment-title"></strong>
                 <button type="button" id="mention-remove" aria-label="Remove attached note">×</button>
               </div>
               <div class="compose-controls">
@@ -246,7 +246,7 @@
     </section>
     <div class="plugin-editor-actions">
       <button type="button" class="plugin-button" id="mention-cancel">Cancel</button>
-      <button type="button" class="plugin-button plugin-primary" id="mention-confirm" disabled>Attach note</button>
+      <button type="button" class="plugin-button plugin-primary" id="mention-confirm" disabled>Attach</button>
     </div>
   </dialog>
   <dialog class="mention-dialog google-dialog" id="google-dialog" aria-labelledby="google-dialog-title">

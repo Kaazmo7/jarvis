@@ -291,3 +291,62 @@ class GoogleWorkspaceTests(unittest.TestCase):
             confirmed = client.post(PREFIX + "/actions/confirm", json={"token": reviewed["confirmation_token"]}, headers=origin)
             self.assertEqual(confirmed.status_code, 200)
         self.assertEqual(writes, [("PATCH", existing["etag"], "none", {"summary": "New title"})])
+
+
+class GoogleMentionTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.body = "Dinner moved to 7pm."
+
+    def provider(self, request):
+        path = request.url.path
+        if request.url == oauth.TOKEN_URL:
+            return httpx.Response(200, json={"access_token": "test-access"})
+        if path.endswith("/messages"):
+            self.list_params = dict(request.url.params)
+            return httpx.Response(200, json={"messages": [{"id": "msg1"}]})
+        if path.endswith("/messages/msg1"):
+            data = base64.urlsafe_b64encode(self.body.encode()).decode().rstrip("=")
+            return httpx.Response(200, json={"id": "msg1", "threadId": "t1", "internalDate": "0", "payload": {
+                "mimeType": "text/plain", "body": {"data": data},
+                "headers": [{"name": "Subject", "value": "Plans"}, {"name": "From", "value": "pat@example.com"}],
+            }})
+        if path.endswith("/events"):
+            return httpx.Response(200, json={"items": [{
+                "id": "ev1", "etag": '"1"', "summary": "Dentist", "status": "confirmed",
+                "start": {"dateTime": "2026-12-01T09:00:00Z"}, "end": {"dateTime": "2026-12-01T10:00:00Z"},
+            }]})
+        raise AssertionError(f"Unexpected request {request.url}")
+
+    def connected_router(self):
+        vault = FakeVault()
+        self.enterContext(patch.object(oauth, "_system_keyring", lambda: vault))
+        router = create_router(self.home, lambda: True, config=CLIENT, transport=httpx.MockTransport(self.provider))
+        oauth.WorkspaceVault(self.home, CLIENT.client_id).save_refresh_token("refresh")
+        app = FastAPI()
+        app.include_router(router)
+        return app, router
+
+    def test_gmail_search_previews_full_message_and_binds_the_version(self):
+        app, router = self.connected_router()
+        with TestClient(app) as client:
+            entries = client.post(PREFIX + "/mentions/gmail/search", json={"query": "from:pat"}).json()["entries"]
+            self.assertEqual(self.list_params["q"], "from:pat")
+            [entry] = entries
+            self.assertEqual(entry["title"], "Plans")
+            self.assertIn("From: pat@example.com", entry["content"])
+            self.assertIn(self.body, entry["content"])
+
+            approve = router.context_sources["gmail"]
+            self.assertEqual(client.portal.call(approve, "gmail", "msg1", entry["version"]), entry)
+            self.body = "Dinner cancelled."
+            self.assertIsNone(client.portal.call(approve, "gmail", "msg1", entry["version"]))
+            self.assertIsNone(client.portal.call(approve, "gmail", "../x", entry["version"]))
+
+    def test_calendar_search_and_unknown_source(self):
+        app, _ = self.connected_router()
+        with TestClient(app) as client:
+            [entry] = client.post(PREFIX + "/mentions/calendar/search", json={"query": ""}).json()["entries"]
+            self.assertEqual(entry["title"], "Dentist")
+            self.assertTrue(entry["content"].startswith("When: 2026-12-01T09:00:00Z to"))
+            self.assertEqual(client.post(PREFIX + "/mentions/drive/search", json={"query": ""}).status_code, 404)

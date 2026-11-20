@@ -46,3 +46,6 @@ Thumbs.db
 
 # Transfer archives — not part of the repo
 jarvis-transfer.zip
+
+# Wake-word training datasets and generated features (multi-GB, downloaded locally)
+backend/wakeword_training/

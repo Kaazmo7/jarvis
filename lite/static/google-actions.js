@@ -181,7 +181,7 @@ export function installGoogleActions({ call, onWrite, onError }) {
 
   // A draft Jarvis prepared in chat: load it into the editor (so Back can edit
   // it) and open the same review screen; nothing is sent until Confirm.
-  function review(response, onDone) {
+  function reviewDraft(response, onDone) {
     if (dialog.open || writing) return false;
     const { action, preview } = response;
     if (action === "send_mail") {
@@ -277,5 +277,5 @@ export function installGoogleActions({ call, onWrite, onError }) {
     get("review-fields").replaceChildren();
   });
 
-  return { openMessage, openEvent, compose: () => showMail(), review };
+  return { openMessage, openEvent, compose: () => showMail(), review: reviewDraft };
 }

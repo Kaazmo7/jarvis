@@ -5,6 +5,7 @@ construction (network-none, caps, scratch mount), the degrade messages when the
 docker binary is missing or the daemon can't run the container, that powershell
 and run_shell are untouched by the flag, and env hygiene on the host path.
 """
+import os
 import subprocess
 import types
 
@@ -103,7 +104,8 @@ def test_sandbox_flag_does_not_affect_run_shell(capture_run, monkeypatch):
     _sandbox(monkeypatch, "docker")
     computer._run_shell("dir")
     args = capture_run.calls[0]["args"]
-    assert args[0] == "cmd" and "docker" not in args
+    shell = "cmd" if os.name == "nt" else "/bin/sh"  # host shell, never docker
+    assert args[0] == shell and "docker" not in args
 
 
 def test_host_python_when_sandbox_off(capture_run, monkeypatch):

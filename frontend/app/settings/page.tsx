@@ -12,10 +12,12 @@ import { useToast } from "@/app/components/ToastProvider";
 import {
   connectSpotify,
   createDevice,
+  createPhrase,
   createWebhook,
   deleteContact,
   deleteFact,
   deleteNote,
+  deletePhrase,
   deleteSchedule,
   deleteWebhook,
   disable2FA,
@@ -25,6 +27,18 @@ import {
   getContact,
   getHealth,
   getLlmMetrics,
+  getPerformanceMetrics,
+  exportPersonalSetup,
+  importPersonalSetup,
+  createScene,
+  deleteScene,
+  listScenes,
+  runScene,
+  listRoutines,
+  runRoutine,
+  updateRoutine,
+  getMemoryDashboard,
+  pinMemoryFact,
   getInstallStatus,
   getMemoryOverview,
   getNote,
@@ -32,6 +46,7 @@ import {
   getDiagnostics,
   getSetupStatus,
   listDevices,
+  listPhrases,
   listSchedules,
   listWebhooks,
   login,
@@ -47,10 +62,16 @@ import {
   secureCredentials,
   startInstall,
   type AuditEntry,
+  type CustomPhrase,
+  type RoomScene,
+  type SceneAction,
+  type Routine,
+  type MemoryDashboard,
   type MemoryContact,
   type MemoryOverview,
   type HealthInfo,
   type LlmMetrics,
+  type PerformanceMetrics,
   type InstallJob,
   type SatelliteDevice,
   type ScheduledTask,
@@ -88,7 +109,7 @@ const SECTIONS: SectionDef[] = [
   {
     title: "LLM",
     fields: [
-      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "ollama"] },
+      { name: "llm_provider", label: "Provider", kind: "select", options: ["claude", "openai", "gemini", "nvidia", "groq", "ollama"] },
       { name: "anthropic_api_key", label: "Anthropic API key", kind: "password", providers: ["claude"] },
       {
         name: "anthropic_model",
@@ -99,6 +120,10 @@ const SECTIONS: SectionDef[] = [
       },
       { name: "openai_api_key", label: "OpenAI API key", kind: "password", providers: ["openai"] },
       { name: "google_api_key", label: "Google API key", kind: "password", providers: ["gemini"] },
+      { name: "nvidia_api_key", label: "NVIDIA NIM API key", kind: "password", providers: ["nvidia"] },
+      { name: "nvidia_model", label: "NVIDIA NIM model", kind: "text", providers: ["nvidia"] },
+      { name: "groq_api_key", label: "Groq API key", kind: "password", providers: ["groq"] },
+      { name: "groq_model", label: "Groq model", kind: "text", providers: ["groq"] },
       { name: "ollama_base_url", label: "Ollama base URL", kind: "text", providers: ["ollama"] },
       { name: "ollama_model", label: "Ollama chat model", kind: "text", providers: ["ollama"] },
       { name: "ollama_vision_model", label: "Ollama vision model", kind: "text", providers: ["ollama"] },
@@ -213,15 +238,25 @@ const SECTIONS: SectionDef[] = [
     title: "Native voice",
     fields: [
       { name: "local_voice_enabled", label: "Always-on local voice (PC mic/speaker)", kind: "checkbox" },
+      { name: "local_voice_muted", label: "Mute the always-on microphone (applies immediately)", kind: "checkbox" },
+      { name: "tts_voice", label: "Text-to-speech voice", kind: "select", options: ["kokoro", "piper", "custom_piper"] },
+      { name: "custom_piper_model", label: "Custom Piper model filename (.onnx, stored in voice_models)", kind: "text" },
       { name: "audio_input_device", label: "Audio input device (index or name, blank = default)", kind: "text" },
       { name: "audio_output_device", label: "Audio output device (index or name, blank = default)", kind: "text" },
+      { name: "wakeword_model", label: "Wake word (Jarvis requires a trained personal verifier)", kind: "select", options: ["hey_jarvis", "jarvis"] },
       { name: "bargein_enabled", label: "Barge-in (say 'hey jarvis' to interrupt a reply)", kind: "checkbox" },
       { name: "bargein_threshold", label: "Barge-in wake threshold (above the wake word threshold)", kind: "text" },
+      { name: "bare_stop_enabled", label: "Say 'stop' or 'cancel' to stop a spoken reply", kind: "checkbox" },
     ],
   },
   {
     title: "Advanced",
     fields: [
+      {
+        name: "terminal_enabled",
+        label: "Interactive local terminal (restart required; disable to remove the PTY surface entirely)",
+        kind: "checkbox",
+      },
       {
         name: "code_sandbox",
         label: "run_code Python sandbox (docker = network-none container, no host access; PowerShell/shell always run on the host)",
@@ -242,8 +277,10 @@ const SECTIONS: SectionDef[] = [
         kind: "checkbox",
       },
       { name: "wakeword_threshold", label: "Wake word threshold", kind: "text" },
+      { name: "wakeword_verifier_threshold", label: "Jarvis verifier threshold", kind: "text" },
       { name: "silence_rms_threshold", label: "Silence RMS threshold", kind: "text" },
       { name: "silence_frames_to_stop", label: "Silence frames to stop", kind: "text" },
+      { name: "voice_sentence_min_chars", label: "Minimum TTS sentence characters (lower = faster first audio)", kind: "text" },
       { name: "max_command_frames", label: "Max command frames", kind: "text" },
     ],
   },
@@ -330,12 +367,34 @@ export default function SettingsPage() {
   const [mintedToken, setMintedToken] = useState<{ id: string; name: string; token: string } | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [llmMetrics, setLlmMetrics] = useState<LlmMetrics | null>(null);
+  const [performanceMetrics, setPerformanceMetrics] = useState<PerformanceMetrics | null>(null);
   const [schedules, setSchedules] = useState<ScheduledTask[]>([]);
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
   const [newWebhookName, setNewWebhookName] = useState("");
   const [newWebhookTemplate, setNewWebhookTemplate] = useState("");
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [mintedWebhook, setMintedWebhook] = useState<{ name: string; token: string; url: string } | null>(null);
+  const [phrases, setPhrases] = useState<CustomPhrase[]>([]);
+  const [scenes, setScenes] = useState<RoomScene[]>([]);
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [memoryDashboard, setMemoryDashboard] = useState<MemoryDashboard | null>(null);
+  const [sceneName, setSceneName] = useState("Gaming mode");
+  const [sceneTrigger, setSceneTrigger] = useState("gaming mode");
+  const [sceneLightTarget, setSceneLightTarget] = useState("");
+  const [sceneLightAction, setSceneLightAction] = useState<"on" | "off">("on");
+  const [sceneBrightness, setSceneBrightness] = useState("60");
+  const [sceneColor, setSceneColor] = useState("0,120,255");
+  const [sceneSpotify, setSceneSpotify] = useState("");
+  const [sceneApp, setSceneApp] = useState("");
+  const [sceneBusy, setSceneBusy] = useState(false);
+  const [newPhrase, setNewPhrase] = useState("");
+  const [newPhraseAction, setNewPhraseAction] = useState<"on" | "off" | "toggle" | "none">("on");
+  const [newPhraseFilter, setNewPhraseFilter] = useState("");
+  const [newPhraseSpotify, setNewPhraseSpotify] = useState("");
+  const [newPhraseBrightness, setNewPhraseBrightness] = useState("");
+  const [newPhraseColor, setNewPhraseColor] = useState("");
+  const [creatingPhrase, setCreatingPhrase] = useState(false);
+  const importRef = useRef<HTMLInputElement>(null);
   const [tests, setTests] = useState<Record<string, TestResult | "running">>({});
   const [twofaSetup, setTwofaSetup] = useState<TwoFAGenerate | null>(null);
   const [twofaCode, setTwofaCode] = useState("");
@@ -411,11 +470,26 @@ export default function SettingsPage() {
     listDevices(token).then(setDevices).catch(() => {});
     listSchedules(token).then(setSchedules).catch(() => {});
     listWebhooks(token).then(setWebhooks).catch(() => {});
+    listPhrases(token).then(setPhrases).catch(() => {});
+    listScenes(token).then(setScenes).catch(() => {});
+    listRoutines(token).then(setRoutines).catch(() => {});
     getAuditLog(token).then(setAudit).catch(() => {});
     getLlmMetrics(token).then(setLlmMetrics).catch(() => {});
+    getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {});
     getHealth().then(setHealth).catch(() => {});
     getMemoryOverview(token).then(setMemoryData).catch(() => {});
+    getMemoryDashboard(token).then(setMemoryDashboard).catch(() => {});
   }, [token]);
+
+  // The native microphone loop can be unplugged or recover while Jarvis is
+  // running, so refresh its status while its settings are on screen.
+  useEffect(() => {
+    if (!token || activeTab !== "voice") return;
+    const refresh = () => getSetupStatus(token).then(setStatus).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => clearInterval(timer);
+  }, [token, activeTab]);
 
   // BF: keep the category in the URL so links, refresh, and browser history
   // restore the same part of Settings.
@@ -682,6 +756,71 @@ export default function SettingsPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete webhook");
     }
+  }
+
+  async function handleCreatePhrase() {
+    if (!token || !newPhrase.trim()) return;
+    setCreatingPhrase(true);
+    setError("");
+    try {
+      const brightness = newPhraseBrightness.trim() ? Number(newPhraseBrightness) : null;
+      if (brightness !== null && (!Number.isInteger(brightness) || brightness < 1 || brightness > 100)) {
+        throw new Error("Scene brightness must be a whole number from 1 to 100");
+      }
+      await createPhrase(newPhrase.trim(), newPhraseAction, newPhraseFilter.trim(), newPhraseSpotify.trim(), token, brightness, newPhraseColor.trim());
+      setNewPhrase("");
+      setNewPhraseFilter("");
+      setNewPhraseSpotify("");
+      setNewPhraseBrightness("");
+      setNewPhraseColor("");
+      setPhrases(await listPhrases(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create phrase");
+    } finally {
+      setCreatingPhrase(false);
+    }
+  }
+
+  async function handleCreateScene() {
+    if (!token || !sceneName.trim() || !sceneTrigger.trim()) return;
+    const actions: SceneAction[] = [{ kind: "lights", target: sceneLightTarget.trim(), action: sceneLightAction, brightness_pct: sceneLightAction === "on" && sceneBrightness ? Number(sceneBrightness) : null, rgb_color: sceneLightAction === "on" ? sceneColor.trim() : "" }];
+    if (sceneSpotify.trim()) actions.push({ kind: "spotify", target: sceneSpotify.trim(), action: "play" });
+    if (sceneApp) actions.push({ kind: "launch", target: sceneApp, action: "on" });
+    setSceneBusy(true); setError("");
+    try { await createScene(sceneName, sceneTrigger, actions, token); setScenes(await listScenes(token)); toast(`Saved ${sceneName}`, "success"); }
+    catch (e) { setError(e instanceof Error ? e.message : "Failed to save scene"); }
+    finally { setSceneBusy(false); }
+  }
+
+  async function handleDeletePhrase(id: number) {
+    if (!token) return;
+    setError("");
+    try {
+      await deletePhrase(id, token);
+      setPhrases(await listPhrases(token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete phrase");
+    }
+  }
+
+  async function handleExportSetup() {
+    if (!token) return;
+    try {
+      const blob = await exportPersonalSetup(token);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a"); link.href = url; link.download = "jarvis-personal-setup.json"; link.click(); URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to export setup"); }
+  }
+
+  async function handleImportSetup(file: File | undefined) {
+    if (!token || !file) return;
+    try {
+      const result = await importPersonalSetup(JSON.parse(await file.text()), token);
+      setPhrases(await listPhrases(token));
+      setError("");
+      toast(`Imported ${result.phrases_imported} phrases and ${result.settings_imported} settings.`, "success");
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to import setup"); }
+    finally { if (importRef.current) importRef.current.value = ""; }
   }
 
   // Milestone AV — memory viewer/editor handlers. Every mutation refetches the
@@ -963,6 +1102,35 @@ export default function SettingsPage() {
             )}
           </div>
         )}
+        {section.title === "Native voice" && status?.voice.local && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-xs">
+            <span className="text-zinc-300">
+              Microphone loop: <span className={status.voice.local.state === "error" ? "text-red-300" : "text-accent"}>{status.voice.local.state}</span>
+            </span>
+            {status.voice.local.detail && (
+              <span className="max-w-[60%] truncate text-zinc-500" title={status.voice.local.detail}>{status.voice.local.detail}</span>
+            )}
+          </div>
+        )}
+        {section.title === "Native voice" && (
+          <div className="space-y-3">
+          <div className="rounded-lg border border-cyan-900/40 bg-cyan-950/15 px-3 py-2 text-xs text-zinc-400"><span className="text-cyan-300">Hands-free safety:</span> Jarvis asks before launching an app or changing this PC. Answer “confirm” or “yes” to proceed, or “cancel”/“no” to stop. For calibration, run the microphone check in normal room noise, then adjust the wake threshold only if you see false wakes or misses.</div>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => handleInstall("voice_check")}
+              disabled={jobs.voice_check?.status === "running"}
+              className={BUTTON_CLASS}
+            >
+              {jobs.voice_check?.status === "running" ? "Listening…" : "Test microphone & wake word"}
+            </button>
+            {jobs.voice_check?.detail && (
+              <span className={`text-xs ${jobs.voice_check.status === "error" ? "text-red-300" : "text-zinc-500"}`}>
+                {jobs.voice_check.detail}
+              </span>
+            )}
+          </div>
+          </div>
+        )}
       </section>
     );
   }
@@ -1154,6 +1322,7 @@ export default function SettingsPage() {
             this manages what exists. */}
         {activeTab === "memory" && (
           <>
+            <section className="surface-card p-5 space-y-3"><div className="flex items-center justify-between"><h2 className="text-[10px] uppercase tracking-[0.25em] text-zinc-500">// Memory dashboard</h2><button onClick={() => token && getMemoryDashboard(token).then(setMemoryDashboard)} className="text-[10px] uppercase tracking-wider text-zinc-500">refresh</button></div><div className="grid gap-3 lg:grid-cols-2"><div><p className="text-xs text-zinc-300">Pinned and preferences</p><div className="mt-2 space-y-2">{memoryDashboard?.facts.slice(0, 8).map((fact) => <div key={fact.key} className="flex gap-2 rounded border border-line p-2"><div className="min-w-0 flex-1"><p className="text-xs text-zinc-200">{fact.key}</p><p className="truncate text-[10px] text-zinc-500">{fact.value}</p></div><button onClick={() => token && pinMemoryFact(fact.key, !fact.pinned, token).then(() => getMemoryDashboard(token).then(setMemoryDashboard))} className="text-[10px] text-cyan-300">{fact.pinned ? "Unpin" : "Pin"}</button></div>) || <p className="text-xs text-zinc-600">No saved facts yet.</p>}</div></div><div><p className="text-xs text-zinc-300">Recent Jarvis decisions</p><div className="mt-2 space-y-2">{memoryDashboard?.recent_decisions.slice(0, 5).map((decision, index) => <div key={index} className="rounded border border-line p-2"><p className="line-clamp-3 text-xs text-zinc-300">{decision.content}</p><p className="mt-1 text-[10px] text-zinc-600">{decision.created_at}</p></div>) || <p className="text-xs text-zinc-600">No decisions recorded yet.</p>}</div></div></div></section>
             <section className="surface-card p-5 space-y-3">
               <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Facts</h2>
               <p className="text-[10px] text-zinc-500">
@@ -1796,6 +1965,123 @@ export default function SettingsPage() {
         </section>
         )}
 
+        {/* Custom zero-LLM voice/chat phrases */}
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3"><h2 className="text-[10px] uppercase tracking-[0.25em] text-zinc-500">// Dorm routines</h2><p className="text-[10px] text-zinc-500">Enabled routines are kept editable. Link each one to a saved scene, then test it here before relying on its schedule or presence condition.</p><div className="space-y-2">{routines.map((routine) => <div key={routine.id} className="grid gap-2 rounded-lg border border-line p-3 sm:grid-cols-[1fr_1fr_1fr_auto_auto]"><div><p className="text-xs text-zinc-100">{routine.name}</p><label className="mt-1 flex items-center gap-1 text-[10px] text-zinc-500"><input type="checkbox" checked={routine.enabled} onChange={(e) => { const next = {...routine, enabled: e.target.checked}; setRoutines((rows) => rows.map((row) => row.id === routine.id ? next : row)); void updateRoutine(next, token!).catch((err) => setError(err.message)); }} /> enabled</label></div><input value={routine.scene_trigger} onChange={(e) => setRoutines((rows) => rows.map((row) => row.id === routine.id ? {...row, scene_trigger: e.target.value} : row))} onBlur={() => token && updateRoutine(routine, token).catch((err) => setError(err.message))} placeholder="Scene trigger" className={INPUT_CLASS}/><input value={routine.schedule} onChange={(e) => setRoutines((rows) => rows.map((row) => row.id === routine.id ? {...row, schedule: e.target.value} : row))} onBlur={() => token && updateRoutine(routine, token).catch((err) => setError(err.message))} placeholder="e.g. 07:30 weekdays" className={INPUT_CLASS}/><input value={routine.condition} onChange={(e) => setRoutines((rows) => rows.map((row) => row.id === routine.id ? {...row, condition: e.target.value} : row))} onBlur={() => token && updateRoutine(routine, token).catch((err) => setError(err.message))} placeholder="Condition" className={INPUT_CLASS}/><button onClick={() => token && runRoutine(routine.id, token).then((result) => toast(result.results.join(" "), "success")).catch((err) => setError(err.message))} className={BUTTON_CLASS}>Test</button></div>)}</div></section>
+        )}
+
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Scene editor</h2>
+          <p className="text-[10px] text-zinc-500">Build an instant, deterministic routine. Test it from here before using the trigger with Jarvis.</p>
+          <div className="grid gap-2 sm:grid-cols-2"><input value={sceneName} onChange={(e) => setSceneName(e.target.value)} placeholder="Scene name" className={INPUT_CLASS}/><input value={sceneTrigger} onChange={(e) => setSceneTrigger(e.target.value)} placeholder="Say this phrase" className={INPUT_CLASS}/><input value={sceneLightTarget} onChange={(e) => setSceneLightTarget(e.target.value)} placeholder="Light filter (blank = all)" className={INPUT_CLASS}/><select value={sceneLightAction} onChange={(e) => setSceneLightAction(e.target.value as "on" | "off")} className={INPUT_CLASS}><option value="on">Turn lights on</option><option value="off">Turn lights off</option></select>{sceneLightAction === "on" && <><input value={sceneBrightness} onChange={(e) => setSceneBrightness(e.target.value)} type="number" min="1" max="100" placeholder="Brightness %" className={INPUT_CLASS}/><input value={sceneColor} onChange={(e) => setSceneColor(e.target.value)} placeholder="RGB color, e.g. 0,120,255" className={INPUT_CLASS}/></>}<input value={sceneSpotify} onChange={(e) => setSceneSpotify(e.target.value)} placeholder="Spotify search (optional)" className={INPUT_CLASS}/><select value={sceneApp} onChange={(e) => setSceneApp(e.target.value)} className={INPUT_CLASS}><option value="">Do not launch an app</option><option value="steam">Launch Steam</option><option value="discord">Launch Discord</option><option value="spotify">Launch Spotify</option></select></div>
+          <button onClick={handleCreateScene} disabled={sceneBusy || !sceneName.trim() || !sceneTrigger.trim()} className={BUTTON_CLASS}>{sceneBusy ? "Saving…" : "Save scene"}</button>
+          <div className="space-y-2">{scenes.length === 0 ? <p className="text-[10px] text-zinc-600">No multi-action scenes yet.</p> : scenes.map((scene) => <div key={scene.id} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2.5"><div className="min-w-0 flex-1"><p className="text-xs text-zinc-100">{scene.name}</p><p className="mt-1 truncate text-[10px] text-zinc-500">Say “{scene.trigger}” · {scene.actions.map((action) => action.kind).join(" + ")}</p></div><button onClick={() => token && runScene(scene.id, token).then((result) => toast(result.results.join(" "), "success")).catch((e) => setError(e.message))} className={BUTTON_CLASS}>Test</button><button onClick={() => token && deleteScene(scene.id, token).then(() => listScenes(token).then(setScenes)).catch((e) => setError(e.message))} className={BUTTON_CLASS}>Delete</button></div>)}</div>
+        </section>
+        )}
+
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Move personal setup</h2>
+          <p className="text-[10px] text-zinc-500">Export scenes and non-secret settings for another Jarvis PC. Credentials, passwords, and device tokens are always excluded; importing leaves existing same-name scenes unchanged.</p>
+          <div className="flex flex-wrap gap-2"><button onClick={handleExportSetup} className={BUTTON_CLASS}>Export setup</button><button onClick={() => importRef.current?.click()} className={BUTTON_CLASS}>Import setup</button><input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => void handleImportSetup(e.target.files?.[0])} /></div>
+        </section>
+        )}
+
+        {activeTab === "automation" && (
+        <section className="surface-card p-5 space-y-3">
+          <h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Custom phrases</h2>
+          <p className="text-[10px] text-zinc-500">
+            An exact phrase — typed or, after &quot;hey jarvis&quot;, spoken — that skips the AI
+            entirely and switches lights/switches instantly (Home Assistant). E.g. &quot;daddy&apos;s
+            home&quot; → on, filtered to &quot;govee&quot;. Leave the filter blank to control every
+            light and switch. Scenes can also set brightness, RGB color, and a Spotify search in one instant action.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+            <input
+              type="text"
+              placeholder="Phrase, e.g. daddy's home"
+              value={newPhrase}
+              onChange={(e) => setNewPhrase(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <input
+              type="number"
+              min="1"
+              max="100"
+              placeholder="Brightness % (optional)"
+              value={newPhraseBrightness}
+              onChange={(e) => setNewPhraseBrightness(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <input
+              type="text"
+              placeholder="RGB, e.g. 0,120,255"
+              value={newPhraseColor}
+              onChange={(e) => setNewPhraseColor(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <select
+              value={newPhraseAction}
+              onChange={(e) => setNewPhraseAction(e.target.value as "on" | "off" | "toggle" | "none")}
+              className={INPUT_CLASS}
+            >
+              <option value="on" className="bg-zinc-900">on</option>
+              <option value="off" className="bg-zinc-900">off</option>
+              <option value="toggle" className="bg-zinc-900">toggle</option>
+              <option value="none" className="bg-zinc-900">no light action</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Device filter (optional, e.g. govee)"
+              value={newPhraseFilter}
+              onChange={(e) => setNewPhraseFilter(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <input
+              type="text"
+              placeholder="Spotify search (optional)"
+              value={newPhraseSpotify}
+              onChange={(e) => setNewPhraseSpotify(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <button
+              onClick={handleCreatePhrase}
+              disabled={creatingPhrase || !newPhrase.trim()}
+              className={BUTTON_CLASS}
+            >
+              {creatingPhrase ? "Adding..." : "Add"}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {phrases.length === 0 ? (
+              <p className="text-[10px] text-zinc-600">No custom phrases yet.</p>
+            ) : (
+              phrases.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-3 border border-line rounded-lg px-3 py-2.5"
+                >
+                  <span className="text-xs text-zinc-100 min-w-0">
+                    &quot;{p.phrase}&quot;
+                    <span className="text-[10px] text-zinc-600 block truncate">
+                      {p.action}
+                      {p.device_filter && ` — matching "${p.device_filter}"`}
+                      {p.brightness_pct && ` · ${p.brightness_pct}%`}
+                      {p.rgb_color && ` · RGB ${p.rgb_color}`}
+                      {p.spotify_query && " · Spotify"}
+                    </span>
+                  </span>
+                  <button onClick={() => handleDeletePhrase(p.id)} className={`${BUTTON_CLASS} shrink-0`}>
+                    Delete
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+        )}
+
         {/* Security log (Milestone J) */}
         {activeTab === "security" && (
         <section className="surface-card p-5 space-y-3">
@@ -1837,6 +2123,14 @@ export default function SettingsPage() {
               ))
             )}
           </div>
+        </section>
+        )}
+
+        {activeTab === "system" && (
+        <section className="surface-card p-5 space-y-3">
+          <div className="flex items-center justify-between"><h2 className="text-[10px] text-zinc-500 uppercase tracking-[0.25em]">// Voice + room performance</h2><button onClick={() => token && getPerformanceMetrics(token).then(setPerformanceMetrics).catch(() => {})} className="text-[10px] uppercase tracking-wider text-zinc-500 hover:text-zinc-200">refresh</button></div>
+          <p className="text-[10px] text-zinc-500">Rolling measurements from this running Jarvis instance. Model timings are shown below.</p>
+          <div className="grid gap-2 sm:grid-cols-3">{[["stt", "Speech to text"], ["tts", "Text to speech"], ["home_assistant", "Home Assistant"]].map(([key, label]) => { const item = performanceMetrics?.stages[key]; return <div key={key} className="rounded-lg border border-line p-3"><p className="text-xs text-zinc-300">{label}</p>{item ? <><p className="mt-2 text-lg text-cyan-300">{item.last_ms} ms</p><p className="text-[10px] text-zinc-500">avg {item.avg_ms} · p95 {item.p95_ms} · {item.calls} calls</p></> : <p className="mt-2 text-xs text-zinc-600">Waiting for first use</p>}</div>; })}</div>
         </section>
         )}
 

@@ -27,6 +27,10 @@ class FactUpdate(BaseModel):
     value: str
 
 
+class PinUpdate(BaseModel):
+    pinned: bool
+
+
 class SummaryUpdate(BaseModel):
     content: str
 
@@ -54,9 +58,21 @@ async def overview(_user: Annotated[str, Depends(get_current_user)]):
     }
 
 
+@router.get("/dashboard")
+async def dashboard(_user: Annotated[str, Depends(get_current_user)]):
+    return await memory.memory_dashboard()
+
+
 @router.put("/facts")
 async def put_fact(body: FactUpdate, _user: Annotated[str, Depends(get_current_user)]):
     await memory.save_fact(body.key, body.value)
+    return {"ok": True}
+
+
+@router.put("/facts/pin")
+async def pin_fact(key: str, body: PinUpdate, _user: Annotated[str, Depends(get_current_user)]):
+    if not await memory.set_fact_pinned(key, body.pinned):
+        raise HTTPException(status_code=404, detail="no such fact")
     return {"ok": True}
 
 

@@ -29,6 +29,12 @@ Milestone K made the reply streaming and interruptible:
   can't retrigger the wake word. bargein_threshold and _PLAYBACK_TAIL_SECONDS
   are the knobs most likely to need real-world tuning.
 
+- BARE STOP. While a reply is audibly playing, a short rolling speech sample
+  is also checked for the standalone phrases "stop" and "cancel". This gives
+  the local PC an immediate hands-free cancel without making normal room audio
+  an always-on command channel. The existing wake-word barge-in remains the
+  path for stopping a reply *and* giving the next command.
+
 Milestone X — follow-up window: with FOLLOWUP_WINDOW_SECONDS > 0, after a
 spoken reply finishes (playback + decay tail) the machine parks in "followup"
 instead of "listening": the first voiced frame (RMS over the silence threshold)
@@ -47,11 +53,13 @@ the browser and satellites.
 import asyncio
 import io
 import queue
+import time
 import wave
 
 import numpy as np
 
 import agent
+import local_actions
 import memory
 import voice
 from config import get_settings
@@ -60,6 +68,34 @@ from config import get_settings
 # speaker and room decay before listening resumes. Raise this if the tail end
 # of a reply retriggers the wake word.
 _PLAYBACK_TAIL_SECONDS = 0.6
+_RETRY_SECONDS = 5
+# Keep just enough recent audio for Whisper to recognize a one-word command.
+_STOP_WINDOW_BYTES = voice.SAMPLE_RATE * 2 * 2
+_STOP_MIN_BYTES = voice.SAMPLE_RATE * 2 * 3 // 4
+_STOP_CHECK_SECONDS = 0.6
+_STATUS = {"state": "off", "detail": ""}
+_STOP_REQUESTED = False
+
+
+def status() -> dict[str, str]:
+    return dict(_STATUS)
+
+
+def _set_status(state: str, detail: str = "") -> None:
+    _STATUS.update(state=state, detail=detail)
+
+
+def request_stop() -> bool:
+    """Ask the local audio loop to stop its current spoken reply.
+
+    The loop owns sounddevice and the command task, so this is a tiny
+    thread-safe flag rather than trying to stop PortAudio from an HTTP task.
+    """
+    global _STOP_REQUESTED
+    if _STATUS["state"] != "speaking":
+        return False
+    _STOP_REQUESTED = True
+    return True
 
 
 class _Command:
@@ -74,6 +110,18 @@ class _Command:
         self.saved = False  # assistant reply already written to memory by the agent
 
 
+async def _speak_direct(cmd: _Command, text: str, sd, output_device) -> None:
+    """Speak a deterministic local-action prompt/result without an LLM turn."""
+    _set_status("synthesizing", "Preparing the spoken response.")
+    wav = await voice.synthesize(text)
+    samples, sample_rate = _wav_to_samples(wav)
+    cmd.playing = True
+    _set_status("speaking")
+    cmd.spoken.append(text)
+    sd.play(samples, sample_rate, device=output_device)
+    await asyncio.to_thread(sd.wait)
+
+
 def _parse_device(value: str) -> int | str | None:
     """sounddevice accepts an int index or a name string; "" means default."""
     value = value.strip()
@@ -83,12 +131,28 @@ def _parse_device(value: str) -> int | str | None:
 
 
 async def run(session_id: str) -> None:
+    """Keep the room microphone alive across unplug/replug and driver faults."""
+    while True:
+        try:
+            await _run_once(session_id)
+        except asyncio.CancelledError:
+            _set_status("off")
+            raise
+        except Exception as e:
+            _set_status("error", str(e))
+            print(f"WARNING: local voice loop crashed; retrying in {_RETRY_SECONDS}s: {e}")
+        await asyncio.sleep(_RETRY_SECONDS)
+
+
+async def _run_once(session_id: str) -> None:
+    global _STOP_REQUESTED
     # Lazy import: sounddevice binds the native PortAudio lib, which can fail to
     # load. The flag is off by default, so a missing/broken PortAudio must not
     # break backend startup or `import local_voice` in main.py.
     try:
         import sounddevice as sd
     except Exception as e:  # ImportError, or a native-load OSError
+        _set_status("error", f"sounddevice unavailable: {e}")
         print(f"WARNING: local voice disabled — could not import sounddevice: {e}")
         return
 
@@ -108,10 +172,12 @@ async def run(session_id: str) -> None:
         )
         stream.start()
     except Exception as e:  # PortAudioError, bad device index/name, no mic
+        _set_status("error", f"microphone unavailable: {e}")
         print(f"WARNING: local voice disabled — could not open audio input: {e}")
         return
 
     print("Local voice active — say 'hey jarvis' to talk.")
+    _set_status("listening")
     output_device = _parse_device(get_settings().audio_output_device)
 
     mode = "listening"  # "listening" | "awake" | "followup" (Milestone X)
@@ -120,6 +186,10 @@ async def run(session_id: str) -> None:
     command_frames = 0
     followup_frames = 0  # frames left in the follow-up window
     cmd: _Command | None = None
+    stop_buffer = bytearray()
+    stop_task: asyncio.Task[bool] | None = None
+    last_stop_check = 0.0
+    pending_state: dict[str, local_actions.PendingLocalAction | None] = {"action": None}
 
     try:
         while True:
@@ -128,12 +198,76 @@ async def run(session_id: str) -> None:
             if len(samples) == 0:
                 continue
             settings = get_settings()  # per-frame so barge-in toggles apply without restart
+            if settings.local_voice_muted:
+                _set_status("muted")
+                continue
+            if _STATUS["state"] == "muted":
+                _set_status("listening")
 
             if cmd is not None:
                 if not cmd.task.done():
                     # Busy — frames are discarded, except while a reply is
-                    # audibly playing: then they feed the wake-word model so
-                    # "hey jarvis" can interrupt (Milestone K barge-in).
+                    # audibly playing: then they feed the wake-word model and
+                    # a deliberately narrow "stop" / "cancel" recognizer.
+                    if _STOP_REQUESTED:
+                        _STOP_REQUESTED = False
+                        if cmd.playing:
+                            cmd.interrupted = True
+                            sd.stop()
+                            cmd.task.cancel()
+                            if stop_task is not None:
+                                stop_task.cancel()
+                                stop_task = None
+                            if cmd.spoken and not cmd.saved:
+                                await memory.save_message(
+                                    session_id, "assistant", " ".join(cmd.spoken) + " [interrupted]"
+                                )
+                            cmd = None
+                            stop_buffer = bytearray()
+                            _drain(pcm_q)
+                            voice.reset_wakeword()
+                            mode = "listening"
+                            continue
+                    if stop_task is not None and stop_task.done():
+                        try:
+                            said_stop = stop_task.result()
+                        except Exception as exc:
+                            print(f"WARNING: playback stop check failed: {exc}")
+                            said_stop = False
+                        stop_task = None
+                        if said_stop and cmd.playing:
+                            cmd.interrupted = True
+                            sd.stop()
+                            cmd.task.cancel()
+                            if cmd.spoken and not cmd.saved:
+                                await memory.save_message(
+                                    session_id, "assistant", " ".join(cmd.spoken) + " [interrupted]"
+                                )
+                            cmd = None
+                            stop_buffer = bytearray()
+                            _drain(pcm_q)
+                            voice.reset_wakeword()
+                            # Unlike wake-word barge-in, a bare "stop" does
+                            # not imply that the next words are a command.
+                            mode = "listening"
+                            continue
+
+                    if cmd.playing and settings.bare_stop_enabled:
+                        stop_buffer += chunk
+                        if len(stop_buffer) > _STOP_WINDOW_BYTES:
+                            del stop_buffer[:-_STOP_WINDOW_BYTES]
+                        now = time.monotonic()
+                        if (
+                            stop_task is None
+                            and len(stop_buffer) >= _STOP_MIN_BYTES
+                            and now - last_stop_check >= _STOP_CHECK_SECONDS
+                        ):
+                            # Transcription is off the event loop. Only one
+                            # check may run at once so it cannot compete with
+                            # the main command or build up CPU work.
+                            stop_task = asyncio.create_task(voice.is_stop_command(bytes(stop_buffer)))
+                            last_stop_check = now
+
                     if (
                         cmd.playing
                         and settings.bargein_enabled
@@ -142,6 +276,9 @@ async def run(session_id: str) -> None:
                         cmd.interrupted = True
                         sd.stop()
                         cmd.task.cancel()
+                        if stop_task is not None:
+                            stop_task.cancel()
+                            stop_task = None
                         if cmd.spoken and not cmd.saved:
                             # The stream was cancelled before agent saved the
                             # reply — keep history coherent with what was heard.
@@ -155,18 +292,27 @@ async def run(session_id: str) -> None:
                         command_buffer = bytearray()
                         silence_frames = 0
                         command_frames = 0
+                        stop_buffer = bytearray()
                     continue
                 finished = cmd
                 cmd = None  # pipeline finished (it drained + reset before exiting)
+                _STOP_REQUESTED = False
+                if stop_task is not None:
+                    stop_task.cancel()
+                    stop_task = None
+                stop_buffer = bytearray()
+                _set_status("listening")
                 # Milestone X — a reply was actually spoken: open the follow-up
                 # window so the next command needs no wake word. Empty-transcript
                 # and failed pipelines (nothing spoken) fall back to listening;
                 # barge-in never reaches here (it clears cmd in its own branch).
-                if settings.followup_window_seconds > 0 and finished.spoken:
+                pending = pending_state["action"]
+                pending_seconds = max(0.0, pending.expires_at - time.monotonic()) if pending else 0.0
+                if (settings.followup_window_seconds > 0 or pending_seconds > 0) and finished.spoken:
                     mode = "followup"
                     followup_frames = max(
                         1,
-                        int(settings.followup_window_seconds * voice.SAMPLE_RATE / voice.FRAME_SAMPLES),
+                        int(max(settings.followup_window_seconds, pending_seconds) * voice.SAMPLE_RATE / voice.FRAME_SAMPLES),
                     )
                     command_buffer = bytearray()
                     silence_frames = 0
@@ -207,22 +353,36 @@ async def run(session_id: str) -> None:
                 command_buffer = bytearray()
                 mode = "listening"
                 cmd = _Command()
+                _set_status("transcribing", "Turning your request into text.")
                 cmd.task = asyncio.create_task(
-                    _run_command(cmd, pcm, session_id, sd, output_device, pcm_q)
+                    _run_command(cmd, pcm, session_id, sd, output_device, pcm_q, pending_state)
                 )
     except asyncio.CancelledError:
         return
     finally:
+        if stop_task is not None:
+            stop_task.cancel()
         stream.stop()
         stream.close()
 
 
 async def _run_command(cmd: _Command, pcm: bytes, session_id: str, sd, output_device,
-                       pcm_q: queue.Queue) -> None:
+                       pcm_q: queue.Queue, pending_state: dict) -> None:
     try:
+        _set_status("transcribing", "Turning your request into text.")
         text = (await voice.transcribe_pcm(pcm)).strip()
         if text:  # empty = false wake trigger on background noise
-            await _stream_reply(cmd, text, session_id, sd, output_device)
+            resolved = await local_actions.resolve(text, pending_state["action"])
+            if resolved is not None:
+                reply, pending_state["action"] = resolved
+                await _speak_direct(cmd, reply, sd, output_device)
+            else:
+                requested = local_actions.request(text)
+                if requested is not None:
+                    pending_state["action"] = requested
+                    await _speak_direct(cmd, local_actions.prompt(requested), sd, output_device)
+                else:
+                    await _stream_reply(cmd, text, session_id, sd, output_device)
     except asyncio.CancelledError:
         raise  # barge-in — the mic loop already stopped audio, drained, and reset
     except Exception as e:
@@ -244,6 +404,7 @@ async def _stream_reply(cmd: _Command, text: str, session_id: str, sd, output_de
     """
     sentence_q: asyncio.Queue[str | None] = asyncio.Queue()
     wav_q: asyncio.Queue[tuple[str, bytes] | None] = asyncio.Queue(maxsize=2)
+    _set_status("thinking", "Generating an answer.")
     synth = asyncio.create_task(_synth_worker(sentence_q, wav_q))
     player = asyncio.create_task(_play_worker(cmd, wav_q, sd, output_device))
     buffer = ""
@@ -296,6 +457,8 @@ async def _synth_worker(sentence_q: asyncio.Queue, wav_q: asyncio.Queue) -> None
         if text is None:
             await wav_q.put(None)
             return
+        if _STATUS["state"] != "speaking":
+            _set_status("synthesizing", "Preparing the first spoken response.")
         wav = await voice.synthesize(text)
         await wav_q.put((text, wav))
 
@@ -312,6 +475,7 @@ async def _play_worker(cmd: _Command, wav_q: asyncio.Queue, sd, output_device) -
         # The barge-in window opens with the first audible audio and stays open
         # through inter-sentence gaps (playing is never cleared mid-reply).
         cmd.playing = True
+        _set_status("speaking", "Speaking — say stop or cancel to interrupt.")
         cmd.spoken.append(text)
         sd.play(samples, sample_rate, device=output_device)
         await asyncio.to_thread(sd.wait)

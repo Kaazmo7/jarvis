@@ -4,6 +4,7 @@
   --font-sans: var(--font-inter);
   --font-orbitron: var(--font-display);
   --font-hudmono: var(--font-hud-mono);
+  --font-termmono: var(--font-term-mono);
   --color-app-bg: var(--app-bg);
   --color-sidebar: var(--sidebar-bg);
   --color-surface: var(--surface);
@@ -14,16 +15,21 @@
   --color-accent: var(--accent);
 }
 
+/* Milestone BK — the visual overhaul. One family of blue-black surfaces
+   (replacing neutral zinc), depth via layered shadows + a 1px inner top
+   highlight, and the cyan accent used with conviction on primary actions. */
 :root {
   color-scheme: dark;
-  --app-bg: #09090b;
-  --sidebar-bg: #111113;
-  --surface: #18181b;
-  --surface-raised: #202024;
-  --line: #2d2d31;
-  --ink: #f4f4f5;
-  --muted: #a1a1aa;
+  --app-bg: #07090e;
+  --sidebar-bg: #0a0d13;
+  --surface: #10141c;
+  --surface-raised: #161b25;
+  --line: rgba(148, 163, 184, 0.14);
+  --ink: #eef2f7;
+  --muted: #8b94a7;
   --accent: #22d3ee;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --inner-light: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 html,
@@ -121,9 +127,30 @@ main:focus-visible { outline: none; }
 
 body {
   margin: 0;
-  background: var(--app-bg);
+  /* Ambient depth: a faint cyan bloom top-center and a cooler wash at the
+     edges, so the app never reads as one flat gray sheet. */
+  background:
+    radial-gradient(1200px 500px at 50% -10%, rgba(34, 211, 238, 0.055), transparent 60%),
+    radial-gradient(900px 600px at 100% 110%, rgba(56, 89, 179, 0.05), transparent 55%),
+    var(--app-bg);
+  background-attachment: fixed;
   color: var(--ink);
   font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Quiet, panel-native scrollbars everywhere (the terminal already had them). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 112, 132, 0.45) transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(100, 112, 132, 0.45);
+  background-clip: padding-box;
 }
 
 button,
@@ -135,42 +162,92 @@ input { font: inherit; }
 }
 
 .surface-card {
-  background: var(--surface);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 45%), var(--surface);
   border: 1px solid var(--line);
   border-radius: 0.875rem;
+  box-shadow: var(--inner-light), var(--shadow-card);
 }
 
 .surface-raised {
-  background: var(--surface-raised);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 45%), var(--surface-raised);
   border: 1px solid var(--line);
   border-radius: 0.875rem;
+  box-shadow: var(--inner-light), var(--shadow-card);
+}
+
+/* The Jarvis-side message panel — same family as surface-card, tuned for
+   long-form reading (no heavy drop shadow under every paragraph). */
+.bubble-jarvis {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 55%), var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--inner-light), 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+/* The user's message — a lit cyan panel instead of a flat white block. */
+.bubble-user {
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.16), rgba(34, 211, 238, 0.07));
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 12px rgba(8, 145, 178, 0.10);
+  color: var(--ink);
+}
+
+/* Docked terminal: xterm owns the text palette; this keeps its chrome equally
+   quiet and makes the scrollbar feel native to the panel rather than a web
+   page embedded inside it. */
+.terminal-stage .xterm { height: 100%; }
+.terminal-stage .xterm-viewport {
+  scrollbar-color: rgba(82, 92, 107, 0.7) transparent;
+  scrollbar-width: thin;
+}
+.terminal-stage .xterm-viewport::-webkit-scrollbar { width: 8px; }
+.terminal-stage .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+.terminal-stage .xterm-viewport::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(82, 92, 107, 0.7);
+  background-clip: padding-box;
 }
 
 .field-calm {
-  background: #111113;
+  background: rgba(4, 6, 10, 0.6);
   border: 1px solid var(--line);
   border-radius: 0.625rem;
   color: var(--ink);
   outline: none;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.field-calm::placeholder { color: #71717a; }
+.field-calm::placeholder { color: #667085; }
 .field-calm:focus {
-  border-color: rgba(34, 211, 238, 0.65);
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.08);
+  border-color: rgba(34, 211, 238, 0.55);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 3px rgba(34, 211, 238, 0.10), 0 0 18px rgba(34, 211, 238, 0.07);
 }
 
 .button-primary {
-  background: #f4f4f5;
-  color: #18181b;
-  border: 1px solid #f4f4f5;
+  background: linear-gradient(180deg, #67e8f9, #22d3ee 55%, #0ea5c4);
+  color: #04121a;
+  font-weight: 600;
+  border: 1px solid rgba(103, 232, 249, 0.5);
   border-radius: 0.625rem;
-  transition: background 150ms ease, opacity 150ms ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 10px rgba(34, 211, 238, 0.22);
+  transition: filter 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
-.button-primary:hover { background: #d4d4d8; }
-.button-primary:disabled { opacity: 0.4; }
+.button-primary:hover {
+  filter: brightness(1.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 16px rgba(34, 211, 238, 0.34);
+}
+.button-primary:disabled { opacity: 0.4; filter: none; }
+
+/* Display headings — a soft white→slate vertical fade so large type has
+   sheen instead of flat #fff. */
+.text-hero {
+  background: linear-gradient(180deg, #ffffff, #b8c2d4);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
 
 @keyframes msg-in {
   0% { opacity: 0; transform: translateY(6px); }

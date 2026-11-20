@@ -40,6 +40,8 @@ const PROVIDER_LABEL: Record<string, string> = {
   claude: "Claude (recommended)",
   openai: "OpenAI (ChatGPT)",
   gemini: "Google Gemini",
+  nvidia: "NVIDIA NIM (cloud)",
+  groq: "Groq (cloud, fast)",
   ollama: "Ollama — local, on this PC",
 };
 
@@ -47,6 +49,8 @@ const PROVIDER_KEY_HELP: Record<string, { label: string; url: string }> = {
   claude: { label: "console.anthropic.com → API keys", url: "https://console.anthropic.com/settings/keys" },
   openai: { label: "platform.openai.com → API keys", url: "https://platform.openai.com/api-keys" },
   gemini: { label: "aistudio.google.com → Get API key", url: "https://aistudio.google.com/apikey" },
+  nvidia: { label: "build.nvidia.com → Get API Key", url: "https://build.nvidia.com" },
+  groq: { label: "console.groq.com → API Keys", url: "https://console.groq.com/keys" },
 };
 
 const INPUT_CLASS =
@@ -456,8 +460,9 @@ export default function SetupWizard() {
               </p>
               <ul className="text-xs text-zinc-400 leading-relaxed space-y-1 list-none pl-0">
                 <li>
-                  <span className="text-zinc-200">Easiest —</span> a cloud brain (Claude, OpenAI, or
-                  Gemini): paste an API key and it works instantly. Costs a small amount per use.
+                  <span className="text-zinc-200">Easiest —</span> a cloud brain (Claude, OpenAI,
+                  Gemini, NVIDIA NIM, or Groq): paste an API key and it works instantly. Costs a
+                  small amount per use (Groq's free tier is fast and generous).
                 </li>
                 <li>
                   <span className="text-zinc-200">Private &amp; free —</span> Ollama runs entirely on
@@ -476,7 +481,7 @@ export default function SetupWizard() {
                   onChange={(e) => setValues((prev) => ({ ...prev, llm_provider: e.target.value }))}
                   className={INPUT_CLASS}
                 >
-                  {["claude", "openai", "gemini", "ollama"].map((o) => (
+                  {["claude", "openai", "gemini", "nvidia", "groq", "ollama"].map((o) => (
                     <option key={o} value={o} className="bg-zinc-900">{PROVIDER_LABEL[o] ?? o}</option>
                   ))}
                 </select>
@@ -509,6 +514,20 @@ export default function SetupWizard() {
                 <>
                   {field("google_api_key", "Google API key", "password")}
                   {keyHelp("gemini")}
+                </>
+              )}
+              {provider === "nvidia" && (
+                <>
+                  {field("nvidia_api_key", "NVIDIA NIM API key", "password")}
+                  {keyHelp("nvidia")}
+                  {field("nvidia_model", "NVIDIA NIM model")}
+                </>
+              )}
+              {provider === "groq" && (
+                <>
+                  {field("groq_api_key", "Groq API key", "password")}
+                  {keyHelp("groq")}
+                  {field("groq_model", "Groq model")}
                 </>
               )}
               {provider === "ollama" && (

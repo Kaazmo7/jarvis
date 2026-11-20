@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+import re
 from pathlib import Path
 
 import aiosqlite
@@ -81,6 +82,7 @@ async def init_db() -> None:
             CREATE TABLE IF NOT EXISTS facts (
                 key         TEXT PRIMARY KEY,
                 value       TEXT NOT NULL,
+                pinned      BOOLEAN NOT NULL DEFAULT 0,
                 updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
 
@@ -259,6 +261,43 @@ async def init_db() -> None:
                 created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+
+            -- Custom zero-LLM voice/chat phrases (quick_commands.py): a
+            -- user-defined trigger ("daddy's home") mapped to a light/switch
+            -- action, matched exactly (normalized) with no model round-trip —
+            -- Settings-managed since a phrase is personal and shouldn't need a
+            -- code change. phrase is UNIQUE on its normalized form.
+            CREATE TABLE IF NOT EXISTS custom_phrases (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                phrase        TEXT NOT NULL UNIQUE,
+                action        TEXT NOT NULL,            -- on | off | toggle | none
+                device_filter TEXT NOT NULL DEFAULT '', -- substring match; '' = all lights/switches
+                spotify_query TEXT NOT NULL DEFAULT '', -- optional query to start playing
+                brightness_pct INTEGER,                 -- optional 1-100 scene brightness
+                rgb_color TEXT NOT NULL DEFAULT '',     -- optional "r,g,b" scene color
+                created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            -- Structured multi-action room scenes. Kept separate from legacy
+            -- phrases so existing zero-LLM shortcuts stay fully compatible.
+            CREATE TABLE IF NOT EXISTS room_scenes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                trigger TEXT NOT NULL UNIQUE,
+                actions_json TEXT NOT NULL DEFAULT '[]',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS routines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                scene_trigger TEXT NOT NULL DEFAULT '',
+                schedule TEXT NOT NULL DEFAULT '',
+                condition TEXT NOT NULL DEFAULT '',
+                enabled BOOLEAN NOT NULL DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         # Phase 35 migration — reminders tables created before the condition
         # column existed need it added (CREATE TABLE IF NOT EXISTS won't).
@@ -266,6 +305,10 @@ async def init_db() -> None:
             columns = [row[1] for row in await cursor.fetchall()]
         if "condition" not in columns:
             await db.execute("ALTER TABLE reminders ADD COLUMN condition TEXT NOT NULL DEFAULT ''")
+        async with db.execute("PRAGMA table_info(facts)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "pinned" not in columns:
+            await db.execute("ALTER TABLE facts ADD COLUMN pinned BOOLEAN NOT NULL DEFAULT 0")
         async with db.execute("PRAGMA table_info(task_results)") as cursor:
             columns = [row[1] for row in await cursor.fetchall()]
         if "status" not in columns:
@@ -286,6 +329,16 @@ async def init_db() -> None:
                 "    WHERE c2.session_id = conversations.session_id AND c2.id < conversations.id"
                 ")"
             )
+        async with db.execute("PRAGMA table_info(custom_phrases)") as cursor:
+            columns = [row[1] for row in await cursor.fetchall()]
+        if "spotify_query" not in columns:
+            await db.execute(
+                "ALTER TABLE custom_phrases ADD COLUMN spotify_query TEXT NOT NULL DEFAULT ''"
+            )
+        if "brightness_pct" not in columns:
+            await db.execute("ALTER TABLE custom_phrases ADD COLUMN brightness_pct INTEGER")
+        if "rgb_color" not in columns:
+            await db.execute("ALTER TABLE custom_phrases ADD COLUMN rgb_color TEXT NOT NULL DEFAULT ''")
         # After the column exists either way — an old DB's executescript above
         # couldn't have created this index (no such column yet).
         await db.execute(
@@ -297,6 +350,13 @@ async def init_db() -> None:
             columns = [row[1] for row in await cursor.fetchall()]
         if "tools_used" not in columns:
             await db.execute("ALTER TABLE conversations ADD COLUMN tools_used TEXT")
+        # Editable, disabled-by-default dorm routine starters. A scene is only
+        # run after the owner links/creates its matching trigger.
+        await db.executemany(
+            "INSERT OR IGNORE INTO routines (name, scene_trigger, schedule, condition) VALUES (?, ?, ?, ?)",
+            [("Good morning", "good morning", "07:30 weekdays", "when occupancy is detected"), ("Leaving", "leaving", "", "after 15 minutes without motion"), ("Movie night", "movie night", "20:00 weekends", ""), ("Focus mode", "focus mode", "09:00 weekdays", ""), ("Bedtime", "bedtime", "23:30 daily", "")],
+        )
+        await db.commit()
         async with db.execute("PRAGMA table_info(sessions)") as cursor:
             columns = [row[1] for row in await cursor.fetchall()]
         if "active_leaf_id" not in columns:
@@ -590,6 +650,51 @@ async def get_facts() -> dict[str, str]:
         async with db.execute("SELECT key, value FROM facts ORDER BY key") as cursor:
             rows = await cursor.fetchall()
     return {r["key"]: r["value"] for r in rows}
+
+
+def _query_terms(text: str) -> set[str]:
+    return {word for word in re.findall(r"[a-z0-9']+", text.lower()) if len(word) > 2}
+
+
+async def context_for_turn(query: str, session_id: str) -> dict[str, list[str] | str]:
+    """Tiered, bounded memory context for one turn.
+
+    Core memory is the user-controlled pinned facts; stable facts and episodic
+    assistant observations are scored by query overlap plus recency. Optional
+    semantic hits complement this lexical path when the local embedding model is
+    enabled. This avoids stuffing every saved fact into every prompt.
+    """
+    terms = _query_terms(query)
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT key, value, pinned, updated_at FROM facts ORDER BY updated_at DESC") as cursor:
+            facts = [dict(row) for row in await cursor.fetchall()]
+        # Episodic memory must follow the active conversation path. Fetching
+        # every assistant row leaks replies from abandoned edit/retry branches
+        # back into the model's system prompt.
+        leaf = await _active_leaf(db, session_id)
+        path = await _get_path(db, leaf, 40) if leaf is not None else []
+        episodes = [dict(row) for row in reversed(path) if row["role"] == "assistant"]
+    pinned = [f"{row['key']}: {row['value']}" for row in facts if row["pinned"]]
+    scored = []
+    for index, row in enumerate(facts):
+        overlap = len(terms & _query_terms(f"{row['key']} {row['value']}"))
+        if overlap or row["pinned"]:
+            scored.append((overlap * 10 + (5 if row["pinned"] else 0) - index * .05, f"{row['key']}: {row['value']}"))
+    relevant_facts = [value for _, value in sorted(scored, reverse=True) if value not in pinned][:6]
+    ranked_episodes = []
+    for index, row in enumerate(episodes):
+        overlap = len(terms & _query_terms(row["content"]))
+        if overlap:
+            ranked_episodes.append((overlap * 10 - index * .1, " ".join(row["content"].split())[:360]))
+    episodic = [value for _, value in sorted(ranked_episodes, reverse=True)[:3]]
+    if get_settings().semantic_memory_enabled and terms:
+        import semantic
+        for hit in await semantic.search(query, kinds=["fact", "note"], k=3):
+            line = f"Related {hit['kind']}: {hit['text'][:300]}"
+            if line not in relevant_facts and line not in episodic:
+                episodic.append(line)
+    return {"pinned": pinned[:8], "facts": relevant_facts, "episodes": episodic, "summary": await get_summary(session_id)}
 
 
 async def get_sleep_cursor(key: str) -> int:
@@ -1081,6 +1186,145 @@ async def set_webhook_enabled(webhook_id: int, enabled: bool) -> bool:
 async def delete_webhook(webhook_id: int) -> bool:
     async with aiosqlite.connect(_db_path()) as db:
         cursor = await db.execute("DELETE FROM webhooks WHERE id = ?", (webhook_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+def _normalize_phrase(phrase: str) -> str:
+    """Lowercased, whitespace-collapsed, trailing punctuation stripped — so
+    "Daddy's home!" (typed) and "daddy's home" (STT) match the same row."""
+    normalized = " ".join(phrase.strip().lower().split()).rstrip(".!?")
+    return re.sub(r"\s+(?:please|pls)$", "", normalized)
+
+
+async def create_custom_phrase(
+    phrase: str, action: str, device_filter: str = "", spotify_query: str = "",
+    brightness_pct: int | None = None, rgb_color: str = "",
+) -> int:
+    """quick_commands.py trigger phrase → light/switch action. Raises
+    aiosqlite.IntegrityError if the normalized phrase is already registered;
+    the API turns that into a 409."""
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO custom_phrases (phrase, action, device_filter, spotify_query, brightness_pct, rgb_color) VALUES (?, ?, ?, ?, ?, ?)",
+            (_normalize_phrase(phrase), action, device_filter, spotify_query, brightness_pct, rgb_color),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_custom_phrases() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, phrase, action, device_filter, spotify_query, brightness_pct, rgb_color, created_at "
+            "FROM custom_phrases ORDER BY id"
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(r) for r in rows]
+
+
+async def find_custom_phrase(text: str) -> dict | None:
+    """Exact match on the normalized form — quick_commands.py's matcher."""
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, phrase, action, device_filter, spotify_query, brightness_pct, rgb_color FROM custom_phrases WHERE phrase = ?",
+            (_normalize_phrase(text),),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return dict(row) if row else None
+
+
+async def delete_custom_phrase(phrase_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM custom_phrases WHERE id = ?", (phrase_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def create_room_scene(name: str, trigger: str, actions: list[dict]) -> int:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute(
+            "INSERT INTO room_scenes (name, trigger, actions_json) VALUES (?, ?, ?)",
+            (name.strip(), _normalize_phrase(trigger), json.dumps(actions)),
+        )
+        await db.commit()
+        return cursor.lastrowid
+
+
+async def list_room_scenes() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM room_scenes ORDER BY name COLLATE NOCASE") as cursor:
+            rows = await cursor.fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["actions"] = json.loads(item.pop("actions_json"))
+        result.append(item)
+    return result
+
+
+async def get_room_scene(scene_id: int) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM room_scenes WHERE id = ?", (scene_id,)) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    item["actions"] = json.loads(item.pop("actions_json"))
+    return item
+
+
+async def find_room_scene_trigger(text: str) -> dict | None:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM room_scenes WHERE trigger = ?", (_normalize_phrase(text),)) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    item["actions"] = json.loads(item.pop("actions_json"))
+    return item
+
+
+async def delete_room_scene(scene_id: int) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("DELETE FROM room_scenes WHERE id = ?", (scene_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def list_routines() -> list[dict]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM routines ORDER BY id") as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def update_routine(routine_id: int, enabled: bool, scene_trigger: str, schedule: str, condition: str) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("UPDATE routines SET enabled=?, scene_trigger=?, schedule=?, condition=? WHERE id=?", (enabled, _normalize_phrase(scene_trigger), schedule.strip(), condition.strip(), routine_id))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def memory_dashboard() -> dict:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT key, value, pinned, updated_at FROM facts ORDER BY pinned DESC, updated_at DESC") as cursor:
+            facts = [dict(row) for row in await cursor.fetchall()]
+        async with db.execute("SELECT content, created_at FROM conversations WHERE role='assistant' ORDER BY id DESC LIMIT 12") as cursor:
+            decisions = [dict(row) for row in await cursor.fetchall()]
+    preferences = [fact for fact in facts if any(word in fact["key"].lower() for word in ("prefer", "favorite", "default", "usually", "like"))]
+    return {"facts": facts, "preferences": preferences, "recent_decisions": decisions}
+
+
+async def set_fact_pinned(key: str, pinned: bool) -> bool:
+    async with aiosqlite.connect(_db_path()) as db:
+        cursor = await db.execute("UPDATE facts SET pinned=? WHERE key=?", (pinned, key))
         await db.commit()
         return cursor.rowcount > 0
 

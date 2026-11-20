@@ -26,6 +26,7 @@ export type ChatResponse = {
   approval_id?: string | null;
   approval_description?: string | null;
   tools_used?: string[];
+  tool_details?: string[];
   images?: string[];
 };
 
@@ -112,12 +113,22 @@ export async function synthesizeSpeech(text: string, token: string): Promise<Blo
   return res.blob();
 }
 
+export async function stopLocalVoice(token: string): Promise<boolean> {
+  const res = await fetch(`${apiBase()}/voice/stop`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Could not stop local voice");
+  return Boolean((await res.json()).stopped);
+}
+
 export type StreamEvent =
   | { type: "token"; text: string }
-  | { type: "tool_start"; name: string }
-  | { type: "tool"; name: string }
+  | { type: "tool_start"; name: string; detail?: string }
+  | { type: "tool"; name: string; detail?: string }
   | { type: "approval"; id: string; description: string }
-  | { type: "done"; session_id: string; tools_used: string[]; images?: string[] }
+  | { type: "done"; session_id: string; tools_used: string[]; tool_details?: string[]; images?: string[] }
   | { type: "error"; message: string; session_id: string };
 
 async function* streamEvents(
@@ -357,7 +368,10 @@ export type SetupStatus = {
   calendar: { configured: boolean };
   weather: { configured: boolean };
   twofa: { enabled: boolean };
-  voice: { piper: boolean; kokoro: boolean; wakeword: boolean };
+  voice: {
+    piper: boolean; kokoro: boolean; wakeword: boolean;
+    local?: { state: string; detail: string };
+  };
   playwright: { chromium: boolean };
 };
 
@@ -388,6 +402,51 @@ export async function getSetupStatus(token: string): Promise<SetupStatus> {
   return (await getAuthed("/setup/status", token)).json();
 }
 
+export type RoomLight = {
+  id: string;
+  name: string;
+  state: string;
+  available: boolean;
+  brightness: number | null;
+  color: number[] | null;
+  aliases: string[];
+};
+
+export type RoomLights = { configured: boolean; lights: RoomLight[] };
+
+export async function getRoomLights(token: string): Promise<RoomLights> {
+  return (await getAuthed("/room/lights", token)).json();
+}
+
+export type RoomSensor = { id: string; name: string; kind: string; state: string; unit: string; available: boolean };
+export type RoomStatus = { configured: boolean; sensors: RoomSensor[] };
+
+export async function getRoomStatus(token: string): Promise<RoomStatus> {
+  return (await getAuthed("/room/status", token)).json();
+}
+
+export async function controlRoomLight(id: string, action: "on" | "off" | "toggle", token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/room/lights/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail || "Could not control that light");
+  }
+}
+
+export async function setRoomLightBrightness(id: string, brightnessPct: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/room/lights/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ brightness_pct: brightnessPct }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || "Could not set brightness");
+}
+
 // Copy-pasteable troubleshooting dump (version, platform, brain, log tail).
 export async function getDiagnostics(token: string): Promise<string> {
   return (await getAuthed("/diagnostics", token)).json().then((d) => d.text as string);
@@ -398,6 +457,7 @@ export type HealthInfo = {
   version: string;
   build_date: string | null;
   update?: { available: boolean; latest: string | null; url: string | null };
+  voice?: { state: string; detail: string };
   // True only for a local caller on a fresh install (default credentials) —
   // lets the login page hint the default login without leaking it off-machine.
   setup_needed?: boolean;
@@ -580,6 +640,55 @@ export async function deleteWebhook(id: number, token: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete webhook");
 }
 
+// Custom zero-LLM voice/chat phrases (backend/quick_commands.py + phrases_api.py):
+// an exact trigger phrase ("daddy's home") mapped to a light/switch action, matched
+// with no model round-trip whether typed or spoken through the wake-word voice loop.
+export type CustomPhrase = {
+  id: number;
+  phrase: string;
+  action: "on" | "off" | "toggle" | "none";
+  device_filter: string;
+  spotify_query: string;
+  brightness_pct: number | null;
+  rgb_color: string;
+  created_at: string;
+};
+
+export async function listPhrases(token: string): Promise<CustomPhrase[]> {
+  return (await getAuthed("/phrases", token)).json();
+}
+
+export async function createPhrase(
+  phrase: string,
+  action: string,
+  deviceFilter: string,
+  spotifyQuery: string,
+  token: string,
+  brightnessPct?: number | null,
+  rgbColor = ""
+): Promise<{ id: number }> {
+  const res = await fetch(`${apiBase()}/phrases`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ phrase, action, device_filter: deviceFilter, spotify_query: spotifyQuery, brightness_pct: brightnessPct, rgb_color: rgbColor }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to create phrase");
+  }
+  return res.json();
+}
+
+export async function deletePhrase(id: number, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/phrases/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to delete phrase");
+}
+
 // Milestone Z — recurring scheduled tasks (created via chat; managed here).
 export type ScheduledTask = {
   id: number;
@@ -753,6 +862,82 @@ export async function getLlmMetrics(token: string, limit = 50): Promise<LlmMetri
   return (await getAuthed(`/metrics/llm?limit=${limit}`, token)).json();
 }
 
+export type PerformanceStage = { calls: number; last_ms: number; avg_ms: number; p95_ms: number };
+export type PerformanceMetrics = { stages: Record<string, PerformanceStage> };
+
+export async function getPerformanceMetrics(token: string): Promise<PerformanceMetrics> {
+  return (await getAuthed("/metrics/performance", token)).json();
+}
+
+export async function exportPersonalSetup(token: string): Promise<Blob> {
+  const res = await fetch(`${apiBase()}/transfer/export`, { headers: { Authorization: `Bearer ${token}` } });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Failed to export setup");
+  return res.blob();
+}
+
+export async function importPersonalSetup(data: unknown, token: string): Promise<{ settings_imported: number; phrases_imported: number }> {
+  const res = await fetch(`${apiBase()}/transfer/import`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to import setup");
+  return res.json();
+}
+
+export type SceneAction = { kind: "lights" | "spotify" | "launch"; target: string; action: "on" | "off" | "toggle" | "play"; brightness_pct?: number | null; rgb_color?: string };
+export type RoomScene = { id: number; name: string; trigger: string; actions: SceneAction[]; created_at: string; updated_at: string };
+export async function listScenes(token: string): Promise<RoomScene[]> { return (await getAuthed("/scenes", token)).json(); }
+export async function createScene(name: string, trigger: string, actions: SceneAction[], token: string): Promise<{ id: number }> {
+  const res = await fetch(`${apiBase()}/scenes`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ name, trigger, actions }) });
+  handleUnauthorized(res); if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to save scene"); return res.json();
+}
+export async function runScene(id: number, token: string): Promise<{ name: string; results: string[] }> { const res = await fetch(`${apiBase()}/scenes/${id}/run`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to run scene"); return res.json(); }
+export async function deleteScene(id: number, token: string): Promise<void> { const res = await fetch(`${apiBase()}/scenes/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to delete scene"); }
+
+export type DeskSnapshot = { weather: string; calendar: string; now_playing: string; presence: RoomSensor | null };
+export async function getDeskSnapshot(token: string): Promise<DeskSnapshot> { return (await getAuthed("/desk/snapshot", token)).json(); }
+export type MediaTrack = { name: string; artists: string; album: string; artwork: string; duration_ms: number; progress_ms: number };
+export type MediaQueueItem = { name: string; artists: string; artwork: string };
+export type MediaPlaylist = { name: string; uri: string; artwork: string; tracks: number };
+export type MediaStatus = { spotify: { configured: boolean; playing?: boolean; volume?: number | null; track?: MediaTrack | null; error?: string }; queue: MediaQueueItem[]; playlists: MediaPlaylist[]; apps: string[] };
+export async function getMediaStatus(token: string): Promise<MediaStatus> { return (await getAuthed("/media/status", token)).json(); }
+export async function controlMedia(action: "pause" | "next" | "resume", token: string): Promise<{ result: string }> { const res = await fetch(`${apiBase()}/media/${action}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Media control failed"); return res.json(); }
+export async function setMediaVolume(level: number, token: string): Promise<void> { const res = await fetch(`${apiBase()}/media/volume/${level}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Volume change failed"); }
+export async function playMediaPlaylist(uri: string, token: string): Promise<{ result: string }> {
+  const res = await fetch(`${apiBase()}/media/playlist?uri=${encodeURIComponent(uri)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("Playlist start failed");
+  return res.json();
+}
+export type OrganizerFile = { name: string; category: string; size: number; version: string };
+export type OrganizerResult = { moved: string[]; failed: { name: string; reason: string }[] };
+export async function getOrganizerPlan(token: string): Promise<{ files: OrganizerFile[] }> { return (await getAuthed("/organizer/plan", token)).json(); }
+export async function applyOrganizer(files: OrganizerFile[], token: string): Promise<OrganizerResult> {
+  const names = files.map(({ name }) => name);
+  const versions = Object.fromEntries(files.map(({ name, version }) => [name, version]));
+  const res = await fetch(`${apiBase()}/organizer/apply`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ names, versions }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error("File organization failed");
+  return res.json();
+}
+export type SkillCatalog = { installed: SkillInfo[]; starters: (SkillInfo & { installed: boolean })[] };
+export async function getSkillCatalog(token: string): Promise<SkillCatalog> { return (await getAuthed("/skills/catalog", token)).json(); }
+export async function installStarterSkill(name: string, token: string): Promise<void> { const res = await fetch(`${apiBase()}/skills/catalog/${encodeURIComponent(name)}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error("Skill install failed"); }
+export type Routine = { id: number; name: string; scene_trigger: string; schedule: string; condition: string; enabled: boolean };
+export async function listRoutines(token: string): Promise<Routine[]> { return (await getAuthed("/routines", token)).json(); }
+export async function updateRoutine(routine: Routine, token: string): Promise<void> { const res = await fetch(`${apiBase()}/routines/${routine.id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(routine) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to save routine"); }
+export async function runRoutine(id: number, token: string): Promise<{ results: string[] }> { const res = await fetch(`${apiBase()}/routines/${id}/run`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }); handleUnauthorized(res); if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Failed to run routine"); return res.json(); }
+export type MemoryFact = { key: string; value: string; pinned: boolean; updated_at: string };
+export type MemoryDashboard = { facts: MemoryFact[]; preferences: MemoryFact[]; recent_decisions: { content: string; created_at: string }[] };
+export async function getMemoryDashboard(token: string): Promise<MemoryDashboard> { return (await getAuthed("/memory/dashboard", token)).json(); }
+export async function pinMemoryFact(key: string, pinned: boolean, token: string): Promise<void> { const res = await fetch(`${apiBase()}/memory/facts/pin?key=${encodeURIComponent(key)}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ pinned }) }); handleUnauthorized(res); if (!res.ok) throw new Error("Failed to pin memory"); }
+
 // Milestone J — 2FA (TOTP) enrollment.
 export type TwoFAGenerate = { secret: string; uri: string; qr: string };
 
@@ -790,4 +975,60 @@ export async function disable2FA(code: string, token: string): Promise<void> {
     const detail = (await res.json().catch(() => null))?.detail;
     throw new Error(typeof detail === "string" ? detail : "Failed to disable 2FA");
   }
+}
+
+// Milestone BH — workspace panels (terminal, browser view, session diffs).
+export type WorkspaceEdit = { path: string; ts: number; created: boolean; diff: string };
+
+export type BrowserState =
+  | { active: true; url: string; title: string; screenshot: string }
+  | { active: false; error?: string };
+
+export async function getWorkspaceDiffs(token: string): Promise<WorkspaceEdit[]> {
+  return (await (await getAuthed("/workspace/diffs", token)).json()).edits;
+}
+
+export async function getBrowserState(token: string): Promise<BrowserState> {
+  return (await getAuthed("/workspace/browser", token)).json();
+}
+
+// Milestone BN — user-driven actions against the agent's browser session.
+export type BrowserAction =
+  | { kind: "navigate"; url: string }
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "press"; key: string }
+  | { kind: "scroll"; dy: number }
+  | { kind: "back" }
+  | { kind: "reload" };
+
+export async function sendBrowserAction(
+  action: BrowserAction,
+  token: string
+): Promise<{ result: string; state: BrowserState }> {
+  const res = await fetch(`${apiBase()}/workspace/browser/action`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(action),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail ?? "Browser action failed");
+  return res.json();
+}
+
+export async function runWorkspaceCommand(
+  command: string,
+  token: string
+): Promise<{ output: string; cwd: string }> {
+  const res = await fetch(`${apiBase()}/workspace/shell`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ command }),
+  });
+  handleUnauthorized(res);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Command failed");
+  }
+  return res.json();
 }

@@ -9,6 +9,7 @@ python-multipart>=0.0.12
 
 # Phase 1b — LLM
 litellm>=1.52.0
+orjson>=3.10.0   # transitive dep of litellm's MCP handler, only imported once tools= is passed — not declared by litellm itself
 
 # Phase 1c — Memory
 aiosqlite>=0.20.0
@@ -77,6 +78,9 @@ qrcode>=7.4.0
 # Milestone AR — secrets at rest in the OS credential store (Windows Credential
 # Manager via the built-in WinVaultKeyring backend). Off by default.
 keyring>=25.0.0
+
+# Milestone BI — Windows ConPTY backend (stdlib pty is used on POSIX).
+pywinpty>=2.0.13; sys_platform == "win32"
 
 # Milestone AB — semantic memory: numpy for the brute-force cosine over stored
 # embedding vectors (already present transitively; pinned direct now that it's

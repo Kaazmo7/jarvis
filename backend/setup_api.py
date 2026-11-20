@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 import agent
 import envfile
+import local_voice
 import secrets_store
 import voice
 from auth import get_current_user
@@ -49,6 +50,7 @@ _FIELDS: dict[str, _FieldMeta] = {
     # Security — read per-request via get_settings(), so NOT restart_required
     "remote_tool_restrictions": _FieldMeta(),
     "taint_tool_restrictions": _FieldMeta(),
+    "terminal_enabled": _FieldMeta(restart_required=True),
     # Milestone AP — run_code python sandbox tier (off | docker); read per call
     "code_sandbox": _FieldMeta(),
     # Milestone AR — the one-time secret migration runs at startup, so a restart
@@ -63,6 +65,11 @@ _FIELDS: dict[str, _FieldMeta] = {
     "ollama_base_url": _FieldMeta(),
     "ollama_model": _FieldMeta(),
     "ollama_vision_model": _FieldMeta(),
+    "ollama_num_ctx": _FieldMeta(),
+    "nvidia_api_key": _FieldMeta(secret=True),
+    "nvidia_model": _FieldMeta(),
+    "groq_api_key": _FieldMeta(secret=True),
+    "groq_model": _FieldMeta(),
     # Milestone AB — semantic memory: enabling backfills at startup (restart);
     # embedding_model is pulled through the Ollama installer like the others
     "semantic_memory_enabled": _FieldMeta(restart_required=True),
@@ -119,16 +126,23 @@ _FIELDS: dict[str, _FieldMeta] = {
     "announce_enabled": _FieldMeta(),
     # Voice wake-word tuning
     "wakeword_threshold": _FieldMeta(),
+    "wakeword_model": _FieldMeta(restart_required=True),
+    "wakeword_verifier_threshold": _FieldMeta(restart_required=True),
     "silence_rms_threshold": _FieldMeta(),
     "silence_frames_to_stop": _FieldMeta(),
+    "voice_sentence_min_chars": _FieldMeta(),
     "max_command_frames": _FieldMeta(),
     # Native always-on local voice — the loop is started (or not) in lifespan
     "local_voice_enabled": _FieldMeta(restart_required=True),
+    "local_voice_muted": _FieldMeta(),
+    "tts_voice": _FieldMeta(),
+    "custom_piper_model": _FieldMeta(),
     "audio_input_device": _FieldMeta(restart_required=True),
     "audio_output_device": _FieldMeta(restart_required=True),
     # Barge-in — read per-frame via get_settings(), no restart needed
     "bargein_enabled": _FieldMeta(),
     "bargein_threshold": _FieldMeta(),
+    "bare_stop_enabled": _FieldMeta(),
     # Follow-up window — read per-frame, no restart needed
     "followup_window_seconds": _FieldMeta(),
     # CORS middleware is configured at import time
@@ -149,12 +163,19 @@ _LLM_FIELDS = {
     "ollama_base_url",
     "ollama_model",
     "ollama_vision_model",
+    "ollama_num_ctx",
+    "nvidia_api_key",
+    "nvidia_model",
+    "groq_api_key",
+    "groq_model",
 }
 
 _PROVIDER_KEY_FIELDS = {
     "claude": "anthropic_api_key",
     "openai": "openai_api_key",
     "gemini": "google_api_key",
+    "nvidia": "nvidia_api_key",
+    "groq": "groq_api_key",
 }
 
 
@@ -328,11 +349,8 @@ async def setup_status(
             "kokoro": _safe(
                 lambda: voice._KOKORO_MODEL_PATH.exists() and voice._KOKORO_VOICES_PATH.exists()
             ),
-            "wakeword": _safe(
-                lambda: voice._WAKEWORD_MODEL_PATH.exists()
-                and voice._MELSPEC_MODEL_PATH.exists()
-                and voice._EMBEDDING_MODEL_PATH.exists()
-            ),
+            "wakeword": _safe(voice.wakeword_ready),
+            "local": local_voice.status(),
         },
         "playwright": {"chromium": _safe(_playwright_chromium_installed)},
     }
@@ -669,6 +687,8 @@ async def _test_llm() -> str:
     if settings.llm_provider == "ollama":
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     await llm.acomplete(kwargs, "setup")
     return f"Live round-trip OK on {kwargs['model']}"
 

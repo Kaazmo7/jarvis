@@ -90,6 +90,18 @@ Home Assistant (HA) integration — the iconic "turn off the lights" capability.
 
 **Live end-to-end is deferred until an HA instance exists** — the user will stand one up. Until then the tools return `_NOT_CONFIGURED`; the true acceptance test ("turn off the office light" actually toggling a physical device) runs once the URL+token point at a real HA.
 
+## Zero-LLM quick commands + custom voice phrases (VISION.md Milestone BO)
+
+`backend/quick_commands.py` is a deterministic bypass, not a tool — it pattern-matches the raw message text and calls a tool function directly, with no model round-trip. It's hooked into `agent.stream_chat()` right after the user message is saved but before any LLM call, which is the single choke point chat, `/chat/stream`, satellite devices, and the native voice loop all already funnel through — so a typed `/timer 5` and a spoken "set a five minute timer" (after "hey jarvis") hit the exact same matcher for free. Anything that doesn't match falls through to the normal chat path unchanged.
+
+**Built-in patterns:** timers (`/timer 5`, "set a timer for 5 minutes", "set a 20 minute timer for the oven", list/cancel — see `tools/timers.py`) and lights/switches (`/lights off`, "turn off the lights", "turn on the kitchen lights", "turn the living room lights off" — via a new `tools.homeassistant.find_and_control(name, action)` that fuzzy-matches a spoken/typed name against entity friendly_name/entity_id and controls every match; kept separate from the model's own `list_devices` → `control_device(entity_id, ...)` path, which already has an exact id).
+
+**Scope is deliberately narrow and enforced by a test, not a runtime check:** only tools already ungated (not in `agent._APPROVAL_REQUIRED`) and not remote-blocked in `tool_registry.py` are eligible, since this bypasses the approval state machine and the taint gate entirely — `tests/test_quick_commands.py::test_quick_command_tools_stay_ungated_and_remote_allowed` asserts it. Anything that mutates the host, reads sensitive data, or needs judgment belongs in the normal tool-calling path.
+
+**Custom phrases** extend this beyond fixed patterns for things that will never be generic enough to hardcode — "daddy's home" → turn on the lights matching "govee". Stored in the `custom_phrases` SQLite table (`memory.py`: `create_custom_phrase`/`list_custom_phrases`/`find_custom_phrase`/`delete_custom_phrase`), matched by exact normalized text (lowercased, whitespace-collapsed, trailing punctuation stripped) — checked first, before the built-in patterns. Managed via `backend/phrases_api.py` (`POST`/`GET`/`DELETE /phrases`, auth'd) and a Settings → Automation "Custom phrases" panel; the model never authors one — the whole point is a trigger that never reaches the LLM in the first place.
+
+A quick-command match still saves the assistant reply to history and logs the audit entry the same as a normal ungated tool call (`tools_used`/`tool_details` populated on the `done` event), so the HUD's per-message tool badge and the security log both show it happened, same as any other tool call.
+
 ## Voice timers (VISION.md Milestone Y)
 
 "Set a 5-minute timer" — table stakes for a voice assistant. `backend/tools/timers.py`: `set_timer(duration_seconds, label)`, `cancel_timer(timer_id)`, `list_timers()` — all ungated, registered as a `timers` group (keywords: timer/timers/countdown).

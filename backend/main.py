@@ -3,6 +3,7 @@ import base64
 import math
 import subprocess
 import sys
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,12 +21,15 @@ import json
 
 import activity
 import agent
+import calendar_server
 import device
 import llm
 import events
 import heartbeat
+import game_mode
 import local_voice
 import memory
+import performance
 import schedules
 import secrets_store
 import skills
@@ -36,16 +40,28 @@ import version
 import voice
 import webhooks
 from tools import timers as timers_tool
+from tools import homeassistant as homeassistant_tool
+from scenes_api import _run as run_scene
 from agent import setup_llm
 from sse_starlette.sse import EventSourceResponse
 from auth import decode_token, get_current_user, remote_bootstrap_blocked, router as auth_router
-from config import Settings, get_settings
+from config import Settings, get_settings, install_root
 from ratelimit import came_via_tunnel, limiter
 from devices_api import router as devices_router
+from desk_api import router as desk_router
 from memory_api import router as memory_router
+from phrases_api import router as phrases_router
 from schedules_api import router as schedules_router
+from scenes_api import router as scenes_router
 from setup_api import router as setup_router
+from room_api import router as room_router
+from routines_api import router as routines_router
+from transfer_api import router as transfer_router
 from webhooks_api import router as webhooks_router
+import workspace
+from media_api import router as media_router
+from organizer_api import router as organizer_router
+from workspace import router as workspace_router
 
 # Single-user app, no conversation-list UI — one continuous session rather than
 # a fresh uuid per page load (which made history/summarization meaningless).
@@ -54,19 +70,23 @@ DEFAULT_SESSION_ID = "main"
 _BACKEND_DIR = Path(__file__).parent
 
 
-def _radicale_ready(port: int) -> bool:
+def _radicale_ready(port: int, instance_id: str) -> bool:
     try:
-        _requests.get(f"http://127.0.0.1:{port}/", timeout=1)
-        return True
+        response = _requests.get(f"http://127.0.0.1:{port}/", timeout=1, allow_redirects=False)
+        return response.headers.get(calendar_server.READY_HEADER) == instance_id
     except _requests.RequestException:
         return False
 
 
-async def _wait_for_radicale(port: int, timeout: float = 15.0) -> None:
+async def _wait_for_radicale(
+    proc: subprocess.Popen, port: int, instance_id: str, timeout: float = 15.0,
+) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
-        if await asyncio.to_thread(_radicale_ready, port):
+        if proc.poll() is not None:
+            raise RuntimeError(f"Radicale exited during startup (code {proc.returncode})")
+        if await asyncio.to_thread(_radicale_ready, port, instance_id) and proc.poll() is None:
             return
         if loop.time() >= deadline:
             raise RuntimeError(f"Radicale did not start within {timeout:.0f}s")
@@ -138,6 +158,57 @@ async def _backup_loop() -> None:
         except Exception as e:
             print(f"WARNING: DB backup failed: {e}")
             await asyncio.sleep(3600)  # back off, retry in an hour
+
+
+async def _routines_loop() -> None:
+    """Evaluate enabled dorm routines without an LLM or a separate scheduler.
+
+    Supported schedule text is deliberately human-editable: ``07:30 weekdays``,
+    ``20:00 weekends``, or ``23:30 daily``. Presence conditions are similarly
+    explicit: ``when occupancy is detected`` and ``after N minutes without
+    motion``. Each time routine runs at most once per local calendar day.
+    """
+    import re
+    last_run: dict[int, str] = {}
+    absent_since: datetime | None = None
+    while True:
+        try:
+            now = datetime.now()
+            sensors = await homeassistant_tool.discover_room_status()
+            presence = [s for s in sensors if s["kind"] in {"occupancy", "motion"}]
+            occupied = any(s["state"].lower() == "on" for s in presence)
+            if presence:
+                absent_since = None if occupied else absent_since or now
+            for routine in await memory.list_routines():
+                if not routine["enabled"] or last_run.get(routine["id"]) == now.date().isoformat():
+                    continue
+                schedule = routine["schedule"].strip().lower()
+                time_match = re.fullmatch(r"(\d{1,2}:\d{2})\s+(daily|weekdays|weekends)", schedule)
+                scheduled_now = False
+                if time_match:
+                    weekdays = time_match.group(2)
+                    allowed = weekdays == "daily" or (weekdays == "weekdays" and now.weekday() < 5) or (weekdays == "weekends" and now.weekday() >= 5)
+                    scheduled_now = allowed and now.strftime("%H:%M") == time_match.group(1).zfill(5)
+                condition = routine["condition"].lower()
+                presence_now = condition == "when occupancy is detected" and occupied
+                absent_match = re.fullmatch(r"after (\d+) minutes without motion", condition)
+                absent_now = bool(absent_match and absent_since and (now - absent_since).total_seconds() >= int(absent_match.group(1)) * 60)
+                if not (scheduled_now or presence_now or absent_now):
+                    continue
+                scene = await memory.find_room_scene_trigger(routine["scene_trigger"])
+                last_run[routine["id"]] = now.date().isoformat()
+                if scene is None:
+                    await activity.record("routine", f"Routine needs a scene: {routine['name']}", f"Create a scene with trigger “{routine['scene_trigger']}”.", "warning", f"routine-missing:{routine['id']}:{last_run[routine['id']]}")
+                else:
+                    results = await run_scene(scene)
+                    await activity.record("routine", f"Routine ran: {routine['name']}", " ".join(results), "info", f"routine:{routine['id']}:{last_run[routine['id']]}")
+                events.notify()
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            print(f"WARNING: routine evaluation failed: {exc}")
+            await asyncio.sleep(60)
 
 
 # How far a conditional reminder is pushed back when its condition isn't true
@@ -221,6 +292,52 @@ async def _sweep_interrupted_tasks() -> None:
         events.notify()
 
 
+async def _stop_radicale(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        await asyncio.to_thread(proc.wait, timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        await asyncio.to_thread(proc.wait)
+
+
+async def _start_calendar(settings: Settings) -> subprocess.Popen | None:
+    root = install_root() if getattr(sys, "frozen", False) else _BACKEND_DIR
+    proc = None
+    instance_id = uuid.uuid4().hex
+    try:
+        config_path = calendar_server.prepare_config(
+            root / "calendar_data", settings.calendar_port, settings.calendar_password, instance_id,
+        )
+        proc = subprocess.Popen(
+            calendar_server.command(config_path), cwd=config_path.parent, stdout=subprocess.DEVNULL,
+        )
+        await _wait_for_radicale(proc, settings.calendar_port, instance_id)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"WARNING: Could not start the calendar server: {error}")
+        if proc is not None:
+            await _stop_radicale(proc)
+        return None
+
+    import caldav
+
+    try:
+        client = caldav.DAVClient(
+            url=f"http://127.0.0.1:{settings.calendar_port}",
+            username="jarvis",
+            password=settings.calendar_password,
+        )
+        principal = await asyncio.to_thread(client.principal)
+        calendars = await asyncio.to_thread(principal.calendars)
+        if not any(calendar.name == "Jarvis" for calendar in calendars):
+            await asyncio.to_thread(principal.make_calendar, name="Jarvis", cal_id="jarvis")
+    except Exception as error:
+        print(f"WARNING: Could not ensure Jarvis calendar: {error}")
+    return proc
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -234,45 +351,7 @@ async def lifespan(app: FastAPI):
             print(f"Secured {len(migrated)} secret(s) into the credential store: {', '.join(migrated)}")
     await memory.init_db()
 
-    # Phase 15 — self-hosted CalDAV calendar server
-    app.state.radicale = None
-    if settings.calendar_password:
-        calendar_dir = _BACKEND_DIR / "calendar_data"
-        calendar_dir.mkdir(exist_ok=True)
-        htpasswd_path = calendar_dir / "htpasswd"
-        if not htpasswd_path.exists():
-            from passlib.apache import HtpasswdFile
-            ht = HtpasswdFile(str(htpasswd_path), new=True)
-            ht.set_password("jarvis", settings.calendar_password)
-            ht.save()
-
-        conf_path = _BACKEND_DIR / "radicale.conf"
-        radicale_proc = subprocess.Popen(
-            [sys.executable, "-m", "radicale", "--config", str(conf_path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        app.state.radicale = radicale_proc
-        try:
-            await _wait_for_radicale(settings.calendar_port)
-        except RuntimeError as e:
-            print(f"WARNING: {e}")
-        else:
-            import caldav
-            try:
-                client = caldav.DAVClient(
-                    url=f"http://127.0.0.1:{settings.calendar_port}",
-                    username="jarvis",
-                    password=settings.calendar_password,
-                )
-                principal = await asyncio.to_thread(client.principal)
-                calendars = await asyncio.to_thread(principal.calendars)
-                if not any(c.name == "Jarvis" for c in calendars):
-                    await asyncio.to_thread(
-                        principal.make_calendar, name="Jarvis", cal_id="jarvis"
-                    )
-            except Exception as e:
-                print(f"WARNING: Could not ensure Jarvis calendar: {e}")
+    app.state.radicale = await _start_calendar(settings) if settings.calendar_password else None
 
     # Milestone AB — catch up the vector store on any notes/facts saved while
     # semantic memory was off (idempotent; skips already-indexed refs).
@@ -286,6 +365,7 @@ async def lifespan(app: FastAPI):
     app.state.screen_monitor = agent.start_screen_monitor()
     app.state.system_monitor = agent.start_system_monitor()
     events.reset()
+    workspace.reset()
     # Milestone AN — surface any run_task the process died mid-run as an
     # "interrupted" task_result before the delivery loop starts.
     await _sweep_interrupted_tasks()
@@ -296,6 +376,9 @@ async def lifespan(app: FastAPI):
     app.state.local_voice = (
         asyncio.create_task(local_voice.run(DEFAULT_SESSION_ID))
         if settings.local_voice_enabled else None
+    )
+    app.state.voice_prewarm = (
+        asyncio.create_task(voice.prewarm()) if settings.voice_prewarm_enabled else None
     )
     app.state.backup_loop = (
         asyncio.create_task(_backup_loop()) if settings.backup_enabled else None
@@ -315,6 +398,8 @@ async def lifespan(app: FastAPI):
     )
     # Milestone Z — recurring scheduled tasks; always on (no rows = no work)
     app.state.schedules_loop = asyncio.create_task(schedules.run())
+    app.state.game_mode = asyncio.create_task(game_mode.run())
+    app.state.routines_loop = asyncio.create_task(_routines_loop())
     # Milestone AQ — daily update check; always created, no-op when disabled/dev
     app.state.update_check = asyncio.create_task(update_check.run())
 
@@ -322,8 +407,10 @@ async def lifespan(app: FastAPI):
 
     monitors = [
         app.state.screen_monitor, app.state.system_monitor, app.state.events_loop,
-        app.state.schedules_loop, app.state.update_check,
+        app.state.schedules_loop, app.state.routines_loop, app.state.game_mode, app.state.update_check,
     ]
+    if app.state.voice_prewarm is not None:
+        monitors.append(app.state.voice_prewarm)
     if app.state.briefing_scheduler is not None:
         monitors.append(app.state.briefing_scheduler)
     if app.state.local_voice is not None:
@@ -343,9 +430,10 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
 
+    await workspace.shutdown_terminal()
+
     if app.state.radicale is not None:
-        app.state.radicale.terminate()
-        app.state.radicale.wait()
+        await _stop_radicale(app.state.radicale)
 
 
 app = FastAPI(title="Jarvis", lifespan=lifespan)
@@ -365,9 +453,24 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(devices_router)
+app.include_router(desk_router)
 app.include_router(memory_router)
+app.include_router(phrases_router)
+app.include_router(room_router)
+app.include_router(routines_router)
+app.include_router(transfer_router)
 app.include_router(schedules_router)
+app.include_router(scenes_router)
 app.include_router(webhooks_router)
+app.include_router(workspace_router)
+app.include_router(media_router)
+app.include_router(organizer_router)
+
+
+@app.get("/metrics/performance")
+async def performance_metrics(_user: Annotated[str, Depends(get_current_user)]):
+    """Live STT, TTS, and Home Assistant timings for the current process."""
+    return {"stages": performance.snapshot()}
 
 
 class ChatRequest(BaseModel):
@@ -390,6 +493,7 @@ class ChatResponse(BaseModel):
     approval_id: str | None = None
     approval_description: str | None = None
     tools_used: list[str] = []
+    tool_details: list[str] = []  # index-aligned with tools_used; live-session only, never persisted
     images: list[str] = []  # base64 PNGs from generate_image
 
 
@@ -400,10 +504,11 @@ def _to_response(result: agent.ChatResult) -> ChatResponse:
             approval_id=result.approval.id,
             approval_description=result.approval.description,
             tools_used=result.tools_used,
+            tool_details=result.tool_details,
         )
     return ChatResponse(
         response=result.reply or "", session_id=result.session_id,
-        tools_used=result.tools_used, images=result.images,
+        tools_used=result.tools_used, tool_details=result.tool_details, images=result.images,
     )
 
 
@@ -422,6 +527,7 @@ async def health(request: Request):
         "status": "ok",
         **version.get_version(),
         "update": update_check.get_status(),
+        "voice": voice.warmup_status(),
         "setup_needed": setup_needed,
     }
 
@@ -767,6 +873,28 @@ async def skills_list(username: Annotated[str, Depends(get_current_user)]):
     return {"skills": [{"name": n, "description": d} for n, d in skills.read_all()]}
 
 
+_SKILL_STARTERS = {
+    "study-session": "# Start a focused study session\n\nHelp me choose the next concrete assignment step, set a timer if useful, and keep distractions minimal.",
+    "room-reset": "# Reset the room\n\nHelp me restore a calm room: identify a suitable saved scene, list remaining tasks, and ask before any non-scene computer action.",
+    "weekly-review": "# Run a weekly review\n\nSummarize unfinished tasks, upcoming calendar events, and recent notes. Suggest the three most useful next actions.",
+}
+
+
+@app.get("/skills/catalog")
+async def skills_catalog(username: Annotated[str, Depends(get_current_user)]):
+    installed = {name for name, _ in skills.read_all()}
+    return {"installed": [{"name": n, "description": d} for n, d in skills.read_all()], "starters": [{"name": name, "description": text.splitlines()[0].lstrip("# "), "installed": name in installed} for name, text in _SKILL_STARTERS.items()]}
+
+
+@app.post("/skills/catalog/{name}")
+async def skills_install_starter(name: str, username: Annotated[str, Depends(get_current_user)]):
+    text = _SKILL_STARTERS.get(name)
+    if text is None:
+        raise HTTPException(status_code=404, detail="No such built-in starter skill")
+    await skills.write_skill(name, text)
+    return {"ok": True}
+
+
 @app.get("/activity")
 async def activity_list(username: Annotated[str, Depends(get_current_user)]):
     return {
@@ -924,6 +1052,12 @@ async def voice_speak(
         return Response(content=audio, media_type="audio/wav")
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@app.post("/voice/stop")
+async def voice_stop(username: Annotated[str, Depends(get_current_user)]):
+    """Stop the local PC's active spoken response, if one is playing."""
+    return {"stopped": local_voice.request_stop()}
 
 
 

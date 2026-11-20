@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { FOCUSABLE_SELECTOR, trapTabTarget } from "@/lib/overlay";
 
 // Milestone BD — the one accessible dialog/drawer primitive. Every modal
@@ -18,6 +18,7 @@ type Props = {
   className?: string; // extra classes on the fixed container (e.g. centering)
   backdropClassName?: string;
   panelClassName?: string;
+  panelStyle?: CSSProperties; // computed positioning (e.g. anchoring a menu to its button)
   zClassName?: string;
   children: ReactNode;
 };
@@ -31,6 +32,7 @@ export default function Overlay({
   className = "",
   backdropClassName = "bg-black/55",
   panelClassName = "",
+  panelStyle,
   zClassName = "z-50",
   children,
 }: Props) {
@@ -87,6 +89,7 @@ export default function Overlay({
         aria-label={label}
         aria-labelledby={labelledBy}
         className={panelClassName}
+        style={panelStyle}
       >
         {children}
       </div>

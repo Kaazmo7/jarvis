@@ -189,14 +189,25 @@ def test_status_needs_onboarding_flips_after_secure(setup_env, auth_headers):
     assert after["needs_onboarding"] is False
 
 
-def test_status_reports_tunnel_origin(setup_env, auth_headers):
+def test_status_reports_tunnel_origin(setup_env, monkeypatch):
+    # Remote access requires completed local setup. Use the same isolated,
+    # secured settings for authentication and the status response.
+    settings = config.Settings(
+        _env_file=setup_env,
+        jarvis_password="test-secure-password",
+        jwt_secret="test-secure-jwt-secret-for-tunnel-status",
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, get_settings, lambda: settings)
+    monkeypatch.setattr(setup_api, "get_settings", lambda: settings)
+    headers = {
+        "Authorization": f"Bearer {create_access_token(settings)}",
+        "CF-Connecting-IP": "203.0.113.10",
+    }
     with TestClient(main.app) as client:
-        status = client.get(
-            "/setup/status",
-            headers={**auth_headers, "CF-Connecting-IP": "203.0.113.10"},
-        ).json()
+        response = client.get("/setup/status", headers=headers)
 
-    assert status["connection"] == {"origin": "tunnel", "remote_restrictions": True}
+    assert response.status_code == 200, response.text
+    assert response.json()["connection"] == {"origin": "tunnel", "remote_restrictions": True}
 
 
 # --- Installer jobs (monkeypatched runners only — no real downloads) ---------
@@ -333,6 +344,16 @@ async def test_spotify_connect_writes_token_and_clears_cache(setup_env, monkeypa
 def test_resolve_model_uses_anthropic_model_field():
     s = config.Settings(llm_provider="claude", anthropic_model="claude-haiku-4-5")
     assert agent._resolve_model(s) == "claude-haiku-4-5"
+
+
+def test_resolve_model_uses_nvidia_model_field():
+    s = config.Settings(llm_provider="nvidia", nvidia_model="meta/llama-3.3-70b-instruct")
+    assert agent._resolve_model(s) == "nvidia_nim/meta/llama-3.3-70b-instruct"
+
+
+def test_resolve_model_uses_groq_model_field():
+    s = config.Settings(llm_provider="groq", groq_model="llama-3.3-70b-versatile")
+    assert agent._resolve_model(s) == "groq/llama-3.3-70b-versatile"
 
 
 def test_test_endpoint_unknown_and_auth(setup_env, auth_headers):

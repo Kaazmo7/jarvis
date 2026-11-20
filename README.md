@@ -2,6 +2,12 @@
 
 Personal AI agent — chat interface, agentic tool use, persistent memory.
 
+## Jarvis Lite
+
+Lite is a separate Windows desktop app with NVIDIA NIM chat, local history,
+and opt-in plugins. See [Running Jarvis Lite](docs/jarvis-lite.md) for the
+installer build, setup, and source instructions.
+
 ## Installing the app (for users)
 
 Just want to run Jarvis, not develop it? Download **`Jarvis Setup <version>.exe`**
@@ -28,6 +34,10 @@ uvicorn main:app --reload
 ```
 
 API docs: `http://localhost:8000/docs`
+
+For the full contributor workflow, architecture map, testing expectations, and
+release process, read **[docs/contributing.md](docs/contributing.md)** and
+**[docs/releasing.md](docs/releasing.md)** before making a change.
 
 ## Status
 

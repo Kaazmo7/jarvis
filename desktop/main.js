@@ -1,5 +1,6 @@
-const { app, BrowserWindow, Tray, Menu, Notification } = require("electron");
-const { spawn } = require("child_process");
+const { app, BrowserWindow, Tray, Menu, Notification, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
+const { execFile, spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
 const fs = require("fs");
@@ -12,13 +13,67 @@ let staticServer;
 let tray;
 let mainWindow;
 let isQuitting = false;
+let exitIntent = null;
+
+function configureAutoUpdates() {
+  // Development runs have no update metadata and must never contact GitHub.
+  // Packaged builds use electron-builder's GitHub provider configured in
+  // package.json. Downloads and installation both remain opt-in so an update
+  // cannot interrupt a voice session or discard in-progress work.
+  if (!app.isPackaged) return;
+
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+
+  autoUpdater.on("update-available", async (info) => {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      buttons: ["Download update", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Jarvis update available",
+      message: `Jarvis ${info.version} is available.`,
+      detail: "Download it now? You can keep using Jarvis while it downloads.",
+    });
+    if (response === 0) autoUpdater.downloadUpdate().catch(reportUpdateError);
+  });
+
+  autoUpdater.on("update-downloaded", async (info) => {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      buttons: ["Restart and install", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Jarvis update ready",
+      message: `Jarvis ${info.version} has been downloaded.`,
+      detail: "Restart now to install the update. Choosing Later keeps the current version running.",
+    });
+    if (response === 0) await requestExit("update");
+  });
+
+  autoUpdater.on("error", reportUpdateError);
+  autoUpdater.checkForUpdates().catch(reportUpdateError);
+}
+
+function reportUpdateError(error) {
+  // An unavailable network or a private GitHub release should never prevent
+  // Jarvis itself from launching. Detailed diagnostics stay in the main log.
+  console.warn("Update failed:", error?.message || error);
+  if (exitIntent === "update" && isQuitting) {
+    isQuitting = false;
+    exitIntent = null;
+    spawnBackend();
+    dialog.showErrorBox("Jarvis update failed", "Jarvis could not install the update. You can continue using the current version.");
+  }
+}
 
 function spawnBackend() {
   // Milestone AT — launch the supervisor (--supervise), not the backend directly.
   // The supervisor owns the backend's lifecycle and health-restarts it, so a
   // crash or wedge self-heals and Electron is no longer the backend's owner.
   if (app.isPackaged) {
-    const exePath = path.join(process.resourcesPath, "jarvis-backend.exe");
+    const exeName = process.platform === "win32" ? "jarvis-backend.exe" : "jarvis-backend";
+    const exePath = path.join(process.resourcesPath, "backend", exeName);
     backendProcess = spawn(exePath, ["--supervise"]);
   } else {
     const backendDir = path.join(__dirname, "..", "backend");
@@ -30,6 +85,11 @@ function spawnBackend() {
   }
   backendProcess.stdout.on("data", (d) => console.log(`[backend] ${d}`));
   backendProcess.stderr.on("data", (d) => console.error(`[backend] ${d}`));
+  const child = backendProcess;
+  child.on("error", (error) => console.error("Could not start the Jarvis backend:", error));
+  child.once("close", () => {
+    if (backendProcess === child) backendProcess = null;
+  });
 }
 
 const MIME_TYPES = {
@@ -116,6 +176,11 @@ function getIconPath() {
     : path.join(__dirname, "..", "frontend", "out", "favicon.ico");
 }
 
+function openWindow() {
+  mainWindow?.show();
+  mainWindow?.focus();
+}
+
 function createTray() {
   tray = new Tray(getIconPath());
   tray.setToolTip("Jarvis");
@@ -123,24 +188,15 @@ function createTray() {
     Menu.buildFromTemplate([
       {
         label: "Open Jarvis",
-        click: () => {
-          mainWindow.show();
-          mainWindow.focus();
-        },
+        click: openWindow,
       },
       {
         label: "Quit Jarvis",
-        click: () => {
-          isQuitting = true;
-          app.quit();
-        },
+        click: () => app.quit(),
       },
     ])
   );
-  tray.on("click", () => {
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  tray.on("click", openWindow);
 }
 
 function showTrayNoticeOnce() {
@@ -169,29 +225,78 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error(err);
   }
+  if (isQuitting) return;
   createWindow();
+  configureAutoUpdates();
 });
 
 function stopBackend() {
-  if (!backendProcess) return;
-  // Milestone AT — tree-kill. backendProcess is now the supervisor, which has a
-  // backend (and Radicale grandchild) beneath it. On Windows, Electron's kill()
-  // hard-terminates only the supervisor, orphaning its children — taskkill /T
-  // reaps the whole tree. On POSIX the supervisor's SIGTERM handler cleans up.
-  if (process.platform === "win32") {
-    try {
-      spawn("taskkill", ["/F", "/T", "/PID", String(backendProcess.pid)]);
-    } catch (err) {
-      console.error("taskkill failed:", err);
+  const child = backendProcess;
+  if (!child?.pid) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    // Windows taskkill must finish the whole tree. On POSIX the supervisor
+    // stops its worker on SIGTERM, and its close confirms that cleanup ended.
+    const windows = process.platform === "win32";
+    let treeStopped = !windows;
+    const timeout = setTimeout(() => finish(new Error("The backend did not stop in time.")), 25_000);
+
+    function finish(error) {
+      clearTimeout(timeout);
+      child.removeListener("close", onClose);
+      if (error) reject(error);
+      else resolve();
     }
-  } else {
-    backendProcess.kill();
-  }
-  backendProcess = null;
+
+    function onClose() {
+      if (treeStopped) finish();
+    }
+
+    child.once("close", onClose);
+    if (windows) {
+      execFile("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
+        windowsHide: true,
+        timeout: 20_000,
+      }, (error) => {
+        if (error) {
+          finish(error);
+          return;
+        }
+        treeStopped = true;
+        if (backendProcess !== child) finish();
+      });
+    } else if (!child.kill("SIGTERM") && child.exitCode === null && child.signalCode === null) {
+      finish(new Error("Could not signal the backend to stop."));
+    }
+  });
 }
 
-app.on("window-all-closed", () => {
-  stopBackend();
+async function requestExit(intent) {
+  if (exitIntent) return;
+  exitIntent = intent;
+  try {
+    await stopBackend();
+    isQuitting = true;
+    if (intent === "update") autoUpdater.quitAndInstall();
+    else app.quit();
+  } catch (error) {
+    if (isQuitting && intent === "update") {
+      reportUpdateError(error);
+      return;
+    }
+    isQuitting = false;
+    exitIntent = null;
+    console.error("Jarvis shutdown failed:", error);
+    dialog.showErrorBox("Jarvis is still running", "The backend could not be stopped. Try quitting again.");
+  }
+}
+
+app.on("before-quit", (event) => {
+  if (isQuitting) return;
+  event.preventDefault();
+  void requestExit("quit");
+});
+
+app.on("will-quit", () => {
   if (staticServer) staticServer.close();
-  app.quit();
 });

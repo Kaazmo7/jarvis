@@ -124,3 +124,35 @@ targeting `main#main`), `globals.css` adds a global `:focus-visible`
 outline (`.field-calm` keeps its own treatment), and interactive sidebar /
 drawer / help-modal controls meet 44px touch minimums — Recent and queued
 rows only below `sm`, keeping desktop density.
+
+## Dorm dashboard controls
+
+The Chat dashboard surfaces the live native-voice stage (`transcribing`,
+`thinking`, `synthesizing`, or `speaking`) and refreshes it every 1.5 seconds.
+During a streamed text turn it adds a **Now doing** card with the active tool
+or current phase, elapsed time, and a prominent **Stop response** control
+(`Esc` remains the keyboard equivalent).
+
+When Home Assistant is configured, the dashboard discovers its light entities
+through authenticated `GET /room/lights` and presents direct on/off tiles. A
+click calls the narrowly scoped authenticated
+`POST /room/lights/{entity_id}/{on|off|toggle}` endpoint; it does not spend an
+LLM turn. Its **Room setup** dialog guides the first-run path: connect Home
+Assistant, confirm automatic discovery, then save an exact room phrase (such
+as `gaming mode`) that directly controls all lights or one selected light
+without an LLM turn.
+
+The wizard seeds editable **Gaming**, **Study**, and **Sleep** starters. They
+are deliberately basic (`on` for Gaming/Study and `off` for Sleep, targeting
+all discovered lights by default) so the owner can customize the phrase,
+action, and target later in Settings → Custom phrases.
+
+`Ctrl+K` / `Cmd+K` opens the command palette. It provides fast access to the
+composer, gaming mode, browser always-listening, stopping the current response,
+and Settings. It filters as the user types and supports Up/Down/Enter keyboard
+selection; `Esc` closes the palette before it can interrupt a reply. The room
+card remembers its expanded/collapsed preference locally, offers 25/60/100%
+brightness presets and **All off**, and distinguishes an empty Home Assistant
+inventory from an unreachable Home Assistant service. The unified Stop action
+cancels a streamed response, current browser audio, and the native PC's active
+spoken reply when present.

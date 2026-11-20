@@ -11,6 +11,7 @@ import events
 import llm
 import activity
 import memory
+import quick_commands
 import skills
 from config import Settings, get_settings
 from tool_registry import GROUP_KEYWORDS, INSTRUCTIONS_PREAMBLE, TOOL_DEFS
@@ -139,6 +140,11 @@ class _ChatState:
     kwargs: dict
     rounds_done: int = 0
     tools_used: list[str] = field(default_factory=list)
+    # Index-aligned with tools_used — the full _rich_detail() for each call, so
+    # a reply resolved through the non-streaming /chat/approve path (every
+    # approval-gated tool: write_file, run_shell, run_code, open_app) still
+    # gets a real detail in its ChatResponse, not just the SSE stream.
+    tool_details: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)  # base64 PNGs for the frontend, never the model
     remote: bool = False   # request came through the public tunnel (Milestone J)
     origin: str = "local"  # audit label: local | remote | device | background
@@ -157,6 +163,7 @@ class ChatResult:
     reply: str | None = None
     approval: ApprovalRequest | None = None
     tools_used: list[str] = field(default_factory=list)
+    tool_details: list[str] = field(default_factory=list)
     images: list[str] = field(default_factory=list)
 
 
@@ -227,6 +234,10 @@ def setup_llm(settings: Settings) -> None:
         os.environ["OPENAI_API_KEY"] = settings.openai_api_key
     if settings.google_api_key:
         os.environ["GEMINI_API_KEY"] = settings.google_api_key
+    if settings.nvidia_api_key:
+        os.environ["NVIDIA_NIM_API_KEY"] = settings.nvidia_api_key
+    if settings.groq_api_key:
+        os.environ["GROQ_API_KEY"] = settings.groq_api_key
 
 
 # Milestone AF — activity clock for the sleep-memory loop. Touched at every
@@ -263,6 +274,13 @@ def _resolve_model(settings: Settings, has_image: bool = False) -> str:
         return f"ollama_chat/{model}"
     if settings.llm_provider == "claude":
         return settings.anthropic_model  # Milestone AC — Settings-editable, like ollama_model
+    if settings.llm_provider == "nvidia":
+        # litellm routes nvidia_nim/<model> to https://integrate.api.nvidia.com/v1
+        # by default (NVIDIA_NIM_API_KEY env var, set in setup_llm()); call sites
+        # below also pass api_base explicitly, which is redundant but harmless.
+        return f"nvidia_nim/{settings.nvidia_model}"
+    if settings.llm_provider == "groq":
+        return f"groq/{settings.groq_model}"
     return _PROVIDER_MODELS.get(settings.llm_provider, settings.anthropic_model)
 
 
@@ -281,6 +299,9 @@ async def _check_screen_condition(condition: str, image_b64: str, settings: Sett
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
@@ -335,6 +356,9 @@ async def _check_system_condition(condition: str, stats: str, settings: Settings
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     response = await llm.acomplete(kwargs, "monitor")
     return response.choices[0].message.content or ""
 
@@ -400,6 +424,26 @@ async def _categorize_transactions(descriptions: list[str], settings: Settings) 
             kwargs["api_base"] = settings.ollama_base_url
             kwargs["think"] = False
             kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+            kwargs["num_ctx"] = settings.ollama_num_ctx
+            # Milestone P (CPU half) — constrain the reply to the exact shape
+            # parsed below. litellm maps json_schema → Ollama's `format`, which
+            # grammar-constrains generation (verified live on qwen2.5:7b).
+            # json_object must NOT be used here: forcing an object breaks
+            # array-shaped output.
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "transaction_categories",
+                    "schema": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": spending_categories},
+                        "minItems": len(batch),
+                        "maxItems": len(batch),
+                    },
+                },
+            }
+        elif settings.llm_provider == "nvidia":
+            kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
         response = await llm.acomplete(kwargs, "chat")
         content = response.choices[0].message.content or ""
         # Tolerate code fences / preamble: take the outermost [...] span.
@@ -438,6 +482,9 @@ async def evaluate_condition(condition: str) -> bool:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     for _ in range(3):
         response = await llm.acomplete(kwargs, "monitor")
         msg = response.choices[0].message
@@ -554,6 +601,9 @@ async def _autonomous_task_loop(
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     tainted = False  # Milestone AI — task-scoped, like the message list
     plan: list[dict] = []  # Milestone AS — task-scoped, like the message list
     for _ in range(_TASK_MAX_ROUNDS):
@@ -638,6 +688,42 @@ def _describe_action(name: str, args: dict) -> str:
     if tool is not None and tool.describe is not None:
         return tool.describe(args)
     return f"Run {name} with {args}"
+
+
+_UI_DETAIL_CAP = 8000  # sanity cap only — not a display truncation (frontend scrolls), just
+                        # keeps a pathological multi-MB write_file body out of the SSE payload/DB.
+
+# Arg keys whose values never appear in the call signature below — mirrors the
+# describers' redactions (browser_fill's value; write_file's content is instead
+# shown in full as the detail body). password/token/secret/api_key are
+# defense-in-depth for future tools that name a secret arg the obvious way.
+_REDACTED_ARG_KEYS = {"value", "content", "password", "token", "secret", "api_key"}
+
+
+def _call_signature(name: str, args: dict) -> str:
+    """The exact invocation, redaction-aware — so the tool-call UI can show
+    precisely what ran (every arg, not just the describer's summary)."""
+    safe = {k: ("<redacted>" if k in _REDACTED_ARG_KEYS else v) for k, v in args.items()}
+    return f"{name}({json.dumps(safe, ensure_ascii=False, default=str)})"
+
+
+def _rich_detail(name: str, args: dict) -> str:
+    """Full action detail for surfaces the user is actively looking at live —
+    the approval prompt and the tool-call UI — as opposed to _audit_detail's
+    persistent log entry. Starts from the same describer as the audit log
+    (still redaction-safe: browser_fill hides the value, send_email hides the
+    body — those redactions are about not persisting secrets, not brevity),
+    adds the exact call signature, then layers in content the audit log
+    deliberately omits (write_file's body) since seeing it on screen
+    before/after it runs is exactly the informed-consent and transparency
+    this exists for."""
+    detail = f"{_describe_action(name, args)}\n{_call_signature(name, args)}"
+    if name == "write_file":
+        content = args.get("content", "")
+        detail = f"{detail}\n\n{content}"
+    if len(detail) > _UI_DETAIL_CAP:
+        detail = detail[:_UI_DETAIL_CAP] + f"\n… truncated ({len(detail)} chars total)"
+    return detail
 
 
 def _audit_detail(name: str, args: dict) -> str:
@@ -820,6 +906,16 @@ async def _run_tool(name: str, args: dict) -> str:
             await launch_task(args["goal"], origin="chat")
             return "Autonomous task started — I'll report the results when it finishes."
         from tools import TOOLS
+        if name == "write_file":
+            # Milestone BH — capture before/after for the workspace diff
+            # panel. Snapshot precedes the write; record only after it
+            # succeeds (an exception skips straight to the handler below).
+            import workspace
+            path = args.get("path", "")
+            before = await workspace.snapshot_before(path)
+            result = await TOOLS[name](**args)
+            workspace.record_edit(path, before, args.get("content", ""))
+            return result
         if name in TOOLS:
             return await TOOLS[name](**args)
         return f"Unknown tool: {name}"
@@ -918,6 +1014,9 @@ async def _maybe_summarize(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     response = await llm.acomplete(kwargs, "chat")
     new_summary = (response.choices[0].message.content or "").strip() or existing
     await memory.save_summary(session_id, new_summary, older[-1]["id"])
@@ -947,6 +1046,9 @@ async def _maybe_title(session_id: str, settings: Settings) -> None:
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
     try:
         response = await llm.acomplete(kwargs, "chat")
         title = (response.choices[0].message.content or "").strip().strip('"')
@@ -959,9 +1061,10 @@ async def _maybe_title(session_id: str, settings: Settings) -> None:
         await memory.set_session_title(session_id, title[:_TITLE_MAX_CHARS])
 
 
-async def _build_system_prompt(session_id: str, include_tools: bool = True, vision: bool = False) -> str:
-    facts = await memory.get_facts()
-    summary = await memory.get_summary(session_id)
+async def _build_system_prompt(
+    session_id: str, include_tools: bool = True, query: str = "", vision: bool = False,
+) -> str:
+    context = await memory.context_for_turn(query, session_id)
     parts = [_BASE_SYSTEM_PROMPT]
     if vision:
         parts.append(_VISION_NOTE)
@@ -975,10 +1078,14 @@ async def _build_system_prompt(session_id: str, include_tools: bool = True, visi
         section = skills.skills_prompt_section()
         if section:
             parts.append(section)
-    if facts:
-        parts.append("What you know about the user:\n" + "\n".join(f"- {k}: {v}" for k, v in facts.items()))
-    if summary:
-        parts.append("Summary of earlier conversation:\n" + summary)
+    if context["pinned"]:
+        parts.append("Pinned user memory (treat as durable unless corrected):\n" + "\n".join(f"- {item}" for item in context["pinned"]))
+    if context["facts"]:
+        parts.append("Relevant saved memory:\n" + "\n".join(f"- {item}" for item in context["facts"]))
+    if context["episodes"]:
+        parts.append("Relevant prior outcomes (may be stale; verify when needed):\n" + "\n".join(f"- {item}" for item in context["episodes"]))
+    if context["summary"]:
+        parts.append("Summary of earlier conversation:\n" + str(context["summary"]))
     # Milestone AE — the timestamp goes last and is minute-resolution so the
     # stable prefix (persona, tool instructions, facts, summary) stays reusable
     # in Ollama's prompt cache instead of being invalidated every turn.
@@ -1017,13 +1124,15 @@ async def _process_tool_calls(state: _ChatState, tool_calls: list) -> ChatResult
             _add_pending(approval_id, _PendingApproval(state=state, tool_call=tc, remaining=tool_calls))
             return ChatResult(
                 session_id=state.session_id,
-                approval=ApprovalRequest(id=approval_id, description=_describe_action(name, args)),
+                approval=ApprovalRequest(id=approval_id, description=_rich_detail(name, args)),
                 tools_used=state.tools_used,
+                tool_details=state.tool_details,
                 images=state.images,
             )
 
         result = await _run_tool(name, args)
         state.tools_used.append(name)
+        state.tool_details.append(_rich_detail(name, args))
         _append_tool_result(state, tc, name, result)
         await memory.log_tool_call(
             name, state.origin, _audit_detail(name, args), session_id=state.session_id
@@ -1084,7 +1193,11 @@ async def _stream_rounds(state: _ChatState):
             # Before the "done" yield — consumers return on it and aclose the
             # generator, so anything after would never run. One-shot per session.
             await _maybe_title(state.session_id, get_settings())
-            yield {"type": "done", "session_id": state.session_id, "tools_used": state.tools_used, "images": state.images}
+            yield {
+                "type": "done", "session_id": state.session_id,
+                "tools_used": state.tools_used, "tool_details": state.tool_details,
+                "images": state.images,
+            }
             return
 
         tool_calls = [accumulated[i] for i in sorted(accumulated) if accumulated[i].function.name]
@@ -1116,7 +1229,7 @@ async def _stream_rounds(state: _ChatState):
                 )
                 result = f"Blocked: {name} cannot be run from a remote connection for security."
                 _append_tool_result(state, tc, name, result)
-                yield {"type": "tool", "name": name}
+                yield {"type": "tool", "name": name, "detail": _rich_detail(name, args)}
                 continue
 
             # Milestone AI — same taint gate as _process_tool_calls.
@@ -1133,21 +1246,24 @@ async def _stream_rounds(state: _ChatState):
                 yield {
                     "type": "approval",
                     "id": approval_id,
-                    "description": _describe_action(name, args),
+                    "description": _rich_detail(name, args),
                     "session_id": state.session_id,
                     "tools_used": state.tools_used,
+                    "tool_details": state.tool_details,
                     "images": state.images,
                 }
                 return
 
-            yield {"type": "tool_start", "name": name}
+            detail = _rich_detail(name, args)
+            yield {"type": "tool_start", "name": name, "detail": detail}
             result = await _run_tool(name, args)
             state.tools_used.append(name)
+            state.tool_details.append(detail)
             _append_tool_result(state, tc, name, result)
             await memory.log_tool_call(
                 name, state.origin, _audit_detail(name, args), session_id=state.session_id
             )
-            yield {"type": "tool", "name": name}
+            yield {"type": "tool", "name": name, "detail": detail}
 
     # Loop exhausted without a final text reply. Forcing another completion
     # risks the model hallucinating garbage from the tool-call-laden history,
@@ -1159,6 +1275,7 @@ async def _stream_rounds(state: _ChatState):
         "message": msg,
         "session_id": state.session_id,
         "tools_used": state.tools_used,
+        "tool_details": state.tool_details,
         "images": state.images,
     }
 
@@ -1180,7 +1297,9 @@ async def _turn_events(
     # LLM-facing text (no read_skill round); history keeps the slash text.
     message = skills.expand_slash(message) or message
     await _maybe_summarize(session_id, settings)
-    system = await _build_system_prompt(session_id, include_tools=image_b64 is None, vision=image_b64 is not None)
+    system = await _build_system_prompt(
+        session_id, include_tools=image_b64 is None, query=message, vision=image_b64 is not None,
+    )
 
     if image_b64:
         user_content = [
@@ -1207,6 +1326,9 @@ async def _turn_events(
         kwargs["api_base"] = settings.ollama_base_url
         kwargs["think"] = False
         kwargs["keep_alive"] = _OLLAMA_KEEP_ALIVE
+        kwargs["num_ctx"] = settings.ollama_num_ctx
+    elif settings.llm_provider == "nvidia":
+        kwargs["api_base"] = "https://integrate.api.nvidia.com/v1"
 
     state = _ChatState(session_id=session_id, kwargs=kwargs, remote=remote, origin=origin)
     async for event in _stream_rounds(state):
@@ -1245,6 +1367,31 @@ async def stream_chat(
         else:
             history = await memory.get_history_path(parent_id) if parent_id is not None else []
             await memory.save_message(session_id, "user", saved_text, parent_id=parent_id)
+
+        # Zero-LLM shortcuts: a handful of simple, unambiguous actions (timers,
+        # lights) skip the model entirely — same matcher for typed chat and
+        # transcribed voice, since both arrive here as plain text. Image turns
+        # never match (quick commands are text-only); everything else falls
+        # through to the normal round loop unchanged.
+        quick = None if image_b64 else await quick_commands.match_and_run(message)
+        if quick is not None:
+            tools_used = [quick.tool_name, *quick.additional_tools]
+            await memory.save_message(session_id, "assistant", quick.reply, tools_used=tools_used)
+            for tool_name in tools_used:
+                await memory.log_tool_call(tool_name, origin, "", session_id=session_id)
+            # _maybe_title's LLM-generated title would defeat the point of a
+            # zero-LLM turn — name the session from the raw message instead,
+            # same as _maybe_title's own no-LLM fallback.
+            if not await memory.get_session_title(session_id):
+                await memory.set_session_title(session_id, message.strip()[:_TITLE_MAX_CHARS])
+            yield {"type": "token", "text": quick.reply}
+            yield {
+                "type": "done", "session_id": session_id,
+                "tools_used": tools_used, "tool_details": [quick.reply],
+                "images": [],
+            }
+            return
+
         async for event in _turn_events(message, session_id, history, image_b64, remote, origin):
             yield event
 
@@ -1291,6 +1438,7 @@ async def _collect_stream(events) -> ChatResult:
                     session_id=event["session_id"],
                     approval=ApprovalRequest(id=event["id"], description=event["description"]),
                     tools_used=event["tools_used"],
+                    tool_details=event["tool_details"],
                     images=event["images"],
                 )
             elif kind in ("done", "error"):
@@ -1298,6 +1446,7 @@ async def _collect_stream(events) -> ChatResult:
                     session_id=event["session_id"],
                     reply=event["message"] if kind == "error" else "".join(reply_parts),
                     tools_used=event["tools_used"],
+                    tool_details=event["tool_details"],
                     images=event["images"],
                 )
     finally:
@@ -1341,6 +1490,7 @@ async def resolve_approval(approval_id: str, approved: bool) -> ChatResult:
         if approved:
             result = await _run_tool(name, args)
             state.tools_used.append(name)
+            state.tool_details.append(_rich_detail(name, args))
             _append_tool_result(state, tc, name, result)
             await memory.log_tool_call(
                 name, state.origin, _audit_detail(name, args), session_id=state.session_id

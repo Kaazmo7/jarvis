@@ -14,17 +14,17 @@ Jarvis is a personal AI agent — agentic (takes real actions), persistent memor
 ## Running
 
 ```bash
-cd backend && .venv\Scripts\activate
+cd backend && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 uvicorn main:app --reload        # dev (http://localhost:8000)
 python run_packaged.py           # production run (no reload)
 cd frontend && npm run build     # rebuild static export after frontend changes
-cd backend && pytest             # run before every commit (no CI); ~5 min — run once, log to a file
-cd frontend && npm test          # vitest — pure-logic frontend tests (lib/speakQueue)
+cd backend && pytest             # run before every commit; ~25s (CI re-runs it on push)
+cd frontend && npm test          # vitest — pure-logic frontend tests
 ```
 
 ## Architecture
 
-`backend/`: `main.py` (app, routes, lifespan loops) · `config.py` (all env vars — single source of truth) · `auth.py` (JWT) · `agent.py` (LLM calls + tool loop) · `llm.py` (completion wrapper — every `litellm.acompletion` routes here for metrics + one-shot retry) · `memory.py` (SQLite) · `voice.py` (STT/TTS/wake word) · `device.py` (`/device` WebSocket protocol) · `events.py` (pub/sub) · `telegram.py` (Telegram bridge — remote origin, long polling) · `tools/` (TOOLS registry — register tools in `__init__.py`). Also: `frontend/app/` (UI), `satellite/` (standalone Pi voice client), `desktop/` (Electron).
+`backend/`: `main.py` (app, routes, lifespan loops) · `config.py` (all env vars — single source of truth) · `auth.py` (JWT) · `agent.py` (LLM calls + tool loop) · `llm.py` (completion wrapper — every `litellm.acompletion` routes here for metrics + one-shot retry) · `memory.py` (SQLite) · `voice.py` (STT/TTS/wake word) · `device.py` (`/device` WebSocket protocol) · `events.py` (pub/sub) · `telegram.py` (Telegram bridge — remote origin, long polling) · `workspace.py` (Milestone BH workspace panels: `/workspace/*` terminal/browser/diff APIs + session edit capture) · `tools/` (TOOLS registry — register tools in `__init__.py`). Also: `frontend/app/` (UI), `satellite/` (standalone Pi voice client), `desktop/` (Electron).
 
 ## Hard rules
 
@@ -41,7 +41,7 @@ cd frontend && npm test          # vitest — pure-logic frontend tests (lib/spe
 |---|---|
 | `docs/phases.md` | Build-phase table (what exists, status) |
 | `docs/agent.md` | Provider switching, approval-gating state machine, vision/multimodal, tool-selection gating |
-| `docs/tools.md` | Email, browser tools, screen monitoring, file search, browser automation, Home Assistant |
+| `docs/tools.md` | Email, browser tools, screen monitoring, file search, browser automation, Home Assistant, zero-LLM quick commands + custom voice phrases |
 | `docs/voice.md` | STT/TTS, wake word, native local voice loop, streaming + barge-in |
 | `docs/device-protocol.md` | `/events` → `/device` WebSocket protocol, satellites, device tokens |
 | `docs/remote-access.md` | Cloudflare Tunnel, single-origin design, PWA, Telegram bridge |

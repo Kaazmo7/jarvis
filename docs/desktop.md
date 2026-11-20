@@ -15,13 +15,19 @@ A real installable Windows desktop app — double-click an installer, get a Star
 
 ## Always-on background service (Phase 13)
 
-`desktop/main.js` no longer quits when the window is closed — closing (the `X` button, including Alt+F4) hides the window and keeps the backend running in a system tray icon instead, so the existing reminder-polling and always-listening features actually work in the background as intended. Implemented via a `mainWindow.on("close", ...)` handler that calls `event.preventDefault()` + `hide()`; an `isQuitting` module-level flag (set only by the tray menu's "Quit Jarvis" item before `app.quit()`) is what lets a real quit bypass that interception and reach the existing `window-all-closed` teardown (kills the backend, closes the static server). A one-time native `Notification` ("Jarvis is still running in the tray") fires on the first-ever close, gated by an empty marker file in `app.getPath("userData")` — no persistence library added, matches the project's "simplest option" convention. `app.setLoginItemSettings({ openAtLogin: true })` is called unconditionally on every launch (no settings toggle — wasn't asked for). The tray/installer icon reuses the existing stock `frontend/app/favicon.ico` (the unmodified create-next-app default, never custom-designed) — a known cosmetic gap, not a blocker.
+Closing the window hides Jarvis in the tray and keeps the backend available for reminders and voice. Choose **Quit Jarvis** in the tray to stop the backend and exit. **Restart and install** also stops the backend before handing off to the updater. If cleanup fails, Jarvis keeps the window available and reports the failure so you can retry.
+
+The local calendar service starts only when a calendar password is configured. It listens on the configured calendar port and keeps its collections under `calendar_data` in the installed Jarvis data directory. Local development continues to use `backend/calendar_data`.
+
+Run the desktop lifecycle checks with `node --test desktop/main.test.js`. The Windows installer build also checks the bundled calendar entry point before testing `/health`.
 
 ## One-file setup.exe (VISION.md Milestone AD)
 
 OpenClaw's install shape, welded from the parts Jarvis already had: one artifact → verify deps → install → register the always-on piece → land in onboarding.
 
 **`desktop/build-installer.ps1` is the one-command build** (`powershell -ExecutionPolicy Bypass -File desktop\build-installer.ps1 [-IncludeImageGen] [-SkipFrontend]`). Stages: build deps → PyInstaller backend exe with the **full `--collect-all` set** (ctranslate2/onnxruntime/av/litellm/tiktoken_ext/faster_whisper/piper + the Phase 21 kokoro chain + language_tags/csvw/segments + sounddevice + keyring [Milestone AR Windows credential backend]) → **smoke test**: the frozen exe must serve `/health` within 120s on a scratch port (`APP_PORT` env override — `run_packaged.py` now reads `settings.app_port` instead of hardcoding 8000, still localhost-only) — pyotp/qrcode/every module import happens before uvicorn starts, so a passing probe proves the bundle is sound → frontend export (skippable) → `electron-builder` NSIS.
+
+Milestone BI adds `winpty` to that full `--collect-all` set. The Windows runtime dependency is `pywinpty` (ConPTY); POSIX builds use the standard-library `pty` module and install no extra backend package.
 
 **torch/diffusers/transformers are excluded by default** (`--exclude-module`): `tools/image_gen.py` lazy-imports them inside `_pipeline()` and returns its friendly "not installed" message when absent, so the frozen app degrades gracefully while the installer avoids gigabytes of GPU-gated weight. `-IncludeImageGen` bundles them anyway. Revisit after Milestone P.
 

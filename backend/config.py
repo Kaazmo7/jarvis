@@ -2,6 +2,7 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -65,6 +66,11 @@ class Settings(BaseSettings):
     # (agent._REMOTE_BLOCKED) when a chat arrives through the public tunnel.
     # Secure default.
     remote_tool_restrictions: bool = True
+
+    # Milestone BI — hard kill switch for the local interactive PTY surface.
+    # Read at handshake, but restart-required in Settings so an already-running
+    # session is also torn down by the normal app restart.
+    terminal_enabled: bool = True
 
     # Milestone AI — once untrusted content (web page, search snippets, email
     # body) enters a turn, further URL/query egress pauses for approval
@@ -132,6 +138,21 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     ollama_vision_model: str = "llava"
+    # Ollama's own default is 4096 — too small once the tool schemas (~1.5-3.5k
+    # tokens depending on how many groups are gated in) plus a real conversation
+    # are counted. Overflow silently evicts the front of the prompt (--keep is
+    # tiny), which is exactly where the tool definitions live, so the model
+    # loses the ability to emit real tool calls the longer a chat runs.
+    ollama_num_ctx: int = 8192
+    # build.nvidia.com model catalog is large and shifts often, so this stays a
+    # free-text field (like ollama_model) rather than a fixed dropdown.
+    nvidia_api_key: str = ""
+    nvidia_model: str = "meta/llama-3.3-70b-instruct"
+    # Groq's LPU inference is dramatically faster than NVIDIA's free-tier NIM
+    # endpoint for tool-calling (measured ~1-2s vs ~380s) — worth having as a
+    # separate cloud option, not just a fallback.
+    groq_api_key: str = ""
+    groq_model: str = "qwen/qwen3.6-27b"
 
     # App
     app_port: int = 8000
@@ -196,11 +217,22 @@ class Settings(BaseSettings):
     # Voice wake word tuning (Phase 10) — CLAUDE.md flags these as needing real-world adjustment
     wakeword_threshold: float = 0.6
     silence_rms_threshold: int = 500
-    silence_frames_to_stop: int = 15
+    silence_frames_to_stop: int = 6
+    # Lower values start processing sooner after a command, at the cost of
+    # being less forgiving of long pauses mid-sentence.
+    voice_sentence_min_chars: int = 18
     max_command_frames: int = 100
+    wakeword_model: Literal["hey_jarvis", "jarvis"] = "hey_jarvis"
+    wakeword_verifier_threshold: float = 0.1
 
     # Milestone E — native always-on local voice
     local_voice_enabled: bool = False
+    local_voice_muted: bool = False
+    voice_prewarm_enabled: bool = True
+    # custom_piper uses a personally-authorized ONNX voice model placed in
+    # backend/voice_models/. voice.py restricts this to a filename.
+    tts_voice: Literal["kokoro", "piper", "custom_piper"] = "kokoro"
+    custom_piper_model: str = "jarvis-custom.onnx"
     audio_input_device: str = ""   # sounddevice index (digit) or name; "" = default
     audio_output_device: str = ""
 
@@ -209,6 +241,9 @@ class Settings(BaseSettings):
     # because playback echo feeds the model during the barge-in window.
     bargein_enabled: bool = True
     bargein_threshold: float = 0.75
+    # A deliberately narrow speech recognizer that accepts only "stop" or
+    # "cancel" while the local speaker is actively playing a reply.
+    bare_stop_enabled: bool = True
 
     # Milestone X — follow-up window: after a spoken reply finishes, listen
     # this many seconds for a follow-up command WITHOUT the wake word (speech

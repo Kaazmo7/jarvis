@@ -1,0 +1,9 @@
+{
+  "id": "templates",
+  "name": "Prompt Templates",
+  "description": "Keep reusable prompts ready to add to a chat draft.",
+  "kind": "entries",
+  "entry_label": "template",
+  "entries_label": "templates",
+  "content_label": "Prompt"
+}

@@ -11,7 +11,13 @@ LiteLLM maps `LLM_PROVIDER` to the right model automatically:
 | `claude` | claude-sonnet-4-6 | `ANTHROPIC_API_KEY` |
 | `openai` | gpt-4o | `OPENAI_API_KEY` |
 | `gemini` | gemini-1.5-pro | `GOOGLE_API_KEY` |
+| `nvidia` | value of `NVIDIA_MODEL` | `NVIDIA_API_KEY` |
+| `groq` | value of `GROQ_MODEL` | `GROQ_API_KEY` |
 | `ollama` | value of `OLLAMA_MODEL` | none (local) |
+
+`nvidia` routes through litellm's `nvidia_nim/<model>` prefix (`_resolve_model` returns `f"nvidia_nim/{settings.nvidia_model}"`), which defaults to `https://integrate.api.nvidia.com/v1` — NVIDIA's hosted catalog (Llama, Nemotron, Mistral, etc. served as an OpenAI-compatible API), not the self-hosted NIM container path; call sites also pass `api_base` explicitly (redundant with litellm's default, harmless). `nvidia_model`/`groq_model` are free-text Settings fields (like `ollama_model`) rather than fixed dropdowns since both catalogs are large and change often.
+
+`groq` routes through litellm's `groq/<model>` prefix, no `api_base` override needed. Groq's LPU inference is dramatically faster for tool-calling than NVIDIA's free-tier NIM endpoint (measured ~1-2s vs ~380s) — worth trying first if local-CPU latency (see "Model / latency strategy" below) is the pain point and a cloud round-trip is acceptable.
 
 `setup_llm()` in `agent.py` is called at app startup and pushes API keys into the environment so LiteLLM picks them up automatically.
 

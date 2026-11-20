@@ -7,7 +7,7 @@ from spotipy.oauth2 import SpotifyOAuth
 from config import get_settings
 
 _REDIRECT_URI = "http://127.0.0.1:8888/callback"
-_SCOPE = "user-read-playback-state user-modify-playback-state"
+_SCOPE = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative"
 
 _NOT_CONFIGURED = (
     "Spotify is not configured. Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in .env "
@@ -132,3 +132,46 @@ async def spotify_volume(level: int) -> str:
 
 async def spotify_now_playing() -> str:
     return await asyncio.to_thread(_spotify_now_playing)
+
+
+def _spotify_status() -> dict:
+    sp = _client()
+    if sp is None:
+        return {"configured": False, "error": _NOT_CONFIGURED}
+    try:
+        playback = sp.current_playback() or {}
+        item = playback.get("item") or {}
+        return {"configured": True, "playing": bool(playback.get("is_playing")), "volume": playback.get("device", {}).get("volume_percent"), "track": {"name": item.get("name", ""), "artists": ", ".join(a["name"] for a in item.get("artists", [])), "album": item.get("album", {}).get("name", ""), "artwork": next((image["url"] for image in item.get("album", {}).get("images", []) if image.get("url")), ""), "duration_ms": item.get("duration_ms", 0), "progress_ms": playback.get("progress_ms", 0)} if item else None}
+    except spotipy.SpotifyException as exc:
+        return {"configured": True, "error": _friendly_error(exc)}
+
+
+def _spotify_queue() -> list[dict]:
+    sp = _client()
+    if sp is None: return []
+    try:
+        return [{"name": item["name"], "artists": ", ".join(a["name"] for a in item["artists"]), "artwork": next((image["url"] for image in item.get("album", {}).get("images", []) if image.get("url")), "")} for item in sp.queue().get("queue", [])[:8]]
+    except spotipy.SpotifyException: return []
+
+
+def _spotify_playlists() -> list[dict]:
+    sp = _client()
+    if sp is None: return []
+    try:
+        return [{"name": item["name"], "uri": item["uri"], "artwork": next((image["url"] for image in item.get("images", []) if image.get("url")), ""), "tracks": item.get("tracks", {}).get("total", 0)} for item in sp.current_user_playlists(limit=12).get("items", [])]
+    except spotipy.SpotifyException: return []
+
+
+def _spotify_play_playlist(uri: str) -> str:
+    sp = _client()
+    if sp is None: return _NOT_CONFIGURED
+    try:
+        sp.start_playback(context_uri=uri)
+        return "Playlist started."
+    except spotipy.SpotifyException as exc: return _friendly_error(exc)
+
+
+async def spotify_status() -> dict: return await asyncio.to_thread(_spotify_status)
+async def spotify_queue() -> list[dict]: return await asyncio.to_thread(_spotify_queue)
+async def spotify_playlists() -> list[dict]: return await asyncio.to_thread(_spotify_playlists)
+async def spotify_play_playlist(uri: str) -> str: return await asyncio.to_thread(_spotify_play_playlist, uri)

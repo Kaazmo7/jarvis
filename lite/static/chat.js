@@ -400,6 +400,13 @@ composer.addEventListener("submit", async (event) => {
     mentions.clear();
     renderHistory();
     if (result.activity?.length) inform(`Jarvis checked ${result.activity.join(" and ")} for this reply.`);
+    const proposal = result.proposals?.at(-1);
+    if (proposal) {
+      const done = { send_mail: "Email sent.", create_event: "Event created.", edit_event: "Event updated." };
+      if (!pluginsController.review(proposal, (action) => inform(done[action] ?? "Done."))) {
+        inform("Jarvis prepared a draft, but it could not be shown for review. Ask again.");
+      }
+    }
   } catch (error) {
     input.value = content;
     if (error.code === "note_stale" || error.code === "context_stale") mentions.clear();

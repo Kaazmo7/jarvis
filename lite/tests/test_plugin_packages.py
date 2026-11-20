@@ -178,7 +178,7 @@ class ConnectorContextTests(unittest.TestCase):
     def test_model_checks_gmail_by_itself_and_reports_it(self):
         async def search(arguments):
             self.searched = arguments
-            return json.dumps([{"title": "Plans", "content": "Dinner at 7."}]), "Gmail (1 email)"
+            return json.dumps([{"title": "Plans", "content": "Dinner at 7."}]), "Gmail (1 email)", None
 
         schema = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}
         self.tools = {"search_gmail": (schema, search)}
@@ -220,3 +220,20 @@ class ConnectorContextTests(unittest.TestCase):
             self.assertEqual(len(self.requests), 4)
             self.assertNotIn("tools", self.requests[-1])
             self.assertIn("Unknown tool", self.requests[1]["messages"][-1]["content"])
+
+    def test_drafts_reach_the_ui_but_the_token_never_reaches_nvidia(self):
+        proposal = {"plugin": "google-workspace", "action": "send_mail", "confirmation_token": "T" * 43,
+                    "preview": {"to": "pat@example.com"}}
+
+        async def draft(arguments):
+            return json.dumps({"status": "awaiting_user_review"}), None, proposal
+
+        schema = {"type": "function", "function": {"name": "draft_email", "parameters": {}}}
+        self.tools = {"draft_email": (schema, draft)}
+        self.tool_calls = [{"id": "c1", "type": "function", "function": {"name": "draft_email", "arguments": "{}"}}]
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "Email Pat"})
+            self.assertEqual(sent.json()["proposals"], [proposal])
+            self.assertEqual(sent.json()["activity"], [])
+            self.assertNotIn("T" * 43, json.dumps(self.requests))
+            self.assertIn("Current local time", self.requests[0]["messages"][0]["content"])

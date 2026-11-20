@@ -1,6 +1,6 @@
 {
   "name": "jarvis-lite-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Jarvis Lite for Windows",
   "author": "Jarvis",
@@ -12,14 +12,19 @@
   "build": {
     "appId": "com.jarvis.lite",
     "productName": "Jarvis Lite",
-    "files": ["main.js", "package.json"],
+    "files": [
+      "main.js",
+      "package.json"
+    ],
     "extraResources": [
       {
         "from": ".build/sidecar/jarvis-lite-backend.exe",
         "to": "jarvis-lite-backend.exe"
       }
     ],
-    "directories": { "output": "dist" },
+    "directories": {
+      "output": "dist"
+    },
     "win": {
       "icon": "../frontend/public/icons/icon-512.png",
       "target": "nsis"

@@ -302,6 +302,10 @@ class GoogleMentionTests(unittest.TestCase):
         path = request.url.path
         if request.url == oauth.TOKEN_URL:
             return httpx.Response(200, json={"access_token": "test-access"})
+        if path.endswith("/profile"):
+            return httpx.Response(200, json={"emailAddress": "me@example.com"})
+        if path.endswith("/messages/send") or request.method != "GET":
+            raise AssertionError("Drafting must never write to Google")
         if path.endswith("/messages"):
             self.list_params = dict(request.url.params)
             return httpx.Response(200, json={"messages": [{"id": "msg1"}]})
@@ -356,10 +360,36 @@ class GoogleMentionTests(unittest.TestCase):
         app, router = self.connected_router()
         with TestClient(app) as client:
             tools = client.portal.call(router.chat_tools)
-            self.assertEqual(set(tools), {"search_gmail", "search_calendar"})
-            result, label = client.portal.call(tools["search_gmail"][1], {"query": "from:pat"})
+            self.assertEqual(set(tools), {"search_gmail", "search_calendar", "draft_email", "draft_calendar_event"})
+            result, label, proposal = client.portal.call(tools["search_gmail"][1], {"query": "from:pat"})
+            self.assertIsNone(proposal)
             [item] = json.loads(result)
             self.assertEqual(label, "Gmail (1 email)")
             self.assertLessEqual(len(item["content"]), 4000)
             oauth.WorkspaceVault(self.home, CLIENT.client_id).clear_refresh_token()
             self.assertEqual(client.portal.call(router.chat_tools), {})
+
+    def test_chat_drafts_stage_a_confirmation_without_writing(self):
+        app, router = self.connected_router()
+        with TestClient(app) as client:
+            tools = client.portal.call(router.chat_tools)
+            draft = {"to": "pat@example.com", "subject": "Hi", "body": "See you at 7."}
+            result, label, proposal = client.portal.call(tools["draft_email"][1], draft)
+            self.assertIsNone(label)
+            self.assertEqual(proposal["action"], "send_mail")
+            self.assertEqual(proposal["preview"]["from"], "me@example.com")
+            # The model sees the preview but never the token that would send it.
+            self.assertNotIn(proposal["confirmation_token"], result)
+            self.assertIn("awaiting_user_review", result)
+
+            event = {"title": "Dentist", "start": "2026-12-01T09:00:00-05:00", "end": "2026-12-01T10:00:00-05:00"}
+            _, _, proposal = client.portal.call(tools["draft_calendar_event"][1], event)
+            self.assertEqual(proposal["action"], "create_event")
+
+            for bad in ({"to": "pat@example.com"}, {**draft, "bcc": "x@example.com"}):
+                result, _, proposal = client.portal.call(tools["draft_email"][1], bad)
+                self.assertIsNone(proposal)
+                self.assertIn("Invalid draft", result)
+            backwards = {**event, "end": "2026-12-01T08:00:00-05:00"}
+            with self.assertRaises(oauth.ConnectorError):
+                client.portal.call(tools["draft_calendar_event"][1], backwards)

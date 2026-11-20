@@ -54,5 +54,6 @@ cd frontend && npm test          # vitest — pure-logic frontend tests
 | `docs/ops.md` | Startup/boot chain, the process supervisor (health-restart watchdog), per-OS autostart |
 | `docs/releasing.md` | Shipping an update: version bump → build → GitHub Release → manifest deploy (Milestone AQ), with gotchas |
 | `docs/installing.md` | End-user install guide (download → run → first-run `admin`/`changeme` → wizard); linked from README |
+| `docs/lite-state.md` | **Jarvis Lite** (`lite/`, `desktop-lite/`): separate NVIDIA-based Windows app with plugins. Current state, plugin→chat contract, Google setup, gaps. Read first for any Lite work |
 
 Also at repo root: `VISION.md` (roadmap/milestones), `REMOTE_SETUP.md` (tunnel ops), `HANDOFF.md` (known issues, e.g. local-model tool-call flakiness).

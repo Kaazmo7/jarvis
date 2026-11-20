@@ -84,8 +84,13 @@ and primary calendar by itself when a question needs it, such as "what's my
 latest email?" or "what's on my calendar this week?". It uses read-only
 searches of up to five emails or events. The results go to NVIDIA for that
 reply only and are not saved in the chat. A note under the reply names what
-Jarvis checked. Jarvis cannot send email or change events from chat. To stop
-automatic lookups, disable the plugin or disconnect.
+Jarvis checked. To stop automatic lookups, disable the plugin or disconnect.
+
+Ask Jarvis to write an email or add an event and it prepares a draft, then
+opens the same **Review** dialog the Plugins panel uses. Nothing is sent or
+saved until you confirm there. Use **Back to editing** to change the draft. The
+confirmation is never shared with NVIDIA, so the model cannot send anything by
+itself. A draft stays confirmable for 10 minutes.
 
 To share one specific email or event instead, type `@Gmail` or `@Calendar` in
 the composer, preview the item, and attach it, as with `@Notes`.

@@ -196,6 +196,9 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        else:
+            # Revalidate the page and its scripts so an update never runs stale UI code.
+            response.headers["Cache-Control"] = "no-cache"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )

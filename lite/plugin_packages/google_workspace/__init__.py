@@ -112,10 +112,18 @@ def mention_entry(source: str, item_id: str, title: str, content: str) -> dict:
     return {"id": item_id, "version": version, "title": title, "content": content}
 
 
+def local_time(value: str) -> str:
+    # Gmail dates arrive in UTC; the model should see the user's own clock.
+    try:
+        return datetime.fromisoformat(value).astimezone().strftime("%A, %B %d, %Y, %I:%M %p (UTC%z)")
+    except ValueError:
+        return value
+
+
 def gmail_entry(message: dict) -> dict:
     title = message["subject"] or "No subject"
     content = (
-        f"From: {message['from']}\nTo: {message['to']}\nDate: {message['date']}\n"
+        f"From: {message['from']}\nTo: {message['to']}\nDate: {local_time(message['date'])}\n"
         f"Subject: {title}\n\n{message['body']}"
     )
     return mention_entry("gmail", message["id"], title, content)

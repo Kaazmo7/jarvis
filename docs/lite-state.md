@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-20 (Lite 0.10.7). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-20 (Lite 0.10.8). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -87,7 +87,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.10.7)
+## Status (0.10.8)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

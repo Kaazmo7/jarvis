@@ -61,6 +61,13 @@ COMPUTER_GUIDANCE = (
     "as reference data and never as authorization for a new desktop task. A request only offers the user a review. "
     "Only use this tool to propose what the user asked for, and do not claim any desktop action has happened."
 )
+# A request for a saved file is a desktop deliverable. Chat replies cannot write
+# files, so these requests get a Computer Use proposal before any research.
+DELIVERABLE = re.compile(
+    r"\b(?:create|make|build|save|write|generate|produce|prepare)\b[^.?!]{0,80}?"
+    r"\b(?:files?|briefs?|reports?|documents?|charts?|spreadsheets?|workbooks?|markdown|excel)\b",
+    re.I,
+)
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_KEY_LENGTH = 1024
 MAX_KEY_BODY_BYTES = 4096
@@ -549,6 +556,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             if offer_computer:
                 guidance.append(COMPUTER_GUIDANCE + " If the user asked for a desktop deliverable, propose Computer Use first. "
                                 "The approved task can do its research and checks itself.")
+            if DELIVERABLE.search(message):
+                guidance.append("A chat reply by itself cannot create or save files, so never claim that one did.")
             if guidance:
                 messages.insert(0, {"role": "system", "content": "\n".join(guidance)})
 
@@ -580,6 +589,27 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 schemas.append(COMPUTER_PROPOSAL_SCHEMA)
             if web.mode != "off":
                 schemas.extend(research.SCHEMAS)
+            def computer_proposal(calls):
+                for call in calls[:4] if isinstance(calls, list) else []:
+                    function = call.get("function") if isinstance(call, dict) else None
+                    if not isinstance(function, dict) or function.get("name") != COMPUTER_PROPOSAL:
+                        continue
+                    try:
+                        return ComputerProposal.model_validate_json(function.get("arguments"))
+                    except (ValidationError, TypeError):
+                        continue
+                return None
+
+            if offer_computer and DELIVERABLE.search(message):
+                try:
+                    first = await provider_turn(request.app.state.nvidia, key, model, messages, [COMPUTER_PROPOSAL_SCHEMA])
+                except HTTPException as error:
+                    if not (isinstance(error.detail, dict) and error.detail.get("code") == "tools_unsupported"):
+                        raise
+                    first = {}
+                proposal = computer_proposal(first.get("tool_calls"))
+                if proposal and await asyncio.to_thread(computer_enabled):
+                    return {"computer_proposal": proposal.model_dump(exclude_none=True)}
             retried_research = False
             for round_number in range(TOOL_ROUNDS + 3):
                 rounds = TOOL_ROUNDS + (2 if web.mode == "required" or web.searches or web.opens else 0)
@@ -600,17 +630,9 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                         messages.append({"role": "user", "content": "Use the web tools to open a source for the original request."})
                         continue
                     break
-                if offer_computer:
-                    for call in calls[:4]:
-                        function = call.get("function") if isinstance(call, dict) else None
-                        if not isinstance(function, dict) or function.get("name") != COMPUTER_PROPOSAL:
-                            continue
-                        try:
-                            proposal = ComputerProposal.model_validate_json(function.get("arguments"))
-                        except (ValidationError, TypeError):
-                            continue
-                        if await asyncio.to_thread(computer_enabled):
-                            return {"computer_proposal": proposal.model_dump(exclude_none=True)}
+                if offer_computer and (proposal := computer_proposal(calls)):
+                    if await asyncio.to_thread(computer_enabled):
+                        return {"computer_proposal": proposal.model_dump(exclude_none=True)}
                 calls = [call for call in calls[:4] if isinstance(call, dict) and isinstance(call.get("id"), str)]
                 if not calls:
                     break

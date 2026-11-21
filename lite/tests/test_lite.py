@@ -83,6 +83,35 @@ class LiteTests(unittest.TestCase):
             self.assertEqual(client.get("/api/conversations").json(), before)
             self.assertIsNone(client.get("/api/plugins/computer-use/task").json()["task"])
 
+    def test_file_deliverable_offers_computer_use_before_research(self):
+        purpose = "Write a sourced Python 3.11 vs 3.12 brief"
+        offered = []
+        def provider(request):
+            body = json.loads(request.content)
+            names = [tool["function"]["name"] for tool in body.get("tools", [])]
+            offered.append(names)
+            if names != ["request_computer_use"]:
+                return self.provider(request)
+            return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{
+                "id": "computer", "type": "function", "function": {
+                    "name": "request_computer_use",
+                    "arguments": json.dumps({"purpose": purpose, "deliverable": "text_brief"}),
+                },
+            }]}}]})
+
+        prompt = {"message": "Create a Markdown comparison brief using https://docs.python.org/3.12/whatsnew/3.12.html"}
+        with (
+            patch.object(research, "search") as search, patch.object(research, "open_source") as opened,
+            patch("lite.server.sys") as platform, self.client(transport=provider, api_key=self.expected_key) as client,
+        ):
+            platform.platform = "win32"
+            client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
+            response = client.post("/api/chat", json=prompt)
+        self.assertEqual(response.json(), {"computer_proposal": {"purpose": purpose, "deliverable": "text_brief"}})
+        self.assertEqual(offered, [["request_computer_use"]])
+        search.assert_not_called()
+        opened.assert_not_called()
+
     def test_chat_falls_back_for_a_model_that_rejects_tools(self):
         def provider(request):
             if json.loads(request.content).get("tools"):

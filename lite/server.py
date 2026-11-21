@@ -68,6 +68,13 @@ DELIVERABLE = re.compile(
     r"\b(?:files?|briefs?|reports?|documents?|charts?|spreadsheets?|workbooks?|markdown|excel)\b",
     re.I,
 )
+# Drafting tools (draft_*) are offered only when the user's own message asks
+# about mail or calendar, so a model cannot draft one for an unrelated task.
+DRAFT_INTENT = re.compile(
+    r"\b(?:e-?mails?|mail|gmail|reply|replies|inbox|send|calendar|events?|meetings?|invites?|"
+    r"schedule|appointments?)\b",
+    re.I,
+)
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_KEY_LENGTH = 1024
 MAX_KEY_BODY_BYTES = 4096
@@ -538,6 +545,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             tools = {}
             for provider in tool_providers:
                 tools.update(await provider())
+            if not DRAFT_INTENT.search(message):
+                tools = {name: tool for name, tool in tools.items() if not name.startswith("draft_")}
             offer_computer = (
                 sys.platform == "win32" and len(message) <= 2500 and turn.context is None and
                 turn.note_context is None and await asyncio.to_thread(computer_enabled)

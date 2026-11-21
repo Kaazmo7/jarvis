@@ -254,3 +254,18 @@ class ConnectorContextTests(unittest.TestCase):
             self.assertEqual(sent.json()["activity"], [])
             self.assertNotIn("T" * 43, json.dumps(self.requests))
             self.assertIn("Current local time", self.requests[0]["messages"][0]["content"])
+
+    def test_draft_tools_are_withheld_unless_the_message_asks_about_mail_or_calendar(self):
+        async def draft(arguments):
+            raise AssertionError("An unrequested draft ran.")
+
+        search = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}
+        schema = {"type": "function", "function": {"name": "draft_email", "parameters": {}}}
+        self.tools = {"search_gmail": (search, draft), "draft_email": (schema, draft)}
+        self.tool_calls = [{"id": "c1", "type": "function", "function": {"name": "draft_email", "arguments": "{}"}}]
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "Summarize the Python 3.12 changes."})
+        self.assertEqual(sent.json()["proposals"], [])
+        offered = [tool["function"]["name"] for tool in self.requests[0]["tools"]]
+        self.assertIn("search_gmail", offered)
+        self.assertNotIn("draft_email", offered)

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StringConstraints, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import voice
+from . import voice, wake
 from . import attachments, quality, research
 from .attachments import FileContext
 from .credentials import NvidiaKeyVault
@@ -234,11 +234,13 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
     history = History(config.home / "history.sqlite3")
     plugins = PluginStore(config.home / "plugins.sqlite3", voice_default=config.voice_enabled)
     vault = NvidiaKeyVault(config.home)
+    listener = wake.Listener(lambda: plugins.is_enabled("wake-word"))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await asyncio.to_thread(history.initialize)
         await asyncio.to_thread(plugins.initialize)
+        listener.start()
         app.state.turn_lock = asyncio.Lock()
         app.state.voice_lock = asyncio.Lock()
         app.state.speech_lock = asyncio.Lock()
@@ -256,7 +258,10 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             follow_redirects=False,
         ) as client:
             app.state.nvidia = client
-            yield
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(listener.stop)
 
     app = FastAPI(title="Jarvis Lite", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -330,6 +335,10 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
     def voice_available() -> bool:
         return plugins.is_enabled("voice") and find_spec("faster_whisper") is not None
 
+    def transcription_available() -> bool:
+        # Hey Jarvis transcribes the request it hears, so it needs Whisper even with Voice off.
+        return (plugins.is_enabled("voice") or plugins.is_enabled("wake-word")) and find_spec("faster_whisper") is not None
+
     @app.get("/")
     @app.get("/lite")
     def index():
@@ -350,7 +359,13 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             result["desktop"] = True
         if result["voice"] and sys.platform == "win32":
             result["voice_playback"] = True
+        result["wake_word"] = {"available": listener.available(), "listening": listener.listening,
+                               "error": listener.error}
         return result
+
+    @app.post("/api/wake/resume", status_code=204)
+    def resume_wake_word():
+        listener.resume()
 
     @app.get("/api/models")
     async def models(request: Request):
@@ -677,7 +692,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request):
-        if not await asyncio.to_thread(voice_available):
+        if not await asyncio.to_thread(transcription_available):
             raise HTTPException(404, "Enable Voice in Plugins and make sure Faster Whisper is installed.")
         content_type = request.headers.get("content-type", "").partition(";")[0]
         if content_type not in {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav", "application/octet-stream"}:
@@ -691,7 +706,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             raise HTTPException(400, "There was no audio to transcribe.")
         try:
             async with app.state.voice_lock:
-                if not await asyncio.to_thread(voice_available):
+                if not await asyncio.to_thread(transcription_available):
                     raise HTTPException(404, "Voice was disabled.")
                 transcript = await asyncio.to_thread(voice.transcribe, bytes(audio))
         except HTTPException:

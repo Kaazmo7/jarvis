@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-20 (Lite 0.10.8). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-20 (Lite 0.11.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -62,6 +62,27 @@ file handles for the session and reads only files opened for preview. The
 backend receives the approved text snapshot on send through `file_context`.
 Folder selection grants no backend filesystem access.
 
+## Hey Jarvis plugin (wake word)
+
+`lite/wake.py` runs openWakeWord's three ONNX models (melspectrogram →
+embedding → `hey_jarvis_v0.1`) directly on onnxruntime: a streaming port of
+`openwakeword.utils.AudioFeatures`, checked against openwakeword 0.6.0 on
+synthesized speech (same scores within 0.01). Mic capture uses `sounddevice`
+in the sidecar, only while the `wake-word` plugin is on.
+
+- The sidecar talks to Electron over stdout lines: `JARVIS_LITE_BACKGROUND=0|1`
+  (plugin on → tray icon, close hides to tray, start at sign-in with
+  `--hidden`) and `JARVIS_LITE_WAKE` (show window, dispatch
+  `jarvis-lite-wake` in the page).
+- `lite/static/wake-word.js` records until 1.2 s of quiet, transcribes via
+  `/api/transcribe` (allowed with Voice or Hey Jarvis on) and sends the text.
+  It then calls `POST /api/wake/resume`; detection is paused for up to 30 s
+  after a wake.
+- Models are staged by `desktop-lite/stage-wake.py` from the openWakeWord
+  v0.5.1 release with pinned SHA-256s into `.build/wake-models` (shipped as
+  `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
+  (non-commercial).
+
 ## Google setup (done for the owner)
 
 - Cloud project `jarvis-lite-515301` on dudleym707@gmail.com, External/Testing,
@@ -87,7 +108,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.10.8)
+## Status (0.11.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

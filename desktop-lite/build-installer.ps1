@@ -24,6 +24,9 @@ if ($LASTEXITCODE -ne 0) { throw "Could not install the Lite build dependencies.
 & $pythonExe (Join-Path $PSScriptRoot "stage-whisper.py") (Join-Path $build "whisper-base")
 if ($LASTEXITCODE -ne 0) { throw "Could not stage the Whisper model." }
 
+& $pythonExe (Join-Path $PSScriptRoot "stage-wake.py") (Join-Path $build "wake-models")
+if ($LASTEXITCODE -ne 0) { throw "Could not stage the wake-word models." }
+
 $static = Join-Path $root "lite/static"
 $pluginPackages = Join-Path $root "lite/plugin_packages"
 $pluginData = @(Get-ChildItem -LiteralPath $pluginPackages -Directory | ForEach-Object {
@@ -55,7 +58,7 @@ if ($GoogleClientId) {
     --specpath $build --add-data "$static;lite/static" @pluginData --collect-all keyring `
     --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl `
     --hidden-import uvicorn.lifespan.on `
-    --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all av `
+    --collect-all sounddevice --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all av `
     --copy-metadata huggingface-hub --exclude-module torch --exclude-module transformers `
     (Join-Path $PSScriptRoot "run-backend.py")
 if ($LASTEXITCODE -ne 0) { throw "Could not freeze the Lite backend." }

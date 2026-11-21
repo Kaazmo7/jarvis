@@ -5,6 +5,7 @@ import { installQuickTemplates } from "./quick-templates.js";
 import { installModelPicker } from "./model-picker.js";
 import { installPlugins } from "./plugins.js";
 import { installPushToTalk } from "./push-to-talk.js";
+import { installWakeWord } from "./wake-word.js";
 import { installVoicePlayback } from "./voice-playback.js";
 import { appLaunchRequest, installComputerUse } from "./computer-use.js";
 import { installSidebar } from "./sidebar.js";
@@ -62,6 +63,7 @@ let pendingMessage = "";
 let loadingHistory = false;
 let navigation = 0;
 let voiceState = "idle";
+let wakeState = "idle";
 
 function loadPreferences() {
   try {
@@ -267,6 +269,8 @@ function updateControls() {
   else if (voiceState === "opening") progress = "Waiting for microphone access…";
   else if (voiceState === "recording") progress = "Recording. Press the microphone again to stop.";
   else if (voiceState === "transcribing") progress = "Transcribing on this device…";
+  else if (wakeState === "recording") progress = "Listening for your request…";
+  else if (wakeState === "transcribing") progress = "Transcribing your request on this device…";
   activity.textContent = progress;
   activity.hidden = !progress;
 }
@@ -553,6 +557,24 @@ const cancelVoice = installPushToTalk(microphone, {
     input.value = (input.value + space + text).slice(0, input.maxLength);
     updateControls();
     input.focus();
+  },
+});
+
+installWakeWord({
+  busy: () => Boolean(pendingMessage) || loadingHistory || computer.active() || computer.reviewing()
+    || voiceState !== "idle" || Boolean(input.value.trim()),
+  onState: (state) => {
+    if (state === "recording") voicePlayback.stop();
+    wakeState = state;
+    updateControls();
+  },
+  onError: inform,
+  onText: (text) => {
+    // Hands-free: the request heard after "Hey Jarvis" is sent as soon as it is transcribed.
+    if (hashView() !== "chat") location.hash = "chat";
+    input.value = text.slice(0, input.maxLength);
+    updateControls();
+    if (!send.disabled) composer.requestSubmit();
   },
 });
 

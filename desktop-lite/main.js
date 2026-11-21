@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, shell } = require("electron");
 const { execFile, spawn } = require("node:child_process");
 const path = require("node:path");
 const readline = require("node:readline");
@@ -8,10 +8,13 @@ let backend;
 let mainWindow;
 let stopping = false;
 let mayQuit = false;
+// While the Hey Jarvis plugin listens, Jarvis Lite stays in the tray and starts at sign-in.
+let background = null;
+let tray = null;
+const launchedHidden = process.argv.includes("--hidden");
 
-function waitForPort(child) {
+function waitForPort(child, lines) {
   return new Promise((resolve, reject) => {
-    const lines = readline.createInterface({ input: child.stdout });
     const timeout = setTimeout(() => finish(new Error("The local service timed out.")), 20_000);
 
     function finish(error, port) {
@@ -19,8 +22,6 @@ function waitForPort(child) {
       child.removeListener("error", finish);
       child.removeListener("close", exited);
       lines.removeListener("line", readPort);
-      lines.close();
-      child.stdout.resume();
       if (error) reject(error);
       else resolve(port);
     }
@@ -60,7 +61,9 @@ async function startBackend() {
     }
   });
 
-  const port = await waitForPort(child);
+  const lines = readline.createInterface({ input: child.stdout });
+  lines.on("line", readAnnouncement);
+  const port = await waitForPort(child, lines);
   const origin = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 10_000;
   while (backend === child && !stopping && Date.now() < deadline) {
@@ -76,6 +79,43 @@ async function startBackend() {
     await delay(100);
   }
   throw new Error("The local service did not become ready.");
+}
+
+function showWindow() {
+  if (!mainWindow || stopping) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function setBackground(enabled) {
+  background = enabled;
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: enabled, args: ["--hidden"] });
+  if (enabled && !tray) {
+    tray = new Tray(path.join(__dirname, "icon.ico"));
+    tray.setToolTip("Jarvis Lite: listening for \"Hey Jarvis\"");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Open Jarvis Lite", click: showWindow },
+      { label: "Quit", click: () => app.quit() },
+    ]));
+    tray.on("click", showWindow);
+  } else if (!enabled && tray) {
+    tray.destroy();
+    tray = null;
+  }
+  // Without the tray, a hidden window would leave no way back in.
+  if (!enabled && mainWindow && !mainWindow.isVisible()) showWindow();
+}
+
+function readAnnouncement(line) {
+  const setting = /^JARVIS_LITE_BACKGROUND=([01])$/.exec(line);
+  if (setting) {
+    setBackground(setting[1] === "1");
+  } else if (line === "JARVIS_LITE_WAKE" && mainWindow && !stopping) {
+    showWindow();
+    void mainWindow.webContents.executeJavaScript('window.dispatchEvent(new Event("jarvis-lite-wake"))')
+      .catch(() => {});
+  }
 }
 
 function openExternal(url, allowSource = false) {
@@ -127,11 +167,12 @@ async function createWindow(origin) {
   window.on("close", (event) => {
     if (mayQuit) return;
     event.preventDefault();
-    app.quit();
+    if (background && !stopping) window.hide();
+    else app.quit();
   });
   window.on("closed", () => { mainWindow = null; });
   await window.loadURL(origin);
-  if (!stopping) window.show();
+  if (!stopping && !(launchedHidden && background)) window.show();
 }
 
 function waitForExit(child, milliseconds) {
@@ -171,12 +212,7 @@ async function stopBackend() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (!mainWindow || stopping) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
+  app.on("second-instance", showWindow);
   app.on("before-quit", (event) => {
     if (mayQuit) return;
     event.preventDefault();

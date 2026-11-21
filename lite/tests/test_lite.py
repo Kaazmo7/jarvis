@@ -218,7 +218,9 @@ class LiteTests(unittest.TestCase):
                 module = client.get("/assets/" + asset)
                 self.assertEqual(module.status_code, 200)
                 self.assertRegex(module.headers["content-type"], r"^(?:application|text)/javascript\b")
-            self.assertEqual(client.get("/api/status").json(), {
+            status = client.get("/api/status").json()
+            self.assertFalse(status.pop("wake_word")["listening"])
+            self.assertEqual(status, {
                 "profile": "lite", "model": DEFAULT_MODEL, "configured": True, "voice": False,
                 "key_source": "environment",
             })
@@ -376,7 +378,7 @@ class LiteTests(unittest.TestCase):
     def test_plugin_endpoints_are_opt_in_and_persist_local_entries(self):
         with self.client() as client:
             catalog = client.get("/api/plugins").json()["plugins"]
-            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace", "voice", "computer-use"})
+            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace", "voice", "computer-use", "wake-word"})
             self.assertTrue(all(not plugin["enabled"] for plugin in catalog))
             self.assertEqual(client.get("/api/plugins/notes/entries").status_code, 409)
             self.assertEqual(client.put("/api/plugins/missing", json={"enabled": True}).status_code, 404)

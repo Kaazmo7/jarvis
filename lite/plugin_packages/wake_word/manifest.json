@@ -1,0 +1,6 @@
+{
+  "id": "wake-word",
+  "name": "Hey Jarvis",
+  "description": "Listen on this PC for \"Hey Jarvis\", then record, transcribe and send your request. Keeps Jarvis Lite in the tray and starts it at sign-in.",
+  "kind": "connector"
+}

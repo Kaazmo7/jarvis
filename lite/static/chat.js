@@ -9,13 +9,13 @@ import { installWakeWord } from "./wake-word.js";
 import { installVoicePlayback } from "./voice-playback.js";
 import { appLaunchRequest, installComputerUse } from "./computer-use.js";
 import { installSidebar } from "./sidebar.js";
+import { installChatList } from "./chat-list.js";
 
 const byId = (id) => document.getElementById(id);
 const sidebar = byId("sidebar");
 const menu = byId("menu-button");
 const scrim = byId("scrim");
 const newChat = byId("new-chat");
-const recent = byId("history-list");
 const chatTitle = byId("chat-title");
 const welcome = byId("welcome");
 const transcript = byId("transcript");
@@ -58,6 +58,7 @@ let keyStateVersion = 0;
 
 let conversations = [];
 let conversationId = null;
+let openedConversation = null;
 let messages = [];
 let pendingMessage = "";
 let loadingHistory = false;
@@ -147,6 +148,24 @@ async function request(path, options) {
 }
 
 const sidebarController = installSidebar({ sidebar, button: menu, scrim, workspace: byId("main"), mobile });
+const chatList = installChatList({
+  request,
+  dateFormat,
+  inform,
+  getConversations: () => conversations,
+  setConversations(updated) {
+    conversations = updated;
+    renderHistory();
+  },
+  onOpen: (id) => void selectConversation(id),
+  onDeleted(id) {
+    if (id === conversationId) startNewChat();
+  },
+  onRender() {
+    sidebarController.filterHistory();
+    updateControls();
+  },
+});
 const files = installFiles({
   onChange: (added) => mentions.folderChanged(added),
   onFile: (entry) => void files.read(entry).then(mentions.previewFile, (error) => inform(error.message)),
@@ -195,6 +214,7 @@ const modelPicker = installModelPicker({ request });
 function renderHeading() {
   chatTitle.textContent = views[currentView].title
     ?? conversations.find((item) => item.id === conversationId)?.title
+    ?? (openedConversation?.id === conversationId ? openedConversation?.title : undefined)
     ?? "New chat";
 }
 
@@ -255,7 +275,7 @@ function updateControls() {
   newChat.disabled = busy;
   byId("attach-context").disabled = busy || loadingHistory || computer.reviewing();
   byId("browse-folder").disabled = busy || loadingHistory || computer.reviewing();
-  for (const button of recent.querySelectorAll("button")) button.disabled = busy;
+  for (const button of sidebar.querySelectorAll(".history button")) button.disabled = busy;
   send.disabled = busy || loadingHistory || mentions.pending() || computer.reviewing() || !input.value.trim();
   const sendLabel = computer.selected() || (!mentions.context() && appLaunchRequest(input.value)) ? "Review computer task" : "Send";
   send.setAttribute("aria-label", sendLabel);
@@ -277,23 +297,7 @@ function updateControls() {
 
 function renderHistory() {
   renderHeading();
-  const rows = conversations.map((item) => {
-    const row = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    if (item.id === conversationId) button.setAttribute("aria-current", "true");
-
-    const label = document.createElement("span");
-    label.textContent = item.title;
-    const updated = document.createElement("small");
-    updated.textContent = dateFormat.format(new Date(item.updated_at));
-    button.append(label, updated);
-    button.addEventListener("click", () => void selectConversation(item.id));
-    row.append(button);
-    return row;
-  });
-  recent.replaceChildren(...rows);
-  sidebarController.filterHistory();
+  chatList.render(conversationId);
 }
 
 function copyAction(content) {
@@ -408,6 +412,7 @@ async function selectConversation(id, focus = true) {
       mentions.clear();
     }
     conversationId = result.conversation.id;
+    openedConversation = result.conversation;
     messages = result.messages;
     rememberSelection(conversationId);
     renderHistory();
@@ -424,7 +429,9 @@ async function selectConversation(id, focus = true) {
   }
 }
 
-newChat.addEventListener("click", () => {
+newChat.addEventListener("click", () => startNewChat());
+
+function startNewChat() {
   if (locked()) return;
   computer.resetReview();
   voicePlayback.stop();
@@ -443,7 +450,7 @@ newChat.addEventListener("click", () => {
   openChat();
   updateControls();
   input.focus();
-});
+}
 
 for (const button of starterButtons) {
   button.addEventListener("click", () => {
@@ -743,7 +750,8 @@ async function loadStatus() {
 async function loadHistory() {
   const currentRequest = navigation;
   try {
-    const { conversations: saved } = await request("/api/conversations");
+    const { conversations: saved, folders } = await request("/api/conversations");
+    chatList.setFolders(folders);
     if (currentRequest !== navigation) {
       const ids = new Set(conversations.map((item) => item.id));
       conversations.push(...saved.filter((item) => !ids.has(item.id)));

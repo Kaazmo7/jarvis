@@ -263,7 +263,7 @@ class LiteTests(unittest.TestCase):
         with self.client() as client:
             self.assertFalse(client.get("/api/status").json()["configured"])
             self.assertEqual(client.post("/api/chat", json={"message": "Hello"}).status_code, 503)
-            self.assertEqual(client.get("/api/conversations").json(), {"conversations": []})
+            self.assertEqual(client.get("/api/conversations").json(), {"conversations": [], "folders": []})
             self.assertEqual(client.get("/auth/login").status_code, 404)
         self.assertEqual(self.requests, [])
 
@@ -281,7 +281,7 @@ class LiteTests(unittest.TestCase):
             result = client.post("/api/transcribe", content=b"audio", headers=headers)
             self.assertEqual(result.json(), {"text": "Editable text"})
             recognize.assert_called_once_with(b"audio")
-            self.assertEqual(client.get("/api/conversations").json(), {"conversations": []})
+            self.assertEqual(client.get("/api/conversations").json(), {"conversations": [], "folders": []})
             with patch("lite.server.MAX_AUDIO_BYTES", 2):
                 oversized = client.post("/api/transcribe", content=b"audio", headers=headers)
             self.assertEqual(oversized.status_code, 413)

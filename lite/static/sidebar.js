@@ -6,7 +6,6 @@ export function installSidebar({ sidebar, button, scrim, workspace, mobile }) {
   const search = sidebar.querySelector("#search-chats");
   const searchField = sidebar.querySelector("#history-search");
   const query = sidebar.querySelector("#history-query");
-  const list = sidebar.querySelector("#history-list");
   const historyEmpty = sidebar.querySelector("#history-empty");
   const matchStatus = sidebar.querySelector("#history-match-status");
   let collapsed = false;
@@ -52,13 +51,18 @@ export function installSidebar({ sidebar, button, scrim, workspace, mobile }) {
 
   function filterHistory() {
     const term = query.value.trim().toLocaleLowerCase();
+    const rows = sidebar.querySelectorAll(".history-chat");
     let count = 0;
-    for (const row of list.children) {
-      const title = row.querySelector("button span").textContent;
-      row.hidden = !title.toLocaleLowerCase().includes(term);
+    for (const row of rows) {
+      row.hidden = !row.dataset.title.toLocaleLowerCase().includes(term);
       if (!row.hidden) count++;
     }
-    historyEmpty.hidden = list.childElementCount > 0 || Boolean(term);
+    // While searching, open folders that hold a match and hide the rest.
+    for (const group of sidebar.querySelectorAll(".history-folder")) {
+      group.toggleAttribute("data-searching", Boolean(term));
+      group.hidden = Boolean(term) && !group.querySelector(".history-chat:not([hidden])");
+    }
+    historyEmpty.hidden = rows.length > 0 || Boolean(term) || sidebar.querySelector(".history-folder") !== null;
     matchStatus.textContent = term && !count ? "No matching chats." : "";
   }
 

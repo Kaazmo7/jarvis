@@ -25,7 +25,7 @@ from . import voice, wake
 from . import attachments, quality, research
 from .attachments import FileContext
 from .credentials import NvidiaKeyVault
-from .history import ConversationChanged, ConversationMissing, History
+from .history import ConversationChanged, ConversationMissing, FolderMissing, History
 from .plugins import EntryMissing, NoteChanged, PluginDisabled, PluginStore, UnknownPlugin
 from .settings import DEFAULT_MODEL, Settings
 
@@ -102,6 +102,15 @@ class Turn(BaseModel):
     note_context: NoteContext | None = None
     context: ChatContext | None = None
     file_context: FileContext | None = None
+
+
+class ConversationUpdate(BaseModel):
+    archived: StrictBool | None = None
+    folder_id: UUID | None = None
+
+
+class FolderName(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 class NoteSearch(BaseModel):
@@ -448,8 +457,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         return {"deleted": True}
 
     @app.get("/api/conversations")
-    def list_conversations():
-        return {"conversations": history.list_conversations()}
+    def list_conversations(archived: bool = False):
+        return {"conversations": history.list_conversations(archived), "folders": history.list_folders()}
 
     @app.post("/api/files/preview/{kind}")
     async def preview_file(kind: str, request: Request):
@@ -476,6 +485,49 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         except ConversationMissing:
             raise HTTPException(404, "This conversation was not found.") from None
         return {"conversation": conversation, "messages": messages}
+
+    @app.patch("/api/conversations/{conversation_id}")
+    def update_conversation(conversation_id: UUID, update: ConversationUpdate):
+        changes = {}
+        if "archived" in update.model_fields_set:
+            if update.archived is None:
+                raise HTTPException(422, "Archived must be true or false.")
+            changes["archived"] = update.archived
+        if "folder_id" in update.model_fields_set:
+            changes["folder_id"] = str(update.folder_id) if update.folder_id else None
+        try:
+            return {"conversation": history.update_conversation(str(conversation_id), **changes)}
+        except ConversationMissing:
+            raise HTTPException(404, "This conversation was not found.") from None
+        except FolderMissing:
+            raise HTTPException(404, "This folder was not found.") from None
+
+    @app.delete("/api/conversations/{conversation_id}")
+    def delete_conversation(conversation_id: UUID):
+        try:
+            history.delete_conversation(str(conversation_id))
+        except ConversationMissing:
+            raise HTTPException(404, "This conversation was not found.") from None
+        return {"deleted": True}
+
+    @app.post("/api/folders", status_code=201)
+    def create_folder(folder: FolderName):
+        return {"folder": history.create_folder(folder.name)}
+
+    @app.patch("/api/folders/{folder_id}")
+    def rename_folder(folder_id: UUID, folder: FolderName):
+        try:
+            return {"folder": history.rename_folder(str(folder_id), folder.name)}
+        except FolderMissing:
+            raise HTTPException(404, "This folder was not found.") from None
+
+    @app.delete("/api/folders/{folder_id}")
+    def delete_folder(folder_id: UUID):
+        try:
+            history.delete_folder(str(folder_id))
+        except FolderMissing:
+            raise HTTPException(404, "This folder was not found.") from None
+        return {"deleted": True}
 
     @app.post("/api/chat")
     async def chat(turn: Turn, request: Request):

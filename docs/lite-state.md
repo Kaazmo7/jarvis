@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-20 (Lite 0.11.1). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.12.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -83,6 +83,20 @@ in the sidecar, only while the `wake-word` plugin is on.
   `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
   (non-commercial).
 
+## Chat organization (delete, archive, folders)
+
+`history.sqlite3` has a `folders(id, name, created_at)` table and
+`conversations.folder_id` / `conversations.archived_at`; `History.initialize()`
+adds the columns to older databases in place. Routes: `GET /api/conversations`
+(`?archived=true` for the Archived view; also returns `folders`),
+`PATCH /api/conversations/{id}` (`archived`, `folder_id`), `DELETE
+/api/conversations/{id}` (hard delete with messages and sources),
+`POST /api/folders`, `PATCH`/`DELETE /api/folders/{id}` (deleting a folder
+moves its chats back to Recents). Sending into an archived chat unarchives it.
+The sidebar UI lives in `lite/static/chat-list.js` (folder groups, per-chat
+menu, confirm and folder-name dialogs, Archived view); `sidebar.js` search
+filters across folders.
+
 ## Google setup (done for the owner)
 
 - Cloud project `jarvis-lite-515301` on dudleym707@gmail.com, External/Testing,
@@ -108,7 +122,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.11.1)
+## Status (0.12.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

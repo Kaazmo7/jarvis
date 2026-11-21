@@ -39,14 +39,29 @@
         </a>
       </nav>
       <div class="history">
-        <h2 id="history-heading">Recents</h2>
         <div id="history-search" hidden>
           <label class="visually-hidden" for="history-query">Search chat titles</label>
           <input id="history-query" type="search" placeholder="Search by title…" autocomplete="off" aria-controls="history-list">
         </div>
-        <p id="history-empty">Your chats will appear here.</p>
         <p id="history-match-status" role="status"></p>
-        <ul id="history-list" aria-labelledby="history-heading"></ul>
+        <div class="history-scroll">
+          <section id="folders-section" aria-labelledby="folders-heading">
+            <div class="history-section-head">
+              <h2 id="folders-heading">Folders</h2>
+              <button class="history-add" id="new-folder" type="button" title="New folder" aria-label="New folder">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
+              </button>
+            </div>
+            <ul id="folder-list" aria-labelledby="folders-heading" hidden></ul>
+          </section>
+          <h2 id="history-heading">Recents</h2>
+          <p id="history-empty">Your chats will appear here.</p>
+          <ul id="history-list" aria-labelledby="history-heading"></ul>
+        </div>
+        <button class="history-archived" id="archived-toggle" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5.5 9v8.5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9M10 13h4"/></svg>
+          <span>Archived chats</span>
+        </button>
       </div>
       <a class="workspace-settings" href="#settings" id="settings-tab" title="Settings" aria-label="Workspace settings" aria-controls="settings-pane">
         <span class="workspace-avatar" aria-hidden="true">JL</span>
@@ -363,6 +378,26 @@
   </dialog>
   <input id="files-folder" type="file" webkitdirectory multiple hidden>
   <input id="files-upload" type="file" hidden>
+  <div class="chat-menu" id="chat-menu" role="menu" aria-label="Chat options" hidden></div>
+  <dialog class="mention-dialog chat-dialog" id="chat-confirm" aria-labelledby="chat-confirm-title" aria-describedby="chat-confirm-body">
+    <h2 id="chat-confirm-title">Delete chat?</h2>
+    <p id="chat-confirm-body"></p>
+    <form class="plugin-editor-actions" method="dialog">
+      <button class="plugin-button" id="chat-confirm-cancel" value="cancel">Cancel</button>
+      <button class="plugin-button chat-danger" id="chat-confirm-action" value="confirm">Delete</button>
+    </form>
+  </dialog>
+  <dialog class="mention-dialog chat-dialog" id="folder-dialog" aria-labelledby="folder-dialog-title">
+    <h2 id="folder-dialog-title">New folder</h2>
+    <form class="google-form" id="folder-form">
+      <label for="folder-name">Folder name</label>
+      <input id="folder-name" type="text" maxlength="60" required autocomplete="off">
+      <div class="plugin-editor-actions">
+        <button class="plugin-button" id="folder-cancel" type="button">Cancel</button>
+        <button class="plugin-button plugin-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="mention-dialog" id="prompt-templates-dialog" aria-labelledby="prompt-templates-title">
     <h2 id="prompt-templates-title">Prompt templates</h2>
     <div class="quick-template-use" id="quick-template-use" hidden>

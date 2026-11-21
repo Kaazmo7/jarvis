@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from lite.attachments import preview
 from lite import research
-from lite.plugin_packages.computer_use import create_router, windows
+from lite.plugin_packages.computer_use import create_router, outputs, windows
 
 BASE = "/api/plugins/computer-use/task"
 LOCAL = {"Origin": "http://testserver"}
@@ -51,6 +51,25 @@ def test_document_previews_extract_selected_text():
         assert not result["truncated"]
 
 
+def test_output_names_are_safe_and_temporary_unless_save_is_requested(tmp_path):
+    with (
+        patch.object(outputs, "gettempdir", return_value=str(tmp_path / "Temp")),
+        patch.object(outputs, "saved_root", return_value=tmp_path / "Saved Files"),
+    ):
+        write = lambda path: outputs.write_text(path, "Fixture")
+        temporary = outputs.create("Make a report. Don't save it.", "../Q1: sales", ".md", write)
+        assert temporary.path.name == "Q1 sales.md"
+        assert temporary.path.is_relative_to(tmp_path / "Temp")
+        assert outputs.lookup(temporary.scope, temporary.path.name) == temporary.path.resolve()
+        assert not outputs.save_requested("Make a chart about ways to save the planet.")
+        first = outputs.create("Save this report.", "Sales summary.md", ".md", write)
+        second = outputs.create("Save this report.", "Sales summary.md", ".md", write)
+        assert first.path.name == "Sales summary.md"
+        assert second.path.name == "Sales summary (2).md"
+        assert first.path.is_relative_to(tmp_path / "Saved Files")
+        assert not first.public()["temporary"]
+
+
 @unittest.skipUnless(sys.platform == "win32", "Desktop sessions are available on Windows.")
 class ComputerUseTests(unittest.TestCase):
     def start_client(self, steps, mail=None, confirm_mail=None, key="synthetic-key"):
@@ -73,6 +92,11 @@ class ComputerUseTests(unittest.TestCase):
 
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        temporary_outputs = patch.object(outputs, "gettempdir", return_value=str(Path(folder.name) / "Temp"))
+        saved_outputs = patch.object(outputs, "saved_root", return_value=Path(folder.name) / "Saved Files")
+        for patcher in (temporary_outputs, saved_outputs):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         app = FastAPI()
         app.state.nvidia = None
         app.include_router(create_router(
@@ -108,7 +132,7 @@ class ComputerUseTests(unittest.TestCase):
             patch.object(windows, "windows", return_value={4: (5, "Spreadsheet"), 7: (9, "Explorer")}),
             patch.object(windows, "inspect", return_value=[]) as inspect,
             patch.object(windows, "focus", return_value=True) as focus,
-            patch.object(windows, "open_draft", return_value="jarvis-draft.txt"),
+            patch.object(windows, "open_app"),
             patch.object(windows, "user_file", return_value=(Path("example.txt"), (1, 2, 3, 4))),
             patch.object(windows, "recoverable_remove") as remove,
             patch.object(windows, "app_theme") as theme,
@@ -184,8 +208,12 @@ class ComputerUseTests(unittest.TestCase):
             task = self.await_state(client, "done")
             self.assertEqual(task["outcome"], "completed")
             self.assertEqual(launch.call_count, 2)
-            self.assertEqual(launch.call_args.args[1].name, task["workbook"] + ".xlsx")
-            response = client.get("/api/plugins/computer-use/workbooks/" + task["workbook"])
+            file = task["files"][0]
+            self.assertEqual(launch.call_args.args[1].name, "Share by group.xlsx")
+            self.assertTrue(file["temporary"])
+            self.assertIn("Temp", Path(file["path"]).parts)
+            self.assertIn(file["path"], task["result"])
+            response = client.get(file["url"])
             response.raise_for_status()
             workbook = load_workbook(BytesIO(response.content))
             sheet = workbook.active
@@ -236,6 +264,10 @@ class ComputerUseTests(unittest.TestCase):
             self.assertIn("The total was 9 [1]", response.text)
             self.assertIn(url, response.text)
             self.assertIn("Checked the result against the task and its evidence.", task["activity"])
+            self.assertEqual(task["files"][0]["name"], "Comparison (2).md")
+            self.assertFalse(task["files"][0]["temporary"])
+            self.assertIn("Saved Files", Path(task["files"][0]["path"]).parts)
+            self.assertEqual(len(list(Path(task["files"][0]["path"]).parent.glob("*.md"))), 1)
 
     def test_only_inspected_controls_can_be_used_for_the_observed_action(self):
         target = {"window": 4, "control": "42:5"}

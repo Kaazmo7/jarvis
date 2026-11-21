@@ -212,7 +212,10 @@ and reports partial or blocked work in the conversation. It can create an
 editable workbook with a bar, line, or pie chart and open it in Excel. It can
 also save a written brief. Jarvis reopens the saved file to check its contents
 against your request and any available evidence. It can revise the output if
-the checks find a problem. The composer offers a download for each saved file.
+the checks find a problem. The composer shows downloads by filename and the
+result includes each full path. New files go into the operating system's
+temporary folder by default. Ask Jarvis to save a file to keep it in
+`%LOCALAPPDATA%\Jarvis Lite\Saved Files`. Existing names get a numbered suffix.
 Interactive controls depend on the app and Windows version.
 
 Jarvis pauses to show the exact Gmail message, file, or Windows app color

@@ -38,8 +38,7 @@ export function installComputerUse({ request, input, onChange, onStarted, onComp
   const deny = get("computer-deny");
   const activity = get("computer-activity");
   const result = get("computer-result");
-  const workbook = get("computer-workbook");
-  const brief = get("computer-brief");
+  const outputs = get("computer-outputs");
   let task;
   let available = false;
   let busy = false;
@@ -48,6 +47,7 @@ export function installComputerUse({ request, input, onChange, onStarted, onComp
   let renderedApproval;
   let submittedApproval;
   let renderedActivity = "";
+  let renderedFiles = "";
   let selected = false;
   let prepared;
   let dismissedId;
@@ -90,10 +90,21 @@ export function installComputerUse({ request, input, onChange, onStarted, onComp
     }
     result.hidden = !task?.result || Boolean(task.conversation_id) || Boolean(prepared);
     result.textContent = result.hidden ? "" : task.result;
-    workbook.hidden = !task?.workbook || Boolean(prepared);
-    if (!workbook.hidden) workbook.href = `/api/plugins/computer-use/workbooks/${encodeURIComponent(task.workbook)}`;
-    brief.hidden = !task?.brief || Boolean(prepared);
-    if (!brief.hidden) brief.href = `/api/plugins/computer-use/briefs/${encodeURIComponent(task.brief)}`;
+    const files = task?.files ?? [];
+    outputs.hidden = !files.length || Boolean(prepared);
+    const fileSignature = JSON.stringify(files);
+    if (fileSignature !== renderedFiles) {
+      outputs.replaceChildren(...files.map((file) => {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.download = file.name;
+        link.href = file.url;
+        link.textContent = `Download ${file.name}`;
+        item.append(link);
+        return item;
+      }));
+      renderedFiles = fileSignature;
+    }
     get("computer-log").hidden = !task?.activity?.length || Boolean(prepared);
     dismiss.hidden = !task || active || Boolean(prepared);
     document.title = next ? "Jarvis Lite · Approval needed" : active ? "Jarvis Lite · Computer task" : "Jarvis Lite";

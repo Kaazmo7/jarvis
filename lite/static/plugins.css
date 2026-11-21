@@ -437,3 +437,5 @@
   .mention-picker button, #mention-results button, .mention-attachment button { min-height: 2.75rem; }
   .mention-attachment button { min-width: 2.75rem; }
 }
+.computer-outputs { margin: .6rem 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+.computer-outputs a { color: var(--ink); }

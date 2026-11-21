@@ -174,16 +174,6 @@ def open_app(app: str, draft: Path | None = None) -> None:
     subprocess.Popen([str(path), *([str(draft)] if draft else [])], cwd=path.parent)
 
 
-def open_draft(home: Path, content: str) -> str:
-    folder = home / "computer-drafts"
-    folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="Jarvis-", suffix=".txt",
-                                     dir=folder, delete=False) as file:
-        file.write(content)
-    open_app("notepad", Path(file.name))
-    return file.name
-
-
 def user_file(path: str, profile: Path, app_home: Path) -> tuple[Path, tuple]:
     candidate = Path(path)
     if not candidate.is_absolute() or candidate.drive.startswith("\\") or ":" in path[len(candidate.drive):]:

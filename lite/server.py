@@ -531,13 +531,14 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             if tools:
                 now = datetime.now().astimezone().isoformat(timespec="minutes")
                 guidance.append(f"{TOOL_GUIDANCE} Current local time: {now}.")
-            if offer_computer:
-                guidance.append(COMPUTER_GUIDANCE + " Request desktop work before researching for that desktop task.")
             if web.mode != "off":
                 now = datetime.now().astimezone().date().isoformat()
                 guidance.append(f"{research.GUIDANCE} Today's date is {now}.")
                 if web.mode == "required":
                     guidance.append("The user explicitly requested research. Open a source before answering.")
+            if offer_computer:
+                guidance.append(COMPUTER_GUIDANCE + " If the user asked for a desktop deliverable, propose Computer Use first. "
+                                "The approved task can do its research and checks itself.")
             if guidance:
                 messages.insert(0, {"role": "system", "content": "\n".join(guidance)})
 

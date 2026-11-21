@@ -176,6 +176,7 @@ class ComputerUseTests(unittest.TestCase):
                 "source": "Example data",
             }),
             ("finish_task", {"outcome": "completed", "summary": "I created the chart."}),
+            '{"passed":true,"issues":[]}',
         ])
         with patch.object(windows, "open_app") as launch, self.start_client(steps) as client:
             client.post(BASE, json={"task": "Make a chart in Excel.", "deliverable": "excel_chart"},

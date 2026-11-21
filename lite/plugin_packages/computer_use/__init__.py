@@ -428,7 +428,9 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             evidence = {"web": web.evidence()}
             if attachment := prompt.get("attached_file"):
                 evidence["attachment"] = attachment
-            if not web.pages and not (session.outputs and attachment):
+            if earlier := prompt.get("earlier_chat"):
+                evidence["earlier_chat"] = earlier
+            if not web.pages and not session.outputs:
                 return []
             session.verification_attempts += 1
             findings = await quality.review(

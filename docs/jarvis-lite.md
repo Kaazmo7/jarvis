@@ -210,8 +210,8 @@ click supported File Explorer navigation and Calculator buttons, and type into
 Notepad drafts it starts. Jarvis checks each result before taking the next step
 and reports partial or blocked work in the conversation. It can create an
 editable workbook with a bar, line, or pie chart and open it in Excel. It can
-also save a written brief. Jarvis reopens the saved file to check its contents,
-checks it against any attachment or opened web sources, and can revise it if
+also save a written brief. Jarvis reopens the saved file to check its contents
+against your request and any available evidence. It can revise the output if
 the checks find a problem. The composer offers a download for each saved file.
 Interactive controls depend on the app and Windows version.
 

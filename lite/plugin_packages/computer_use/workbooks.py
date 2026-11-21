@@ -72,9 +72,17 @@ def verify(path: Path, args, sources=()) -> dict:
             raise ValueError("The saved workbook data differs from the requested chart data.")
         if args.percent and any(sheet.cell(row, 2).number_format != "0.0%" for row in range(2, last + 1)):
             raise ValueError("The numeric values are missing their percentage format.")
+        headers = [sheet["A1"].value, sheet["B1"].value]
+        if headers != [args.category_label, args.value_label]:
+            raise ValueError("The saved worksheet is missing the requested labels.")
         if len(sheet._charts) != 1 or len(sheet._charts[0].series) != 1:
             raise ValueError("The saved workbook is missing the expected chart or data series.")
-        series = sheet._charts[0].series[0]
+        chart = sheet._charts[0]
+        title = "".join(run.t for paragraph in chart.title.tx.rich.p for run in paragraph.r)
+        expected = {"bar": BarChart, "line": LineChart, "pie": PieChart}[args.chart]
+        if not isinstance(chart, expected) or title != args.title:
+            raise ValueError("The saved chart title or type differs from the requested chart.")
+        series = chart.series[0]
         if (series.cat.strRef.f != str(Reference(sheet, min_col=1, min_row=2, max_row=last))
                 or series.val.numRef.f != str(Reference(sheet, min_col=2, min_row=2, max_row=last))):
             raise ValueError("The saved chart ranges do not match the worksheet data.")
@@ -82,7 +90,7 @@ def verify(path: Path, args, sources=()) -> dict:
             raise ValueError("The source note is missing from the workbook.")
         if any(sheet.cell(offset, 2).value != source["url"] for offset, source in enumerate(sources, last + 5)):
             raise ValueError("The saved workbook is missing an opened source link.")
-        return {"title": args.title, "headers": [sheet["A1"].value, sheet["B1"].value], "rows": values,
+        return {"title": title, "headers": headers, "rows": values,
                 "percent": args.percent, "chart": args.chart, "source_note": args.source}
     finally:
         book.close()

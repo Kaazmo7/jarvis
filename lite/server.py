@@ -7,6 +7,7 @@ import subprocess
 import sys
 from datetime import datetime
 from contextlib import asynccontextmanager
+from functools import partial
 from importlib.util import find_spec
 from ipaddress import ip_address
 from pathlib import Path
@@ -118,7 +119,8 @@ COMPUTER_PROPOSAL_SCHEMA = {
 }
 
 
-async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None) -> dict:
+async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None,
+                        *, verification=False) -> dict:
     headers = {"Authorization": f"Bearer {api_key}"}
     body = {"model": model, "messages": messages, "stream": False, "max_tokens": 2048}
     if tools:
@@ -126,6 +128,11 @@ async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, mes
         body["tool_choice"] = "auto"
     if model == DEFAULT_MODEL:
         body["chat_template_kwargs"] = {"enable_thinking": False}
+    if verification:
+        body["max_tokens"] = 4096
+        if model == "nvidia/nemotron-3.5-lightning-30b-a3b":
+            # Leave space for the verdict after the model's reasoning tokens.
+            body["reasoning_budget"] = 3072
     try:
         async with asyncio.timeout(100):
             response = await client.post("chat/completions", headers=headers, json=body)
@@ -165,6 +172,9 @@ async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, mes
         return message
     except (IndexError, KeyError, TypeError, ValueError) as error:
         raise HTTPException(502, "NVIDIA returned no reply. Try sending again.") from error
+
+
+review_turn = partial(provider_turn, verification=True)
 
 
 def reply_text(message: dict) -> str:
@@ -298,7 +308,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         app.include_router(create_computer_router(
             config.home, computer_enabled, desktop_credentials, provider_turn, reply_text,
             getattr(google_router, "computer_mail", None), getattr(google_router, "computer_confirm", None),
-            history=history, brave_search_key=config.brave_search_key,
+            history=history, brave_search_key=config.brave_search_key, reviewer=review_turn,
         ))
 
     def voice_available() -> bool:
@@ -616,7 +626,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                     evidence = {"web": web.evidence()}
                     if turn.file_context is not None:
                         evidence["attachment"] = turn.file_context.model_dump()
-                    issues = await quality.review(provider_turn, request.app.state.nvidia, key, model, message, evidence, reply)
+                    issues = await quality.review(review_turn, request.app.state.nvidia, key, model, message, evidence, reply)
                     if issues:
                         revision = await provider_turn(request.app.state.nvidia, key, model, [
                             *messages, {"role": "assistant", "content": reply},
@@ -624,7 +634,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                              "Address these verification findings: " + json.dumps(issues)},
                         ])
                         reply = reply_text(revision)
-                        if await quality.review(provider_turn, request.app.state.nvidia, key, model, message, evidence, reply):
+                        if await quality.review(review_turn, request.app.state.nvidia, key, model, message, evidence, reply):
                             reply = "I opened sources but couldn't verify an answer from them. The opened sources are listed below."
             try:
                 conversation, _ = await asyncio.to_thread(

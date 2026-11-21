@@ -130,7 +130,8 @@ class LiteTests(unittest.TestCase):
             patch.object(research, "open_source", return_value={
                 "title": "Report", "url": url, "text": "In 2020, the count was 9.", "links": [],
             }) as opened,
-            self.client(transport=provider, api_key=self.expected_key) as client,
+            self.client(transport=provider, api_key=self.expected_key,
+                        model="nvidia/nemotron-3.5-lightning-30b-a3b") as client,
         ):
             result = client.post("/api/chat", json={"message": "What was the count in the latest published report?"})
             result.raise_for_status()
@@ -141,6 +142,12 @@ class LiteTests(unittest.TestCase):
             self.assertEqual(persisted["messages"], data["messages"])
             search.assert_called_once_with("publisher annual report", "")
             opened.assert_called_once_with(url)
+            self.assertEqual(self.requests[0]["max_tokens"], 2048)
+            self.assertNotIn("reasoning_budget", self.requests[0])
+            for review in (self.requests[3], self.requests[5]):
+                self.assertEqual(review["max_tokens"], 4096)
+                self.assertEqual(review["reasoning_budget"], 3072)
+                self.assertNotIn("tools", review)
 
     def test_public_reader_rejects_private_dns_addresses(self):
         with patch.object(research.socket, "getaddrinfo", return_value=[

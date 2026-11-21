@@ -259,6 +259,10 @@ class ComputerUseTests(unittest.TestCase):
                         headers=LOCAL).raise_for_status()
             task = self.await_state(client, "done")
             self.assertEqual(task["outcome"], "completed")
+            review = json.loads(self.provider_history[-1]["content"])["actual_output"]["brief"]
+            self.assertTrue(review["temporary"])
+            self.assertEqual(Path(review["path"]).name, review["name"])
+            self.assertIn("The total was 9 [1]", review["content"])
             response = client.get("/api/plugins/computer-use/briefs/" + task["brief"])
             response.raise_for_status()
             self.assertIn("The total was 9 [1]", response.text)

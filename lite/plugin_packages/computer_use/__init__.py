@@ -193,7 +193,7 @@ class Session:
 
 
 def create_router(home, enabled, credentials, provider, reply_text, mail=None, confirm_mail=None, history=None,
-                  brave_search_key=""):
+                  brave_search_key="", reviewer=None):
     router = APIRouter(prefix="/api/plugins/computer-use")
     current: Session | None = None
     profile = Path.home()
@@ -449,9 +449,15 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
                 evidence["earlier_chat"] = earlier
             if not web.pages and not session.deliverables:
                 return []
+            actual = {
+                kind: {"content": content, "name": session.files[kind].path.name,
+                       "path": str(session.files[kind].path), "temporary": session.files[kind].scope != "saved"}
+                for kind, content in session.deliverables.items()
+            }
             session.verification_attempts += 1
             findings = await quality.review(
-                provider, client, key, model, session.instruction, evidence, session.deliverables or result.summary,
+                reviewer or provider, client, key, model, session.instruction, evidence,
+                actual or result.summary,
             )
             if not findings:
                 session.activity.append("Checked the result against the task and its evidence.")

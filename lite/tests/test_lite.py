@@ -136,7 +136,8 @@ class LiteTests(unittest.TestCase):
             {"content": "The annual count was 8 [1]."},
             {"content": '{"passed":false,"issues":["The 2020 count was 9."]}'},
             {"content": "The 2020 count was 9 [1]."},
-            {"content": '{"passed":true,"issues":[]}'},
+            {"content": json.dumps({"passed": True, "issues": [], "claims": [
+                {"claim": "The 2020 count was 9.", "quote": "In 2020, the count was 9.", "supported": True}]})},
         ])
         def provider(request):
             self.requests.append(json.loads(request.content))

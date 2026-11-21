@@ -246,7 +246,8 @@ class ComputerUseTests(unittest.TestCase):
             '{"passed":false,"issues":["The source says 9."]}',
             ("create_text_brief", {"title": "Comparison", "body": "# Comparison\n\nThe total was 9 [1]."}),
             ("finish_task", {"outcome": "completed", "summary": "Verified brief saved."}),
-            '{"passed":true,"issues":[]}',
+            json.dumps({"passed": True, "issues": [], "claims": [
+                {"claim": "The total was 9.", "quote": "the total was 9", "supported": True}]}),
         ])
         with (
             patch.object(research, "search", return_value=[{"url": url, "title": "Report"}]),

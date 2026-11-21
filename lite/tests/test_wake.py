@@ -78,6 +78,8 @@ class ListenerTests(unittest.TestCase):
         time.sleep(0.1)
         self.assertEqual(self.lines.count("JARVIS_LITE_WAKE"), 1)
         self.assertEqual(detector.resets, 1)
+        self.assertGreaterEqual(listener.score, 0.5)
+        self.assertEqual(listener.level, 0.0)
         self.assertEqual(detector.scores, [0.95, 0.97])
         listener.resume()
         self.wait_for(lambda: self.lines.count("JARVIS_LITE_WAKE") == 2)
@@ -118,6 +120,7 @@ class WakeRouteTests(unittest.TestCase):
             vault.return_value.read.return_value = None
             app = create_app(settings, transport=httpx.MockTransport(lambda request: httpx.Response(500)))
         with TestClient(app, base_url="http://localhost:8001", client=("127.0.0.1", 40000)) as client:
+            self.assertEqual(client.get("/api/wake/level").json(), {"listening": False, "level": 0.0, "score": 0.0})
             status = client.get("/api/status").json()["wake_word"]
             self.assertEqual(set(status), {"available", "listening", "error"})
             self.assertFalse(status["listening"])

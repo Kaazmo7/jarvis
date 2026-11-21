@@ -240,6 +240,13 @@ a { color: inherit; text-decoration: none; }
 .notice, .activity { margin: 0 0 .6rem; padding: .55rem .75rem; border-radius: .55rem; font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
 .notice { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
 .activity { color: var(--muted); background: var(--soft); }
+.wake-indicator { display: flex; align-items: center; gap: .6rem; margin: 0 0 .6rem; padding: .45rem .75rem; border-radius: .55rem; background: var(--soft); color: var(--muted); font-size: .8rem; line-height: 1.4; }
+.wake-indicator[hidden] { display: none; }
+.wake-meter { flex: 0 0 4.5rem; height: .4rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
+.wake-meter-fill { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--muted); transition: width .12s linear; }
+.wake-indicator[data-state="near"] .wake-meter-fill, .wake-indicator[data-state="request"] .wake-meter-fill { background: var(--accent); }
+.wake-indicator[data-state="near"], .wake-indicator[data-state="request"] { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .wake-meter-fill { transition: none; } }
 
 .transcript { padding: 1.4rem 0 1.65rem; }
 .message { min-width: 0; margin-bottom: 2rem; }

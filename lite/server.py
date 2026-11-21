@@ -372,6 +372,10 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                                "error": listener.error}
         return result
 
+    @app.get("/api/wake/level")
+    def wake_level():
+        return {"listening": listener.listening, "level": round(listener.level, 4), "score": round(listener.score, 3)}
+
     @app.post("/api/wake/resume", status_code=204)
     def resume_wake_word():
         listener.resume()

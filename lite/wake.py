@@ -92,6 +92,9 @@ class Listener:
         self.clock = clock
         self.listening = False
         self.error = ""
+        # Decaying peaks for the "hears you" meter: mic RMS (0-1) and wake-word match (0-1).
+        self.level = 0.0
+        self.score = 0.0
         self.paused_until = 0.0
         self.background = None
         self._stop = threading.Event()
@@ -139,6 +142,7 @@ class Listener:
                 self._stop.wait(5)
             finally:
                 self.listening = False
+                self.level = self.score = 0.0
 
     def _listen(self):
         detector = self.detector(self.folder)
@@ -152,9 +156,14 @@ class Listener:
                         return
                     checked = self.clock()
                 frame, _ = stream.read(FRAME)
+                frame = np.asarray(frame, dtype=np.int16).reshape(-1)
+                rms = float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) / 32768
+                self.level = max(rms, self.level * 0.8)
                 if self.clock() < self.paused_until:
                     continue
-                if detector.predict(np.asarray(frame, dtype=np.int16).reshape(-1)) >= THRESHOLD:
+                score = detector.predict(frame)
+                self.score = max(score, self.score * 0.85)
+                if score >= THRESHOLD:
                     self.paused_until = self.clock() + CAPTURE_PAUSE
                     detector.reset()
                     self.emit("JARVIS_LITE_WAKE")

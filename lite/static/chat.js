@@ -64,7 +64,6 @@ let pendingMessage = "";
 let loadingHistory = false;
 let navigation = 0;
 let voiceState = "idle";
-let wakeState = "idle";
 
 function loadPreferences() {
   try {
@@ -289,8 +288,6 @@ function updateControls() {
   else if (voiceState === "opening") progress = "Waiting for microphone access…";
   else if (voiceState === "recording") progress = "Recording. Press the microphone again to stop.";
   else if (voiceState === "transcribing") progress = "Transcribing on this device…";
-  else if (wakeState === "recording") progress = "Listening for your request…";
-  else if (wakeState === "transcribing") progress = "Transcribing your request on this device…";
   activity.textContent = progress;
   activity.hidden = !progress;
 }
@@ -568,12 +565,13 @@ const cancelVoice = installPushToTalk(microphone, {
 });
 
 installWakeWord({
+  indicator: byId("wake-indicator"),
+  meter: byId("wake-meter-fill"),
+  label: byId("wake-label"),
   busy: () => Boolean(pendingMessage) || loadingHistory || computer.active() || computer.reviewing()
     || voiceState !== "idle" || Boolean(input.value.trim()),
   onState: (state) => {
     if (state === "recording") voicePlayback.stop();
-    wakeState = state;
-    updateControls();
   },
   onError: inform,
   onText: (text) => {

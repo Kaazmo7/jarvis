@@ -100,6 +100,15 @@ class LiteTests(unittest.TestCase):
         search.assert_not_called()
         opened.assert_not_called()
 
+    def test_a_reply_cut_off_by_the_length_limit_says_so(self):
+        def provider(request):
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
+
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            response = client.post("/api/chat", json={"message": "Explain Excel charts."})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("length limit", response.json()["detail"])
+
     def test_chat_falls_back_for_a_model_that_rejects_tools(self):
         def provider(request):
             if json.loads(request.content).get("tools"):
@@ -160,7 +169,7 @@ class LiteTests(unittest.TestCase):
             self.assertEqual(persisted["messages"], data["messages"])
             search.assert_called_once_with("publisher annual report", "")
             opened.assert_called_once_with(url)
-            self.assertEqual(self.requests[0]["max_tokens"], 4096)
+            self.assertEqual(self.requests[0]["max_tokens"], 8192)
             self.assertNotIn("reasoning_budget", self.requests[0])
             for review in (self.requests[3], self.requests[5]):
                 self.assertEqual(review["max_tokens"], 8192)

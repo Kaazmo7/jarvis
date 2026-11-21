@@ -136,14 +136,13 @@ COMPUTER_PROPOSAL_SCHEMA = {
 async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None,
                         *, verification=False) -> dict:
     headers = {"Authorization": f"Bearer {api_key}"}
-    body = {"model": model, "messages": messages, "stream": False, "max_tokens": 4096}
+    body = {"model": model, "messages": messages, "stream": False, "max_tokens": 8192}
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
     if model == DEFAULT_MODEL:
         body["chat_template_kwargs"] = {"enable_thinking": False}
     if verification:
-        body["max_tokens"] = 8192
         if model == "nvidia/nemotron-3.5-lightning-30b-a3b":
             # Leave space for the verdict after the model's reasoning tokens.
             body["reasoning_budget"] = 3072
@@ -180,12 +179,15 @@ async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, mes
         raise HTTPException(502, "NVIDIA could not complete the request. Try again.")
 
     try:
-        message = response.json()["choices"][0]["message"]
+        choice = response.json()["choices"][0]
+        message = choice["message"]
         if not isinstance(message, dict):
             raise TypeError
-        return message
     except (IndexError, KeyError, TypeError, ValueError) as error:
         raise HTTPException(502, "NVIDIA returned no reply. Try sending again.") from error
+    if choice.get("finish_reason") == "length" and not message.get("tool_calls") and not (message.get("content") or "").strip():
+        raise HTTPException(502, "NVIDIA's reply hit its length limit before any text. Try a shorter request.")
+    return message
 
 
 review_turn = partial(provider_turn, verification=True)

@@ -576,6 +576,10 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             session.state = "failed"
             detail = error.detail if isinstance(error, HTTPException) else str(error)
             session.result = detail["message"] if isinstance(detail, dict) and "message" in detail else str(detail)
+            if session.files:
+                # Keep what was already saved in view, marked as unverified.
+                await finish_agent(session, "partial", session.result + " The task stopped before its files passed "
+                                   "verification. Review them before relying on them.", deliverable)
         except Exception:
             log.exception("Computer task failed")
             session.state = "failed"

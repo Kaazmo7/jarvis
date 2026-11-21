@@ -83,6 +83,8 @@ class ComputerUseTests(unittest.TestCase):
                 return {"content": "Finished."}
             if isinstance(step, str):
                 return {"content": step}
+            if isinstance(step, Exception):
+                raise step
             if isinstance(step, dict):
                 return step
             name, arguments = step
@@ -274,6 +276,21 @@ class ComputerUseTests(unittest.TestCase):
             self.assertFalse(task["files"][0]["temporary"])
             self.assertIn("Saved Files", Path(task["files"][0]["path"]).parts)
             self.assertEqual(len(list(Path(task["files"][0]["path"]).parent.glob("*.md"))), 1)
+
+    def test_a_provider_failure_after_saving_keeps_the_unverified_file_in_view(self):
+        from fastapi import HTTPException
+        steps = iter([
+            ("create_text_brief", {"title": "Comparison", "body": "The total was 9."}),
+            HTTPException(502, "NVIDIA returned no reply. Try sending again."),
+        ])
+        with self.start_client(steps) as client:
+            client.post(BASE, json={"task": "Save a comparison brief.", "deliverable": "text_brief"},
+                        headers=LOCAL).raise_for_status()
+            task = self.await_state(client, "done")
+        self.assertEqual(task["outcome"], "partial")
+        self.assertIn("NVIDIA returned no reply", task["result"])
+        self.assertIn("before its files passed verification", task["result"])
+        self.assertIn("Comparison.md", task["result"])
 
     def test_only_inspected_controls_can_be_used_for_the_observed_action(self):
         target = {"window": 4, "control": "42:5"}

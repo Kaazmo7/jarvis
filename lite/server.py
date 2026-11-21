@@ -655,7 +655,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 except (TypeError, ValueError):
                     return json.dumps({"error": "Tool arguments must be a JSON object."})
                 if name in research.TOOLS:
-                    return json.dumps(await web.run(name, arguments), ensure_ascii=False)
+                    return research.tool_text(await web.run(name, arguments))
                 try:
                     result, label, proposal = await tools[name][1](arguments)
                 except connector_error as error:

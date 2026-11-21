@@ -563,7 +563,8 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
                     outcome = {"error": "Windows could not complete that action."}
                 except (ConnectorError, ValidationError, ValueError) as error:
                     outcome = {"error": str(error)[:400]}
-                content = json.dumps(outcome, ensure_ascii=False)
+                content = research.tool_text(outcome) if isinstance(outcome, dict) else json.dumps(
+                    outcome, ensure_ascii=False)
                 messages.extend([
                     {"role": "assistant", "content": answer.get("content") or "", "tool_calls": [call]},
                     {"role": "tool", "tool_call_id": call["id"],

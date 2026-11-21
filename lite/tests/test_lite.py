@@ -121,6 +121,14 @@ class LiteTests(unittest.TestCase):
             response = client.post("/api/chat", json={"message": "Explain Excel charts."})
             self.assertEqual(response.json()["messages"][-1]["content"], "Reply to Explain Excel charts.")
 
+    def test_opened_pages_reach_the_model_verbatim_not_json_escaped(self):
+        code = r"""f"{", ".join(songs)}" and print(f"{'\n'.join(songs)}")"""
+        page = {"source_id": 1, "title": "What’s New", "url": "https://docs.example/new", "text": code, "links": []}
+        rendered = research.tool_text(page)
+        self.assertIn(code, rendered)
+        self.assertNotIn('\\"', rendered.partition("<<<PAGE TEXT")[2])
+        self.assertEqual(research.tool_text({"error": "No results."}), '{"error": "No results."}')
+
     def test_arithmetic_and_file_only_requests_make_no_web_calls(self):
         with patch.object(research, "search") as search, patch.object(research, "open_source") as opened:
             with self.client(api_key=self.expected_key) as client:

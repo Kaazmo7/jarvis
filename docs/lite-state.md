@@ -108,6 +108,25 @@ filters across folders.
   `desktop-lite/.build/app-client-id.txt` and bundled. Never commit them.
 - Testing mode → refresh tokens expire ~7 days; user must reconnect.
 
+## Releasing (for testers)
+
+Bump `desktop-lite/package.json` (and the two root entries in
+`package-lock.json`), commit, push, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\desktop-lite\release.ps1 -WhatsNew "One line on what changed."
+```
+
+It refuses to run with uncommitted or unpushed changes or an existing tag,
+builds with the Google client ID from `.build/app-client-id.txt`, and
+publishes `Jarvis Lite Setup <version>.exe` as GitHub Release `lite-v<version>`
+with install notes. It passes `--latest=false` so full Jarvis's `v*` release
+stays the repository's Latest, and `lite-v*` tags don't match `release.yml`'s
+`v*` trigger. The repo is private: testers need collaborator access, and
+Google sign-in needs them added as OAuth test users. First-run onboarding is
+the setup card in the empty chat (`#setup-card`), backed by
+`docs/jarvis-lite.md#getting-started`.
+
 ## Testing
 
 ```powershell

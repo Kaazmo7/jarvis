@@ -4,12 +4,44 @@ Jarvis Lite uses NVIDIA NIM for replies and saves conversations on your
 device. Each request sends your new message and recent messages from the
 selected conversation to NVIDIA.
 
-## Windows desktop application
+## Getting started
 
-Run **Jarvis Lite Setup** and open **Jarvis Lite** from the Start menu.
-The installer includes the app and its local service. Get a key from the
-[NVIDIA model catalog](https://build.nvidia.com/), then select **Connect NVIDIA**
-in the chat composer, paste the key, and choose **Save key**.
+For Windows 10 or 11 (64-bit). Setup takes about five minutes.
+
+1. **Download** `Jarvis.Lite.Setup.<version>.exe` from the latest
+   [Jarvis Lite release](https://github.com/Kaazmo7/jarvis/releases) (look for
+   a release named "Jarvis Lite"). The repository is private, so the owner has
+   to add your GitHub account as a collaborator first.
+2. **Run the installer.** It isn't code-signed, so Windows may show
+   "Windows protected your PC". Choose **More info**, then **Run anyway**. The
+   app installs for your account only and opens when it finishes.
+3. **Add an NVIDIA API key.** Jarvis answers with NVIDIA's hosted models.
+   Create a free key in the [NVIDIA model catalog](https://build.nvidia.com/)
+   (sign in, open any model, choose **Get API Key**). In Jarvis Lite, choose
+   **Paste your key** in the setup guide, paste it, and choose **Save key**.
+   The key is kept in Windows Credential Manager on your PC.
+4. **Turn on plugins** under **Plugins** in the sidebar. All are optional:
+   - **Hey Jarvis**: say "Hey Jarvis", then your request. Jarvis chimes,
+     records until you stop talking, transcribes on your PC and sends. While
+     it is on, Jarvis stays in the tray when you close the window and starts
+     when you sign in to Windows. The bar above the message box shows that it
+     hears you.
+   - **Voice**: a push-to-talk microphone button in the message box.
+   - **Computer Use**: Jarvis can work in Windows apps and save files you ask
+     for (briefs, Excel charts). You approve each task first.
+   - **Google Workspace**: Gmail and Calendar. The Google sign-in is in
+     testing mode, so the owner has to add your Google account as a test user
+     before you can connect.
+5. **Try it.** Ask a question, attach a file with **+**, or say "Hey Jarvis".
+
+Chats, notes and settings stay on your PC in `%USERPROFILE%\.jarvis-lite`.
+Each message and the recent messages of that chat go to NVIDIA. Speech is
+transcribed on your PC; the wake word is detected on your PC.
+
+To update, download the newer installer from the same releases page and run
+it. Your chats and settings are kept.
+
+## Windows desktop application
 
 To build the 64-bit Windows installer from this repository, use Python 3.12
 and Node.js 22 or later. Run this from the repository root.

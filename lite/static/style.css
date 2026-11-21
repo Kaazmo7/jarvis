@@ -130,6 +130,19 @@ a { color: inherit; text-decoration: none; }
 }
 .welcome-mark { flex: none; width: 2.625rem; height: 2.625rem; }
 .welcome h1 { margin: 0; font: 400 clamp(1.85rem, 3.2vw, 2.4rem)/1.3 var(--serif); letter-spacing: -.045em; }
+.setup-card { width: min(calc(100% - 3rem), var(--welcome-width)); margin: -.6rem auto 1.6rem; padding: 1rem 1.15rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--soft); font-size: .86rem; line-height: 1.55; }
+.setup-card[hidden], .chat-pane:not([data-empty="true"]) .setup-card { display: none; }
+.setup-card h2 { margin: 0 0 .5rem; font-size: .95rem; font-weight: 600; }
+.setup-steps { margin: 0; padding-inline-start: 1.2rem; display: grid; gap: .65rem; }
+.setup-steps strong { color: var(--ink); }
+.setup-plugins { display: grid; gap: .15rem; margin: .25rem 0; color: var(--muted); }
+.setup-actions { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .25rem; }
+.setup-actions a { color: var(--accent); font-weight: 500; }
+.setup-actions[hidden], .setup-dismiss[hidden] { display: none; }
+.setup-done { display: inline-block; margin-top: .25rem; color: var(--ink); font-weight: 600; }
+.setup-done::before { content: "✓ "; color: var(--accent); }
+.setup-dismiss { margin-top: .8rem; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: .5rem; background: transparent; color: var(--muted); font: inherit; font-size: .8rem; cursor: pointer; }
+.setup-dismiss:hover { color: var(--ink); border-color: var(--strong-line); }
 
 .compose-area { padding-top: .35rem; }
 .chat-pane[data-empty="true"] .compose-area { padding-top: 0; }

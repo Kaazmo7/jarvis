@@ -90,6 +90,32 @@
             <img class="welcome-mark" src="/assets/spark.svg" width="42" height="42" alt="">
             <h1>What can I help you with?</h1>
           </div>
+          <section class="setup-card" id="setup-card" aria-labelledby="setup-heading" hidden>
+            <h2 id="setup-heading">Get started with Jarvis Lite</h2>
+            <ol class="setup-steps">
+              <li id="setup-key-step">
+                <strong>Add your NVIDIA API key.</strong>
+                Jarvis answers with NVIDIA's hosted models. Create a free key, then paste it in Settings.
+                <span class="setup-actions">
+                  <a href="https://build.nvidia.com/" target="_blank" rel="noopener noreferrer">Get a free key</a>
+                  <a href="#settings" data-settings-section="connections">Paste your key</a>
+                </span>
+                <span class="setup-done" id="setup-key-done" hidden>Key saved</span>
+              </li>
+              <li>
+                <strong>Turn on what you want in Plugins.</strong>
+                <span class="setup-plugins">
+                  <span><b>Hey Jarvis</b>: say “Hey Jarvis” and your request, hands-free.</span>
+                  <span><b>Voice</b>: push-to-talk in the message box.</span>
+                  <span><b>Computer Use</b>: work in Windows apps and save files you ask for.</span>
+                  <span><b>Google Workspace</b>: Gmail and Calendar. The app’s owner has to add your Google account first.</span>
+                </span>
+                <span class="setup-actions"><a href="#plugins">Open Plugins</a></span>
+              </li>
+              <li><strong>Try it.</strong> Ask anything below, or say “Hey Jarvis” if you turned it on.</li>
+            </ol>
+            <button type="button" class="setup-dismiss" id="setup-dismiss">Hide this guide</button>
+          </section>
 
           <div class="transcript chat-width" id="transcript" role="log" aria-label="Messages" aria-relevant="additions" hidden></div>
         </div>

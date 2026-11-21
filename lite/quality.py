@@ -1,5 +1,6 @@
 """Checks for tasks with a real deliverable or sourced answer."""
 import ast
+import difflib
 import json
 import re
 import sys
@@ -78,7 +79,22 @@ def _quoted(quote: str, corpus: str) -> bool:
     return bool(parts) and all(part in corpus for part in parts)
 
 
-def code_issues(output) -> list[str]:
+def _source_line(line: str, evidence: dict | None) -> str | None:
+    # The closest line in the opened sources, so a revision can copy the exact syntax.
+    target = line.strip().removeprefix(">>>").strip()
+    if len(target) < 8 or not evidence:
+        return None
+    best, score = None, 0.75
+    for text in _strings(evidence.get("web", [])):
+        for candidate in text.splitlines():
+            candidate = candidate.strip().removeprefix(">>>").strip()
+            matcher = difflib.SequenceMatcher(None, target, candidate)
+            if candidate and matcher.real_quick_ratio() > score and matcher.ratio() > score:
+                best, score = candidate, matcher.ratio()
+    return best
+
+
+def code_issues(output, evidence: dict | None = None) -> list[str]:
     texts = [output] if isinstance(output, str) else [
         item["content"] for item in output.values() if isinstance(item, dict) and isinstance(item.get("content"), str)
     ] if isinstance(output, dict) else []
@@ -92,16 +108,21 @@ def code_issues(output) -> list[str]:
             try:
                 ast.parse(block)
             except SyntaxError as error:
-                issues.append(f"Python example {number} does not parse on Python {sys.version_info.major}."
-                              f"{sys.version_info.minor} (line {error.lineno}: {error.msg}). "
-                              "Fix it to match the source, or label it as invalid code.")
+                issue = (f"Python example {number} does not parse on Python {sys.version_info.major}."
+                         f"{sys.version_info.minor} (line {error.lineno}: {error.msg}). "
+                         "Fix it to match the source, or label it as invalid code.")
+                lines = block.splitlines()
+                if error.lineno and 0 < error.lineno <= len(lines) and (
+                        source := _source_line(lines[error.lineno - 1], evidence)):
+                    issue += f" The source writes it exactly as: {source[:240]}"
+                issues.append(issue)
     return issues
 
 
 async def review(provider, client, key, model, request, evidence, output):
     if isinstance(output, str) and (issue := citation_issue(output, evidence)):
         return [issue]
-    issues = code_issues(output)
+    issues = code_issues(output, evidence)
     prompt = json.dumps({"request": request, "evidence": evidence, "actual_output": output}, ensure_ascii=False)
     try:
         answer = await provider(client, key, model, [

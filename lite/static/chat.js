@@ -640,7 +640,34 @@ for (const [name, { tab }] of Object.entries(views)) {
 }
 showView(hashView());
 
+const setupHiddenKey = "jarvis-lite-setup-hidden";
+
+function renderSetup(keyConfigured) {
+  let dismissed = false;
+  try {
+    dismissed = localStorage.getItem(setupHiddenKey) === "1";
+  } catch {
+    // Without storage the guide simply stays available.
+  }
+  // The key step is required, so the guide stays until a key is saved.
+  byId("setup-card").hidden = keyConfigured && dismissed;
+  byId("setup-key-done").hidden = !keyConfigured;
+  byId("setup-key-step").querySelector(".setup-actions").hidden = keyConfigured;
+  byId("setup-dismiss").hidden = !keyConfigured;
+}
+
+byId("setup-dismiss").addEventListener("click", () => {
+  try {
+    localStorage.setItem(setupHiddenKey, "1");
+  } catch {
+    // Hidden for this session only.
+  }
+  byId("setup-card").hidden = true;
+  input.focus();
+});
+
 function renderKeyStatus({ configured, key_source: source }) {
+  renderSetup(Boolean(configured));
   const state = configured ? "configured" : "missing";
   byId("provider-status").textContent = configured ? "Key configured" : "Connect NVIDIA";
   byId("provider-control").hidden = configured;

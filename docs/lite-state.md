@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.12.2). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.13.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -108,6 +108,25 @@ filters across folders.
   `desktop-lite/.build/app-client-id.txt` and bundled. Never commit them.
 - Testing mode → refresh tokens expire ~7 days; user must reconnect.
 
+## Releasing (for testers)
+
+Bump `desktop-lite/package.json` (and the two root entries in
+`package-lock.json`), commit, push, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\desktop-lite\release.ps1 -WhatsNew "One line on what changed."
+```
+
+It refuses to run with uncommitted or unpushed changes or an existing tag,
+builds with the Google client ID from `.build/app-client-id.txt`, and
+publishes `Jarvis Lite Setup <version>.exe` as GitHub Release `lite-v<version>`
+with install notes. It passes `--latest=false` so full Jarvis's `v*` release
+stays the repository's Latest, and `lite-v*` tags don't match `release.yml`'s
+`v*` trigger. The repo is private: testers need collaborator access, and
+Google sign-in needs them added as OAuth test users. First-run onboarding is
+the setup card in the empty chat (`#setup-card`), backed by
+`docs/jarvis-lite.md#getting-started`.
+
 ## Testing
 
 ```powershell
@@ -122,7 +141,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.12.2)
+## Status (0.13.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

@@ -40,6 +40,12 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(quality.citation_issue("Shown [1] and [3].", EVIDENCE),
                          "These citation IDs match no opened source: [3]. Opened sources: [1] What’s New.")
 
+    def test_a_broken_example_is_shown_the_matching_source_line(self):
+        brief = '```python\nf"This is the playlist: {\\", \\".join(songs)}"\n```\n'
+        issues = quality.code_issues(brief, EVIDENCE)
+        self.assertEqual(len(issues), 1)
+        self.assertTrue(issues[0].endswith('The source writes it exactly as: f"This is the playlist: {", ".join(songs)}"'))
+
     def test_python_examples_that_do_not_parse_are_reported(self):
         brief = ("Example [1]:\n\n  ```python\n  f\"{f\"{1+1}\"}}\"\n  ```\n\n"
                  "```python\nprint('ok')\n```\n\n```python\nx = (  # SyntaxError in 3.11\n```\n")

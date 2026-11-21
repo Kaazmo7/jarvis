@@ -8,6 +8,7 @@ import subprocess
 import sys
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
+from zipfile import BadZipFile
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, Stri
 
 from ...attachments import FileContext
 from ...history import ConversationChanged, ConversationMissing
+from ... import quality, research
 from . import windows, workbooks
 from ..google_workspace.actions import MailDraft
 from ..google_workspace.oauth import ConnectorError
@@ -31,6 +33,9 @@ GUIDANCE = (
     "and type in the Jarvis-owned Notepad draft. Inspect a window to find available controls first. "
     "Use create_excel_chart to build and open an actual workbook when asked for an Excel chart. "
     "Use the supplied data or numbers you can reliably substantiate. Give the source and period for factual datasets. "
+    "For complex work, first identify the requested deliverable and what would make it correct. "
+    "Use create_text_brief when asked to save a written report. Cite opened sources as [1], [2], and so on. "
+    "The runner checks exported work against available evidence before completion. If it returns findings, revise the output. "
     "Break compound requests into steps. Check each tool result, then take the next supported step until "
     "you achieve the user's requested outcome or hit a real blocker. Opening an app is preparation when the user asked "
     "for work inside it. If a tool fails, try a supported alternative where possible. "
@@ -50,7 +55,7 @@ class TaskRequest(Arguments):
     conversation_id: UUID | None = None
     file_context: FileContext | None = None
     launch_app: AppName | None = None
-    deliverable: Literal["excel_chart"] | None = None
+    deliverable: Literal["excel_chart", "text_brief"] | None = None
 
 
 class WindowRequest(Arguments):
@@ -96,6 +101,11 @@ class TaskResult(Arguments):
     summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=3000)]
 
 
+class TextBrief(Arguments):
+    title: ChartLabel
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+
+
 class Removal(Arguments):
     path: str = Field(min_length=1, max_length=1024)
 
@@ -123,6 +133,7 @@ TOOLS = {
     "open_app": (AppRequest, "Open File Explorer, Notepad, Calculator, or Microsoft Excel."),
     "draft_notepad": (TextDraft, "Open a new Jarvis-owned text draft in Notepad. This never overwrites an existing document."),
     "create_excel_chart": (ExcelChart, "Create a new editable Excel workbook from categories and values, add the chart, and open it in Excel."),
+    "create_text_brief": (TextBrief, "Save a written deliverable as a new local Markdown file; cite opened sources as [1], [2], etc."),
     "request_send_email": (EmailRequest, "Ask the user to approve sending this exact email using connected Gmail."),
     "request_remove_file": (Removal, "Ask the user to approve moving a single regular file from their user folder to Jarvis recovery storage."),
     "request_windows_app_theme": (ThemeChange, "Ask the user to approve changing the Windows app color mode."),
@@ -156,6 +167,13 @@ class Session:
     outcome: str | None = None
     workbook: UUID | None = None
     workbook_opened: bool = False
+    brief: UUID | None = None
+    outputs: dict = field(default_factory=dict)
+    workbook_args: ExcelChart | None = None
+    workbook_sources: list[dict] = field(default_factory=list)
+    verification_attempts: int = 0
+    revise_output: bool = False
+    sources: list[dict] = field(default_factory=list)
 
     def public(self):
         return {
@@ -164,13 +182,18 @@ class Session:
             "conversation_id": self.saved_conversation,
             "outcome": self.outcome,
             "workbook": str(self.workbook) if self.workbook else None,
+            "brief": str(self.brief) if self.brief else None,
         }
 
 
-def create_router(home, enabled, credentials, provider, reply_text, mail=None, confirm_mail=None, history=None):
+def create_router(home, enabled, credentials, provider, reply_text, mail=None, confirm_mail=None, history=None,
+                  brave_search_key=""):
     router = APIRouter(prefix="/api/plugins/computer-use")
     current: Session | None = None
     profile = Path.home()
+
+    def brief_path(identifier):
+        return home / "computer-briefs" / f"{identifier}.md"
 
     def require_local(request: Request):
         if request.headers.get("origin") != str(request.base_url).rstrip("/"):
@@ -223,7 +246,7 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
         finally:
             session.state = "running"
 
-    async def execute(session, name, arguments):
+    async def execute(session, name, arguments, web=None):
         if not available():
             raise asyncio.CancelledError
         schema, _ = TOOLS[name]
@@ -260,18 +283,51 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             session.draft = Path(path).stem
             return {"draft": path}
         if name == "create_excel_chart":
-            if session.workbook:
+            if session.workbook and not session.revise_output:
                 return {"error": "This task has already created an Excel workbook."}
             identifier = uuid4()
             path = workbooks.path_for(home, identifier)
-            await local(workbooks.create, path, args)
+            citations = web.citations()
+            await local(workbooks.create, path, args, citations)
+            output = await local(workbooks.verify, path, args, citations)
             session.workbook = identifier
+            session.workbook_opened = False
+            session.outputs["workbook"] = output
+            session.workbook_args = args
+            session.workbook_sources = citations
+            session.revise_output = False
+            session.activity.append("Reopened workbook and checked cells, formatting, and chart ranges.")
             try:
                 await local(windows.open_app, "excel", path)
                 session.workbook_opened = True
             except (OSError, ValueError):
                 pass
             return {"workbook_created": True, "excel_launch_requested": session.workbook_opened}
+        if name == "create_text_brief":
+            if session.brief and not session.revise_output:
+                return {"error": "This task has already saved a brief."}
+            if issue := quality.citation_issue(args.body, {"web": web.evidence()}):
+                return {"error": issue}
+            identifier = uuid4()
+            path = brief_path(identifier)
+            content = f"# {args.title}\n\n{args.body}\n"
+            if web.pages:
+                links = "\n".join(f"[{source['source_id']}] {source['title']} — {source['url']}"
+                                  for source in web.citations())
+                content += "\n## Sources\n\n" + links + "\n"
+            def save_brief():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("x", encoding="utf-8", newline="\n") as file:
+                    file.write(content)
+                return path.read_text(encoding="utf-8")
+            output = await local(save_brief)
+            if output != content:
+                raise ValueError("The saved brief differs from the text provided.")
+            session.brief = identifier
+            session.outputs["brief"] = output
+            session.revise_output = False
+            session.activity.append("Reopened the saved brief and checked its contents.")
+            return {"brief_created": True}
         if name == "request_send_email":
             if mail is None or confirm_mail is None:
                 return {"error": "Connect Gmail in Google Workspace to send email."}
@@ -308,7 +364,7 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             try:
                 saved, _ = await asyncio.to_thread(
                     history.record_turn, str(session.conversation_id) if session.conversation_id else None,
-                    session.last_message_id, session.instruction, result,
+                    session.last_message_id, session.instruction, result, session.sources,
                 )
                 session.saved_conversation = saved["id"]
             except ConversationChanged:
@@ -319,6 +375,9 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
         if deliverable == "excel_chart" and not session.workbook:
             outcome = "partial" if session.successful_steps else "blocked"
             summary = "I did not create an Excel chart workbook. " + summary
+        if deliverable == "text_brief" and not session.brief:
+            outcome = "partial" if session.successful_steps else "blocked"
+            summary = "I did not save a written brief. " + summary
         if session.workbook and not session.workbook_opened:
             outcome = "partial"
             summary = "The workbook was saved. Windows could not open it in Excel. " + summary
@@ -327,10 +386,58 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             summary = f"**{'Partly completed' if outcome == 'partial' else 'Blocked'}**\n\n{summary}"
         if session.workbook:
             summary += f"\n\nSaved workbook: `{workbooks.path_for(home, session.workbook)}`"
+        if session.brief:
+            summary += f"\n\nSaved brief: `{brief_path(session.brief)}`"
         await finish(session, summary)
 
     async def run(session: Session, client, key, model, prompt, launch_app, deliverable):
-        messages = [{"role": "system", "content": GUIDANCE}, {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}]
+        web = research.Research(session.instruction, brave_search_key)
+        guidance = GUIDANCE
+        schemas = SCHEMAS
+        if web.mode != "off":
+            guidance += "\n" + research.GUIDANCE
+            schemas = SCHEMAS + research.SCHEMAS
+        if web.mode == "required":
+            guidance += "\nThe user explicitly requested research. Open a source before reporting completion."
+        messages = [{"role": "system", "content": guidance}, {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}]
+
+        async def check_completion(result):
+            if result.outcome != "completed":
+                return []
+            if deliverable == "excel_chart" and not session.workbook:
+                return ["Create and save the chart workbook, or report the actual blocker."]
+            if deliverable == "text_brief" and not session.brief:
+                return ["Save the requested brief, or report the actual blocker."]
+            if web.mode == "required" and not web.pages:
+                return ["The user requested research. Open a source before reporting completion."]
+            if not session.successful_steps and not web.pages:
+                return ["No desktop action has succeeded. Take the requested action or report the blocker."]
+            try:
+                if session.workbook:
+                    session.outputs["workbook"] = await asyncio.to_thread(
+                        workbooks.verify, workbooks.path_for(home, session.workbook),
+                        session.workbook_args, session.workbook_sources,
+                    )
+                if session.brief:
+                    actual = await asyncio.to_thread(brief_path(session.brief).read_text, encoding="utf-8")
+                    if actual != session.outputs["brief"]:
+                        raise ValueError("The saved brief changed before completion.")
+            except (OSError, ValueError, BadZipFile, KeyError, AttributeError):
+                session.verification_attempts += 1
+                return ["The saved output could not be reopened and verified. Recreate the deliverable and check it again."]
+            evidence = {"web": web.evidence()}
+            if attachment := prompt.get("attached_file"):
+                evidence["attachment"] = attachment
+            if not web.pages and not (session.outputs and attachment):
+                return []
+            session.verification_attempts += 1
+            findings = await quality.review(
+                provider, client, key, model, session.instruction, evidence, session.outputs or result.summary,
+            )
+            if not findings:
+                session.activity.append("Checked the result against the task and its evidence.")
+            return findings
+
         try:
             if launch_app:
                 if session.stop_requested or not available():
@@ -352,7 +459,7 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             for step in range(MAX_ACTIONS + 1):
                 if session.stop_requested or not available():
                     raise asyncio.CancelledError
-                answer = await provider(client, key, model, messages, SCHEMAS if step < MAX_ACTIONS else None)
+                answer = await provider(client, key, model, messages, schemas if step < MAX_ACTIONS else None)
                 calls = answer.get("tool_calls") if step < MAX_ACTIONS else None
                 if not calls:
                     summary = reply_text(answer)
@@ -388,21 +495,31 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
                 if not isinstance(function, dict):
                     raise ValueError("The model requested an unsupported desktop action.")
                 name = function.get("name")
-                if not isinstance(call.get("id"), str) or not isinstance(name, str) or name not in TOOLS:
+                if not isinstance(name, str) or (name not in TOOLS and name not in research.TOOLS):
                     raise ValueError("The model requested an unsupported desktop action.")
                 try:
                     arguments = json.loads(function.get("arguments") or "{}")
                     if name == "finish_task":
                         result = TaskResult.model_validate(arguments)
-                        if result.outcome == "completed" and deliverable == "excel_chart" and not session.workbook:
-                            outcome = {"error": "Opening Excel is not enough. Create and save the chart workbook, or report the actual blocker."}
-                        elif result.outcome == "completed" and not session.successful_steps:
-                            outcome = {"error": "No desktop action has succeeded. Take the requested action or report the blocker."}
-                        else:
+                        findings = await check_completion(result)
+                        if not findings:
                             await finish_agent(session, result.outcome, result.summary, deliverable)
                             return
+                        if session.verification_attempts >= 2:
+                            await finish_agent(session, "partial" if session.outputs else "blocked",
+                                               "Verification found these unresolved issues:\n\n- " +
+                                               "\n- ".join(findings), deliverable)
+                            return
+                        session.revise_output = bool(session.outputs)
+                        outcome = {"error": "Completion checks did not pass. Address the findings and verify again.",
+                                   "findings": findings}
+                    elif name in research.TOOLS:
+                        outcome = await web.run(name, arguments)
+                        session.sources = web.citations()
+                        if name == "open_web_source" and "source_id" in outcome:
+                            session.activity.append(f"Read {outcome['title']}")
                     else:
-                        outcome = await execute(session, name, arguments)
+                        outcome = await execute(session, name, arguments, web)
                         details = outcome if isinstance(outcome, dict) else {}
                         if "error" in details:
                             session.activity.append(f"{name.replace('_', ' ').capitalize()} · {details['error']}")
@@ -418,9 +535,11 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
                     outcome = {"error": "Windows could not complete that action."}
                 except (ConnectorError, ValidationError, ValueError) as error:
                     outcome = {"error": str(error)[:400]}
+                content = json.dumps(outcome, ensure_ascii=False)
                 messages.extend([
                     {"role": "assistant", "content": answer.get("content") or "", "tool_calls": [call]},
-                    {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(outcome, ensure_ascii=False)[:12000]},
+                    {"role": "tool", "tool_call_id": call["id"],
+                     "content": content if name in research.TOOLS else content[:12000]},
                 ])
         except asyncio.CancelledError:
             session.state = "stopped"
@@ -478,6 +597,13 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
         if not path.is_file():
             raise HTTPException(404, "This workbook is unavailable.")
         return FileResponse(path, filename="Jarvis chart.xlsx")
+
+    @router.get("/briefs/{identifier}")
+    def download_brief(identifier: UUID):
+        path = brief_path(identifier)
+        if not path.is_file():
+            raise HTTPException(404, "This brief is unavailable.")
+        return FileResponse(path, filename="Jarvis brief.md")
 
     @router.post("/task/{session_id}/approval/{approval_id}")
     async def decide(session_id: UUID, approval_id: UUID, decision: Decision, request: Request):

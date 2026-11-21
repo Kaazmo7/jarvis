@@ -17,6 +17,7 @@ class Settings:
     voice_enabled: bool = False
     google_client_id: str = field(default="", repr=False)
     google_client_secret: str = field(default="", repr=False)
+    brave_search_key: str = field(default="", repr=False)
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -38,4 +39,5 @@ class Settings:
             voice_enabled=value("JARVIS_LITE_VOICE").lower() in {"1", "true", "yes", "on"},
             google_client_id=value("JARVIS_LITE_GOOGLE_CLIENT_ID"),
             google_client_secret=value("JARVIS_LITE_GOOGLE_CLIENT_SECRET"),
+            brave_search_key=value("JARVIS_LITE_BRAVE_SEARCH_KEY"),
         )

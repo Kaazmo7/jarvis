@@ -1,4 +1,5 @@
 """SQLite history kept separately from Full Jarvis."""
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -41,6 +42,10 @@ class History:
                     content TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversation_id, id);
+                CREATE TABLE IF NOT EXISTS message_sources (
+                    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                    sources TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS chat_settings (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     model TEXT NOT NULL
@@ -77,14 +82,21 @@ class History:
             if conversation is None:
                 raise ConversationMissing
             rows = db.execute(
-                """SELECT id, role, content FROM messages
-                   WHERE conversation_id = ? ORDER BY id DESC LIMIT ?""",
+                """SELECT messages.id, role, content, sources FROM messages
+                   LEFT JOIN message_sources ON message_sources.message_id = messages.id
+                   WHERE conversation_id = ? ORDER BY messages.id DESC LIMIT ?""",
                 (conversation_id, limit),
             ).fetchall()
-            return dict(conversation), [dict(row) for row in reversed(rows)]
+            messages = []
+            for row in reversed(rows):
+                message = dict(row)
+                if sources := message.pop("sources"):
+                    message["sources"] = json.loads(sources)
+                messages.append(message)
+            return dict(conversation), messages
 
     def record_turn(
-        self, conversation_id: str | None, last_message_id: int | None, message: str, reply: str,
+        self, conversation_id: str | None, last_message_id: int | None, message: str, reply: str, sources=None,
     ) -> tuple[dict, list[dict]]:
         now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with closing(self.connect()) as db, db:
@@ -110,5 +122,8 @@ class History:
                     (conversation_id, role, content),
                 )
                 messages.append({"id": cursor.lastrowid, "role": role, "content": content})
+            if sources:
+                db.execute("INSERT INTO message_sources VALUES (?, ?)", (messages[-1]["id"], json.dumps(sources)))
+                messages[-1]["sources"] = sources
             row = db.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
             return dict(row), messages

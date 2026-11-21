@@ -9,6 +9,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from lite.history import ConversationChanged, History
+from lite import research
 from lite.server import create_app
 from lite.settings import DEFAULT_MODEL, Settings
 
@@ -64,7 +65,7 @@ class LiteTests(unittest.TestCase):
             names = [tool["function"]["name"] for tool in body.get("tools", [])]
             if "request_computer_use" not in names:
                 return self.provider(request)
-            self.assertEqual(names, ["request_computer_use"])
+            self.assertEqual(names, ["request_computer_use", "search_web", "open_web_source"])
             return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{
                 "id": "computer", "type": "function", "function": {
                     "name": "request_computer_use", "arguments": json.dumps({"purpose": purpose}),
@@ -93,6 +94,61 @@ class LiteTests(unittest.TestCase):
             client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
             response = client.post("/api/chat", json={"message": "Explain Excel charts."})
             self.assertEqual(response.json()["messages"][-1]["content"], "Reply to Explain Excel charts.")
+
+    def test_arithmetic_and_file_only_requests_make_no_web_calls(self):
+        with patch.object(research, "search") as search, patch.object(research, "open_source") as opened:
+            with self.client(api_key=self.expected_key) as client:
+                client.post("/api/chat", json={"message": "What's 2+2?"}).raise_for_status()
+                client.post("/api/chat", json={
+                    "message": "Use only the attached file to compare these figures.",
+                    "file_context": {"title": "sales.csv", "content": "Q1,12\nQ2,18"},
+                }).raise_for_status()
+            self.assertEqual(len(self.requests), 2)
+            self.assertTrue(all("tools" not in request for request in self.requests))
+            search.assert_not_called()
+            opened.assert_not_called()
+
+    def test_auto_research_opens_a_source_checks_the_answer_and_persists_citations(self):
+        url = "https://publisher.example/report"
+        def tool(name, arguments):
+            return {"tool_calls": [{"id": name, "type": "function",
+                                    "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+        steps = iter([
+            tool("search_web", {"query": "publisher annual report"}),
+            tool("open_web_source", {"url": url}),
+            {"content": "The annual count was 8 [1]."},
+            {"content": '{"passed":false,"issues":["The 2020 count was 9."]}'},
+            {"content": "The 2020 count was 9 [1]."},
+            {"content": '{"passed":true,"issues":[]}'},
+        ])
+        def provider(request):
+            self.requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": next(steps)}]})
+
+        with (
+            patch.object(research, "search", return_value=[{"title": "Report", "url": url}]) as search,
+            patch.object(research, "open_source", return_value={
+                "title": "Report", "url": url, "text": "In 2020, the count was 9.", "links": [],
+            }) as opened,
+            self.client(transport=provider, api_key=self.expected_key) as client,
+        ):
+            result = client.post("/api/chat", json={"message": "What was the count in the latest published report?"})
+            result.raise_for_status()
+            data = result.json()
+            self.assertEqual(data["messages"][-1]["content"], "The 2020 count was 9 [1].")
+            self.assertEqual(data["messages"][-1]["sources"], [{"source_id": 1, "title": "Report", "url": url}])
+            persisted = client.get("/api/conversations/" + data["conversation"]["id"]).json()
+            self.assertEqual(persisted["messages"], data["messages"])
+            search.assert_called_once_with("publisher annual report", "")
+            opened.assert_called_once_with(url)
+
+    def test_public_reader_rejects_private_dns_addresses(self):
+        with patch.object(research.socket, "getaddrinfo", return_value=[
+            (2, 1, 6, "", ("127.0.0.1", 443)),
+        ]), patch.object(research, "HTTPSConnection") as connection:
+            with self.assertRaisesRegex(ValueError, "public address"):
+                research.open_source("https://private.example/")
+            connection.assert_not_called()
 
     def test_model_catalog_selection_persists_and_routes_chat(self):
         chosen = "example/alternate-chat"
@@ -140,8 +196,8 @@ class LiteTests(unittest.TestCase):
             self.assertEqual(len(second.json()["messages"]), 4)
         self.assertEqual(self.requests[1]["model"], DEFAULT_MODEL)
         self.assertFalse(self.requests[1]["stream"])
-        self.assertNotIn("tools", self.requests[1])
-        self.assertEqual(self.requests[1]["messages"], [
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.requests[1]["messages"][1:], [
             {"role": "user", "content": "First turn"},
             {"role": "assistant", "content": "Reply to First turn"},
             {"role": "user", "content": "Second turn"},

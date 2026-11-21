@@ -176,6 +176,20 @@ The Windows installer bundles the Whisper base model. When running from source,
 install `lite/requirements-voice.txt` separately. The first recording from source may
 download the model.
 
+## Research in chat
+
+Jarvis can search public webpages and read public HTML, text, and text-based
+PDFs when a task needs outside facts. It can answer directly when the chat or
+an attached file already has what it needs. Say “look this up” to request
+research or “use only the attached file” to keep web access off for that turn.
+
+Researched answers show the pages Jarvis actually opened under **Sources opened**.
+Jarvis checks sourced answers against those pages before posting. Public
+queries go to the search service, and selected excerpts go to the chat model.
+Search uses the public DuckDuckGo results page by default. If that page limits
+automated lookups, Jarvis can still read a public link you provide. An optional
+Brave Search API key selects Brave instead.
+
 ## Start a Windows computer task
 
 Enable **Computer Use** in **Plugins**, then return to your chat and select
@@ -195,9 +209,11 @@ their windows. It can also launch File Explorer, Notepad, or Calculator,
 click supported File Explorer navigation and Calculator buttons, and type into
 Notepad drafts it starts. Jarvis checks each result before taking the next step
 and reports partial or blocked work in the conversation. It can create an
-editable workbook with a bar, line, or pie chart and open it in Excel. When the
-task produces a workbook, the composer offers a download. Interactive controls
-depend on the app and Windows version.
+editable workbook with a bar, line, or pie chart and open it in Excel. It can
+also save a written brief. Jarvis reopens the saved file to check its contents,
+checks it against any attachment or opened web sources, and can revise it if
+the checks find a problem. The composer offers a download for each saved file.
+Interactive controls depend on the app and Windows version.
 
 Jarvis pauses to show the exact Gmail message, file, or Windows app color
 mode before taking the action. Sending requires a connected Google Workspace
@@ -227,6 +243,7 @@ supplied as an environment variable or in the project’s `.env`.
 | `JARVIS_LITE_HOME` | `~/.jarvis-lite` | Location of `history.sqlite3` |
 | `JARVIS_LITE_PORT` | `8001` | HTTP port on the loopback interface |
 | `JARVIS_LITE_VOICE` | `false` | Initial Voice plugin state when no preference has been saved |
+| `JARVIS_LITE_BRAVE_SEARCH_KEY` | Empty | Optional key for the Brave Search API |
 
 Lite is intended for use under your own OS account. Close the desktop window
 to stop its service. When running Lite from source, keep the server on its

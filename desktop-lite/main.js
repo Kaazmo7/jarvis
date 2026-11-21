@@ -78,9 +78,10 @@ async function startBackend() {
   throw new Error("The local service did not become ready.");
 }
 
-function openExternal(url) {
+function openExternal(url, allowSource = false) {
   const target = URL.parse(url);
-  if (target?.origin === "https://build.nvidia.com") {
+  if (target?.origin === "https://build.nvidia.com" ||
+      (allowSource && target?.protocol === "https:" && !target.username && !target.password && !target.port)) {
     void shell.openExternal(target.href).catch(() => {});
   }
 }
@@ -120,7 +121,7 @@ async function createWindow(origin) {
   window.webContents.on("will-navigate", restrictNavigation);
   window.webContents.on("will-redirect", restrictNavigation);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    openExternal(url);
+    openExternal(url, true);
     return { action: "deny" };
   });
   window.on("close", (event) => {

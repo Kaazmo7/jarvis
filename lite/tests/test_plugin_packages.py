@@ -104,7 +104,7 @@ class PluginPackageTests(unittest.TestCase):
             "question": "What should I bring?",
             "local_note": {"title": note["title"], "content": note["content"]},
         })
-        self.assertEqual(self.requests[1]["messages"], [
+        self.assertEqual(self.requests[1]["messages"][1:], [
             {"role": "user", "content": "What should I bring?"},
             {"role": "assistant", "content": "Example reply"},
             {"role": "user", "content": "Anything else?"},
@@ -207,7 +207,7 @@ class ConnectorContextTests(unittest.TestCase):
             self.assertEqual(sent.json()["activity"], ["Gmail (1 email)"])
             self.assertEqual(self.searched, {"query": ""})
             first, second = self.requests
-            self.assertEqual(first["tools"], [schema])
+            self.assertIn(schema, first["tools"])
             self.assertEqual(first["messages"][0]["role"], "system")
             tool_reply = second["messages"][-1]
             self.assertEqual((tool_reply["role"], tool_reply["tool_call_id"]), ("tool", "call1"))
@@ -219,12 +219,12 @@ class ConnectorContextTests(unittest.TestCase):
             client.post("/api/chat", json={"conversation_id": conversation, "message": "Thanks"})
             self.assertNotIn("Dinner at 7.", json.dumps(self.requests[-1]))
 
-    def test_no_tools_are_offered_when_the_connector_is_unavailable(self):
+    def test_connector_tools_are_omitted_when_the_connector_is_unavailable(self):
         with self.client() as client:
             sent = client.post("/api/chat", json={"message": "What's my latest email?"})
             self.assertEqual(sent.json()["activity"], [])
-            self.assertNotIn("tools", self.requests[-1])
-            self.assertNotEqual(self.requests[-1]["messages"][0]["role"], "system")
+            names = [tool["function"]["name"] for tool in self.requests[-1]["tools"]]
+            self.assertEqual(names, ["search_web", "open_web_source"])
 
     def test_tool_rounds_are_capped_and_unknown_tools_rejected(self):
         schema = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}

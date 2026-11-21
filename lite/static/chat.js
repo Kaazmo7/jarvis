@@ -326,7 +326,7 @@ function copyAction(content) {
   return actions;
 }
 
-function messageElement({ role, content }) {
+function messageElement({ role, content, sources }) {
   const item = document.createElement("article");
   item.className = "message";
   item.dataset.role = role;
@@ -345,6 +345,28 @@ function messageElement({ role, content }) {
   }
   body.append(name, text);
   if (role === "assistant") {
+    if (sources?.length) {
+      const details = document.createElement("details");
+      details.className = "message-sources";
+      const summary = document.createElement("summary");
+      summary.textContent = "Sources opened";
+      const list = document.createElement("ol");
+      for (const source of sources) {
+        const entry = document.createElement("li");
+        entry.value = source.source_id;
+        const url = URL.canParse(source.url) ? new URL(source.url) : null;
+        if (url?.protocol !== "https:" || url.username || url.password) continue;
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = source.title;
+        entry.append(link);
+        list.append(entry);
+      }
+      details.append(summary, list);
+      body.append(details);
+    }
     body.append(copyAction(content));
   }
   item.append(body);

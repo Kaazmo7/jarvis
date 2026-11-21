@@ -39,6 +39,7 @@ export function installComputerUse({ request, input, onChange, onStarted, onComp
   const activity = get("computer-activity");
   const result = get("computer-result");
   const workbook = get("computer-workbook");
+  const brief = get("computer-brief");
   let task;
   let available = false;
   let busy = false;
@@ -91,6 +92,8 @@ export function installComputerUse({ request, input, onChange, onStarted, onComp
     result.textContent = result.hidden ? "" : task.result;
     workbook.hidden = !task?.workbook || Boolean(prepared);
     if (!workbook.hidden) workbook.href = `/api/plugins/computer-use/workbooks/${encodeURIComponent(task.workbook)}`;
+    brief.hidden = !task?.brief || Boolean(prepared);
+    if (!brief.hidden) brief.href = `/api/plugins/computer-use/briefs/${encodeURIComponent(task.brief)}`;
     get("computer-log").hidden = !task?.activity?.length || Boolean(prepared);
     dismiss.hidden = !task || active || Boolean(prepared);
     document.title = next ? "Jarvis Lite · Approval needed" : active ? "Jarvis Lite · Computer task" : "Jarvis Lite";

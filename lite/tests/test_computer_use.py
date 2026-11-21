@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lite.attachments import preview
+from lite import research
 from lite.plugin_packages.computer_use import create_router, windows
 
 BASE = "/api/plugins/computer-use/task"
@@ -94,7 +95,8 @@ class ComputerUseTests(unittest.TestCase):
 
     def test_one_task_moves_across_apps_and_requires_separate_approvals(self):
         draft = {"to": "review@example.org", "subject": "Review", "body": "Draft text"}
-        mail = AsyncMock(return_value={"preview": {"from": "me@example.org", **draft}, "confirmation_token": "private"})
+        secret = "fixture-mail-confirmation-secret"
+        mail = AsyncMock(return_value={"preview": {"from": "me@example.org", **draft}, "confirmation_token": secret})
         confirm_mail = AsyncMock()
         steps = iter([
             ("list_windows", {}), ("inspect_window", {"window": 4}), ("focus_window", {"window": 7}),
@@ -118,13 +120,13 @@ class ComputerUseTests(unittest.TestCase):
             inspect.assert_called_once_with(4, 5, None)
             focus.assert_called_once_with(7)
             self.assertEqual(email["approval"]["fields"]["Message"], "Draft text")
-            self.assertNotIn("private", json.dumps(email))
+            self.assertNotIn(secret, json.dumps(email))
             confirm_mail.assert_not_awaited()
             self.assertEqual(self.decision(client, email, True, headers={}).status_code, 403)
             self.decision(client, email, True).raise_for_status()
             self.assertEqual(self.decision(client, email, True).status_code, 409)
             removal = self.await_state(client, "approval", email["approval"]["id"])
-            confirm_mail.assert_awaited_once_with("private")
+            confirm_mail.assert_awaited_once_with(secret)
             self.assertIn("Recovery folder", removal["approval"]["fields"])
             remove.assert_not_called()
             self.decision(client, removal, False).raise_for_status()
@@ -135,7 +137,7 @@ class ComputerUseTests(unittest.TestCase):
             self.await_state(client, "done")
             remove.assert_not_called()
             theme.assert_called_once_with("dark")
-            self.assertNotIn("private", json.dumps(self.provider_history))
+            self.assertNotIn(secret, json.dumps(self.provider_history))
 
     def test_stopping_revokes_a_pending_approval(self):
         steps = iter([("request_windows_app_theme", {"mode": "dark"})])
@@ -204,6 +206,35 @@ class ComputerUseTests(unittest.TestCase):
             task = self.await_state(client, "done")
             self.assertEqual(task["outcome"], "partial")
             self.assertIn("did not create an Excel chart workbook", task["result"])
+
+    def test_sourced_brief_is_revised_and_reopened_after_verification_failure(self):
+        url = "https://publisher.example/report"
+        steps = iter([
+            ("search_web", {"query": "Example publisher report"}),
+            ("open_web_source", {"url": url}),
+            ("create_text_brief", {"title": "Comparison", "body": "The total was 8 [1]."}),
+            ("finish_task", {"outcome": "completed", "summary": "Brief saved."}),
+            '{"passed":false,"issues":["The source says 9."]}',
+            ("create_text_brief", {"title": "Comparison", "body": "The total was 9 [1]."}),
+            ("finish_task", {"outcome": "completed", "summary": "Verified brief saved."}),
+            '{"passed":true,"issues":[]}',
+        ])
+        with (
+            patch.object(research, "search", return_value=[{"url": url, "title": "Report"}]),
+            patch.object(research, "open_source", return_value={
+                "url": url, "title": "Report", "text": "The total was 9.", "links": [],
+            }),
+            self.start_client(steps) as client,
+        ):
+            client.post(BASE, json={"task": "Look this up and save a comparison brief.", "deliverable": "text_brief"},
+                        headers=LOCAL).raise_for_status()
+            task = self.await_state(client, "done")
+            self.assertEqual(task["outcome"], "completed")
+            response = client.get("/api/plugins/computer-use/briefs/" + task["brief"])
+            response.raise_for_status()
+            self.assertIn("The total was 9 [1]", response.text)
+            self.assertIn(url, response.text)
+            self.assertIn("Checked the result against the task and its evidence.", task["activity"])
 
     def test_only_inspected_controls_can_be_used_for_the_observed_action(self):
         target = {"window": 4, "control": "42:5"}

@@ -136,14 +136,14 @@ COMPUTER_PROPOSAL_SCHEMA = {
 async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None,
                         *, verification=False) -> dict:
     headers = {"Authorization": f"Bearer {api_key}"}
-    body = {"model": model, "messages": messages, "stream": False, "max_tokens": 2048}
+    body = {"model": model, "messages": messages, "stream": False, "max_tokens": 4096}
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
     if model == DEFAULT_MODEL:
         body["chat_template_kwargs"] = {"enable_thinking": False}
     if verification:
-        body["max_tokens"] = 4096
+        body["max_tokens"] = 8192
         if model == "nvidia/nemotron-3.5-lightning-30b-a3b":
             # Leave space for the verdict after the model's reasoning tokens.
             body["reasoning_budget"] = 3072

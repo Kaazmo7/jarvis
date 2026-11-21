@@ -1,0 +1,6 @@
+{
+  "id": "voice",
+  "name": "Voice",
+  "description": "Speak a message using local Whisper transcription and review the text before sending.",
+  "kind": "connector"
+}

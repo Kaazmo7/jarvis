@@ -62,6 +62,23 @@ class PluginPackageTests(unittest.TestCase):
             self.assertEqual({entry["id"] for entry in recent.json()["entries"]}, {note["id"], other["id"]})
         self.assertEqual(self.requests, [])
 
+    def test_file_attachment_shares_only_the_approved_excerpt_for_one_turn(self):
+        attachment = {"title": "docs/guide.md", "content": "Unique excerpt from the selected file."}
+        with self.client() as client:
+            body = {"message": "Summarize the guide", "file_context": attachment}
+            self.assertEqual(client.post("/api/chat", json={
+                **body, "context": {"source": "notes", "id": "example", "version": "0" * 64},
+            }).status_code, 422)
+            self.assertEqual(self.requests, [])
+            result = client.post("/api/chat", json=body).json()
+            sent = self.requests[0]["messages"][-1]["content"]
+            self.assertEqual(json.loads(sent.split("\n", 1)[1])["attached_file"], attachment)
+            self.assertNotIn(attachment["content"], json.dumps(result["messages"]))
+            client.post("/api/chat", json={
+                "conversation_id": result["conversation"]["id"], "message": "Follow up",
+            }).raise_for_status()
+            self.assertNotIn(attachment["content"], json.dumps(self.requests[1]))
+
     def test_approved_note_is_only_in_one_provider_request(self):
         with self.client() as client:
             client.put("/api/plugins/notes", json={"enabled": True})

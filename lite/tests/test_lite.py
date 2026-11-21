@@ -57,10 +57,77 @@ class LiteTests(unittest.TestCase):
             app = create_app(config, transport=httpx.MockTransport(transport or self.provider))
         return TestClient(app, base_url="http://localhost:8001", client=("127.0.0.1", 40000))
 
+    def test_model_can_offer_computer_use_without_starting_a_task(self):
+        purpose = "Bring the spreadsheet app to the foreground"
+        def provider(request):
+            body = json.loads(request.content)
+            names = [tool["function"]["name"] for tool in body.get("tools", [])]
+            if "request_computer_use" not in names:
+                return self.provider(request)
+            self.assertEqual(names, ["request_computer_use"])
+            return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{
+                "id": "computer", "type": "function", "function": {
+                    "name": "request_computer_use", "arguments": json.dumps({"purpose": purpose}),
+                },
+            }]}}]})
+
+        prompt = {"message": "Bring up the spreadsheet app I use."}
+        with patch("lite.server.sys") as platform, self.client(transport=provider, api_key=self.expected_key) as client:
+            platform.platform = "win32"
+            self.assertNotIn("computer_proposal", client.post("/api/chat", json=prompt).json())
+            client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
+            before = client.get("/api/conversations").json()
+            response = client.post("/api/chat", json=prompt)
+            self.assertEqual(response.json(), {"computer_proposal": {"purpose": purpose}})
+            self.assertEqual(client.get("/api/conversations").json(), before)
+            self.assertIsNone(client.get("/api/plugins/computer-use/task").json()["task"])
+
+    def test_chat_falls_back_for_a_model_that_rejects_tools(self):
+        def provider(request):
+            if json.loads(request.content).get("tools"):
+                return httpx.Response(400, json={"message": "This model does not support tools."})
+            return self.provider(request)
+
+        with patch("lite.server.sys") as platform, self.client(transport=provider, api_key=self.expected_key) as client:
+            platform.platform = "win32"
+            client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
+            response = client.post("/api/chat", json={"message": "Explain Excel charts."})
+            self.assertEqual(response.json()["messages"][-1]["content"], "Reply to Explain Excel charts.")
+
+    def test_model_catalog_selection_persists_and_routes_chat(self):
+        chosen = "example/alternate-chat"
+
+        def provider(request):
+            if request.method == "GET":
+                self.assertEqual(str(request.url), "https://integrate.api.nvidia.com/v1/models")
+                self.assertNotIn("Authorization", request.headers)
+                return httpx.Response(200, json={"data": [
+                    {"id": chosen, "model_type": "llm"},
+                    {"id": DEFAULT_MODEL},
+                    {"id": "example/embed", "model_type": "embedding"},
+                ]})
+            return self.provider(request)
+
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            self.assertEqual(client.get("/api/models").json(), {"models": [chosen, DEFAULT_MODEL]})
+            self.assertEqual(client.put("/api/settings/model", json={"model": "bad model"}).status_code, 422)
+            self.assertEqual(client.put("/api/settings/model", json={"model": chosen},
+                                        headers={"Origin": "https://other.example"}).status_code, 403)
+            self.assertEqual(client.put("/api/settings/model", json={"model": chosen}).json()["model"], chosen)
+        with self.client(api_key=self.expected_key) as client:
+            self.assertEqual(client.get("/api/status").json()["model"], chosen)
+            self.assertEqual(client.post("/api/chat", json={"message": "Hello"}).status_code, 200)
+            self.assertEqual(self.requests[-1]["model"], chosen)
+            self.assertNotIn("chat_template_kwargs", self.requests[-1])
+            self.assertEqual(client.put("/api/settings/model", json={"model": None}).json()["model"], DEFAULT_MODEL)
+
     def test_chat_uses_nvidia_and_reopens_persistent_history(self):
         with self.client(api_key="test-only-key") as client:
             self.assertIn("Jarvis Lite", client.get("/").text)
-            self.assertEqual(client.get("/assets/chat.js").status_code, 200)
+            for asset in ("chat.js", "markdown.js", "vendor/markdown-it/markdown-it.esm.min.js"):
+                module = client.get("/assets/" + asset)
+                self.assertEqual(module.status_code, 200)
+                self.assertRegex(module.headers["content-type"], r"^(?:application|text)/javascript\b")
             self.assertEqual(client.get("/api/status").json(), {
                 "profile": "lite", "model": DEFAULT_MODEL, "configured": True, "voice": False,
                 "key_source": "environment",
@@ -115,8 +182,9 @@ class LiteTests(unittest.TestCase):
         with (
             patch("lite.server.find_spec", return_value=object()),
             patch("lite.server.voice.transcribe", return_value="Editable text") as recognize,
-            self.client(voice_enabled=True) as client,
+            self.client() as client,
         ):
+            client.put("/api/plugins/voice", json={"enabled": True}).raise_for_status()
             self.assertTrue(client.get("/api/status").json()["voice"])
             result = client.post("/api/transcribe", content=b"audio", headers=headers)
             self.assertEqual(result.json(), {"text": "Editable text"})
@@ -125,6 +193,27 @@ class LiteTests(unittest.TestCase):
             with patch("lite.server.MAX_AUDIO_BYTES", 2):
                 oversized = client.post("/api/transcribe", content=b"audio", headers=headers)
             self.assertEqual(oversized.status_code, 413)
+            client.put("/api/plugins/voice", json={"enabled": False}).raise_for_status()
+            self.assertEqual(client.post("/api/transcribe", content=b"audio", headers=headers).status_code, 404)
+        with patch("lite.server.find_spec", return_value=object()), self.client(voice_enabled=True) as client:
+            self.assertFalse(client.get("/api/status").json()["voice"])
+        self.assertEqual(self.requests, [])
+
+    def test_voice_playback_requires_plugin_and_returns_local_audio(self):
+        with (
+            patch("lite.server.find_spec", return_value=object()),
+            patch("lite.server.voice.speak", return_value=b"RIFF-test") as synthesize,
+            self.client() as client,
+        ):
+            data = {"text": "Read this"}
+            self.assertEqual(client.post("/api/voice/speak", json=data).status_code, 404)
+            client.put("/api/plugins/voice", json={"enabled": True}).raise_for_status()
+            if not client.get("/api/status").json().get("voice_playback"):
+                return
+            output = client.post("/api/voice/speak", json=data)
+            self.assertEqual(output.headers["content-type"], "audio/wav")
+            self.assertEqual(output.content, b"RIFF-test")
+            synthesize.assert_called_once_with("Read this")
         self.assertEqual(self.requests, [])
 
     def test_cross_origin_browser_cannot_read_history_or_send(self):
@@ -197,7 +286,7 @@ class LiteTests(unittest.TestCase):
     def test_plugin_endpoints_are_opt_in_and_persist_local_entries(self):
         with self.client() as client:
             catalog = client.get("/api/plugins").json()["plugins"]
-            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace"})
+            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace", "voice", "computer-use"})
             self.assertTrue(all(not plugin["enabled"] for plugin in catalog))
             self.assertEqual(client.get("/api/plugins/notes/entries").status_code, 409)
             self.assertEqual(client.put("/api/plugins/missing", json={"enabled": True}).status_code, 404)

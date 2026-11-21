@@ -41,7 +41,26 @@ class History:
                     content TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversation_id, id);
+                CREATE TABLE IF NOT EXISTS chat_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    model TEXT NOT NULL
+                );
             """)
+
+    def selected_model(self) -> str | None:
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT model FROM chat_settings WHERE id = 1").fetchone()
+            return row["model"] if row else None
+
+    def select_model(self, model: str | None) -> None:
+        with closing(self.connect()) as db, db:
+            if model is None:
+                db.execute("DELETE FROM chat_settings WHERE id = 1")
+            else:
+                db.execute(
+                    "INSERT INTO chat_settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET model = excluded.model",
+                    (model,),
+                )
 
     def list_conversations(self) -> list[dict]:
         with closing(self.connect()) as db:

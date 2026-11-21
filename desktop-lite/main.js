@@ -98,13 +98,19 @@ async function createWindow(origin) {
   });
   mainWindow = window;
 
-  function canCopy(contents, permission, requestingOrigin) {
-    return contents === window.webContents && permission === "clipboard-sanitized-write" && requestingOrigin === origin;
+  function isLocalWindow(contents, requestingOrigin) {
+    return contents === window.webContents && requestingOrigin === origin;
   }
   window.webContents.session.setPermissionRequestHandler((contents, permission, grant, details) => {
-    grant(canCopy(contents, permission, URL.parse(details.requestingUrl)?.origin));
+    const local = isLocalWindow(contents, URL.parse(details.requestingUrl)?.origin);
+    const microphone = permission === "media" && details.isMainFrame
+      && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio";
+    grant(local && (permission === "clipboard-sanitized-write" || microphone));
   });
-  window.webContents.session.setPermissionCheckHandler(canCopy);
+  window.webContents.session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => {
+    const microphone = permission === "media" && details.isMainFrame && details.mediaType === "audio";
+    return isLocalWindow(contents, requestingOrigin) && (permission === "clipboard-sanitized-write" || microphone);
+  });
   function restrictNavigation(event) {
     if (URL.parse(event.url)?.origin !== origin) {
       event.preventDefault();

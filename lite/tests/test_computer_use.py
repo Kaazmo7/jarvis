@@ -1,0 +1,222 @@
+import json
+from io import BytesIO
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from lite.attachments import preview
+from lite.plugin_packages.computer_use import create_router, windows
+
+BASE = "/api/plugins/computer-use/task"
+LOCAL = {"Origin": "http://testserver"}
+
+
+def test_document_previews_extract_selected_text():
+    from docx import Document
+    from openpyxl import Workbook
+    from pptx import Presentation
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    text = "Jarvis document fixture"
+    word = Document()
+    word.add_paragraph(text)
+    workbook = Workbook()
+    workbook.active["A1"] = text
+    slides = Presentation()
+    slides.slides.add_slide(slides.slide_layouts[0]).shapes.title.text = text
+    pdf = PdfWriter()
+    page = pdf.add_blank_page(612, 792)
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })}),
+    })
+    content = DecodedStreamObject()
+    content.set_data(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("ascii"))
+    page[NameObject("/Contents")] = content
+    for kind, write in (("docx", word.save), ("xlsx", workbook.save), ("pptx", slides.save), ("pdf", pdf.write)):
+        data = BytesIO()
+        write(data)
+        result = preview(kind, data.getvalue())
+        assert text in result["content"]
+        assert not result["truncated"]
+
+
+@unittest.skipUnless(sys.platform == "win32", "Desktop sessions are available on Windows.")
+class ComputerUseTests(unittest.TestCase):
+    def start_client(self, steps, mail=None, confirm_mail=None, key="synthetic-key"):
+        async def credentials():
+            return key, "synthetic-model"
+
+        async def provider(_client, _key, _model, messages, _tools):
+            self.provider_history = list(messages)
+            step = next(steps, None)
+            if step is None:
+                return {"content": "Finished."}
+            if isinstance(step, str):
+                return {"content": step}
+            if isinstance(step, dict):
+                return step
+            name, arguments = step
+            return {"tool_calls": [{"id": name, "type": "function", "function": {
+                "name": name, "arguments": json.dumps(arguments),
+            }}]}
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        app = FastAPI()
+        app.state.nvidia = None
+        app.include_router(create_router(
+            Path(folder.name), lambda: True, credentials, provider, lambda reply: reply["content"], mail, confirm_mail,
+        ))
+        return TestClient(app)
+
+    def await_state(self, client, state, previous=None):
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            task = client.get(BASE).json()["task"]
+            if task and task["state"] == state and (not previous or task["approval"]["id"] != previous):
+                return task
+            time.sleep(.025)
+        self.fail(f"Task did not reach {state}.")
+
+    def decision(self, client, task, allow, headers=LOCAL):
+        return client.post(f"{BASE}/{task['id']}/approval/{task['approval']['id']}",
+                           json={"allow": allow}, headers=headers)
+
+    def test_one_task_moves_across_apps_and_requires_separate_approvals(self):
+        draft = {"to": "review@example.org", "subject": "Review", "body": "Draft text"}
+        mail = AsyncMock(return_value={"preview": {"from": "me@example.org", **draft}, "confirmation_token": "private"})
+        confirm_mail = AsyncMock()
+        steps = iter([
+            ("list_windows", {}), ("inspect_window", {"window": 4}), ("focus_window", {"window": 7}),
+            ("draft_notepad", {"text": "Draft text"}),
+            ("request_send_email", draft), ("request_remove_file", {"path": "demo.txt"}),
+            ("request_windows_app_theme", {"mode": "dark"}),
+        ])
+        with (
+            patch.object(windows, "windows", return_value={4: (5, "Spreadsheet"), 7: (9, "Explorer")}),
+            patch.object(windows, "inspect", return_value=[]) as inspect,
+            patch.object(windows, "focus", return_value=True) as focus,
+            patch.object(windows, "open_draft", return_value="jarvis-draft.txt"),
+            patch.object(windows, "user_file", return_value=(Path("example.txt"), (1, 2, 3, 4))),
+            patch.object(windows, "recoverable_remove") as remove,
+            patch.object(windows, "app_theme") as theme,
+            self.start_client(steps, mail, confirm_mail) as client,
+        ):
+            self.assertEqual(client.post(BASE, json={"task": "Example"}).status_code, 403)
+            client.post(BASE, json={"task": "Review the spreadsheet and prepare my draft."}, headers=LOCAL).raise_for_status()
+            email = self.await_state(client, "approval")
+            inspect.assert_called_once_with(4, 5, None)
+            focus.assert_called_once_with(7)
+            self.assertEqual(email["approval"]["fields"]["Message"], "Draft text")
+            self.assertNotIn("private", json.dumps(email))
+            confirm_mail.assert_not_awaited()
+            self.assertEqual(self.decision(client, email, True, headers={}).status_code, 403)
+            self.decision(client, email, True).raise_for_status()
+            self.assertEqual(self.decision(client, email, True).status_code, 409)
+            removal = self.await_state(client, "approval", email["approval"]["id"])
+            confirm_mail.assert_awaited_once_with("private")
+            self.assertIn("Recovery folder", removal["approval"]["fields"])
+            remove.assert_not_called()
+            self.decision(client, removal, False).raise_for_status()
+            setting = self.await_state(client, "approval", removal["approval"]["id"])
+            theme.assert_not_called()
+            self.assertEqual(setting["approval"]["fields"], {"New mode": "dark"})
+            self.decision(client, setting, True).raise_for_status()
+            self.await_state(client, "done")
+            remove.assert_not_called()
+            theme.assert_called_once_with("dark")
+            self.assertNotIn("private", json.dumps(self.provider_history))
+
+    def test_stopping_revokes_a_pending_approval(self):
+        steps = iter([("request_windows_app_theme", {"mode": "dark"})])
+        with patch.object(windows, "app_theme", Mock()) as theme, self.start_client(steps) as client:
+            client.post(BASE, json={"task": "Change app theme."}, headers=LOCAL).raise_for_status()
+            pending = self.await_state(client, "approval")
+            client.post(f"{BASE}/{pending['id']}/stop", headers=LOCAL).raise_for_status()
+            self.await_state(client, "stopped")
+            self.assertEqual(self.decision(client, pending, True).status_code, 409)
+            theme.assert_not_called()
+
+    def test_approved_direct_launch_runs_without_a_model_key(self):
+        data = {"task": "Can you open Excel for me?", "launch_app": "excel"}
+        with patch.object(windows, "open_app") as launch, self.start_client(iter([]), key="") as client:
+            self.assertEqual(client.post(BASE, json=data).status_code, 403)
+            launch.assert_not_called()
+            client.post(BASE, json=data, headers=LOCAL).raise_for_status()
+            completed = self.await_state(client, "done")
+            self.assertIn("Microsoft Excel", completed["result"])
+            launch.assert_called_once_with("excel")
+            self.assertFalse(hasattr(self, "provider_history"))
+
+    def test_task_continues_after_opening_excel_and_creates_a_downloadable_chart(self):
+        from openpyxl import load_workbook
+
+        steps = iter([
+            {"tool_calls": [
+                {"id": "first", "type": "function", "function": {"name": "open_app", "arguments": '{"app":"excel"}'}},
+                {"id": "second", "type": "function", "function": {"name": "open_app", "arguments": '{"app":"notepad"}'}},
+            ]},
+            ("open_app", {"app": "excel"}),
+            "Excel is open. You can create the chart yourself.",
+            ("create_excel_chart", {
+                "title": "Share by group", "category_label": "Group", "value_label": "Share",
+                "rows": [{"label": "=1+1", "value": .25}, {"label": "Other", "value": .75}], "percent": True,
+                "source": "Example data",
+            }),
+            ("finish_task", {"outcome": "completed", "summary": "I created the chart."}),
+        ])
+        with patch.object(windows, "open_app") as launch, self.start_client(steps) as client:
+            client.post(BASE, json={"task": "Make a chart in Excel.", "deliverable": "excel_chart"},
+                        headers=LOCAL).raise_for_status()
+            task = self.await_state(client, "done")
+            self.assertEqual(task["outcome"], "completed")
+            self.assertEqual(launch.call_count, 2)
+            self.assertEqual(launch.call_args.args[1].name, task["workbook"] + ".xlsx")
+            response = client.get("/api/plugins/computer-use/workbooks/" + task["workbook"])
+            response.raise_for_status()
+            workbook = load_workbook(BytesIO(response.content))
+            sheet = workbook.active
+            self.assertEqual(sheet["A2"].data_type, "s")
+            self.assertEqual(sheet["B2"].number_format, "0.0%")
+            self.assertEqual(sheet["B3"].value, .75)
+            self.assertEqual(len(sheet._charts), 1)
+            workbook.close()
+
+    def test_opening_excel_is_not_a_completed_chart_task(self):
+        steps = iter([
+            ("open_app", {"app": "excel"}),
+            ("finish_task", {"outcome": "completed", "summary": "Excel is open."}),
+            ("finish_task", {"outcome": "partial", "summary": "Excel is open, but the data is missing."}),
+        ])
+        with patch.object(windows, "open_app"), self.start_client(steps) as client:
+            client.post(BASE, json={"task": "Make a chart in Excel.", "deliverable": "excel_chart"},
+                        headers=LOCAL).raise_for_status()
+            task = self.await_state(client, "done")
+            self.assertEqual(task["outcome"], "partial")
+            self.assertIn("did not create an Excel chart workbook", task["result"])
+
+    def test_only_inspected_controls_can_be_used_for_the_observed_action(self):
+        target = {"window": 4, "control": "42:5"}
+        steps = iter([
+            ("list_windows", {}), ("click_control", target), ("inspect_window", {"window": 4}),
+            ("type_in_draft", {**target, "text": "Test"}), ("click_control", target),
+        ])
+        with (
+            patch.object(windows, "windows", return_value={4: (5, "Calculator")}),
+            patch.object(windows, "inspect", return_value=[{"control": "42:5", "click": True, "type_text": False}]),
+            patch.object(windows, "interact", return_value={"complete": True}) as interact,
+            self.start_client(steps) as client,
+        ):
+            client.post(BASE, json={"task": "Click one Calculator button."}, headers=LOCAL).raise_for_status()
+            self.await_state(client, "done")
+            interact.assert_called_once_with(4, 5, None, "click", "42:5", None)

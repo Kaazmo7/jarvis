@@ -8,8 +8,8 @@ selected conversation to NVIDIA.
 
 Run **Jarvis Lite Setup** and open **Jarvis Lite** from the Start menu.
 The installer includes the app and its local service. Get a key from the
-[NVIDIA model catalog](https://build.nvidia.com/), then open **Settings**,
-paste it under **NVIDIA NIM**, and choose **Save key**.
+[NVIDIA model catalog](https://build.nvidia.com/), then select **Connect NVIDIA**
+in the chat composer, paste the key, and choose **Save key**.
 
 To build the 64-bit Windows installer from this repository, use Python 3.12
 and Node.js 22 or later. Run this from the repository root.
@@ -21,8 +21,8 @@ powershell -ExecutionPolicy Bypass -File .\desktop-lite\build-installer.ps1
 The installer is in `desktop-lite/dist/`. You can also open
 `desktop-lite/dist/win-unpacked/Jarvis Lite.exe` while it is beside the
 other files in that folder. The desktop build includes chat, history,
-settings, and the bundled plugins. Push-to-talk is available when running
-Lite from source with its optional speech dependencies.
+settings, and the bundled plugins, including local Whisper and Windows voice
+playback.
 
 ## Run Lite from source
 
@@ -41,22 +41,51 @@ On macOS and Linux, run `python3 -m venv .venv`, then use `.venv/bin/python`
 for the install and launch commands.
 
 Open [Jarvis Lite Settings](http://127.0.0.1:8001/#settings) in a browser.
-Under **NVIDIA NIM**, paste your key and select **Save key**. Lite uses the
+Under **Connections**, paste your NVIDIA key and select **Save key**. Lite uses the
 key for the next message and keeps it in your operating system’s credential
 store. To replace a saved key, enter a new one in the same field.
 
 ## Sidebar and plugins
 
-Use the sidebar button next to the chat title to collapse or reopen the
-sidebar. Desktop Lite remembers your choice.
+Use the button beside the Jarvis Lite wordmark to collapse or expand the
+sidebar. Desktop Lite remembers your choice. On small screens, open the
+sidebar from the top left. Choose **Search chats** to filter saved titles.
 
-Open **Plugins** to enable **Notes**, **Prompt Templates**, or **Google Workspace**.
+On a new chat, choose a prompt such as **Learn** or **Write** to start an
+editable draft. Select the model name in the composer to search NVIDIA chat
+models or enter another NVIDIA model ID. The choice applies to your next
+message, including in an existing chat, and is saved on this device.
+
+Open **Plugins** to enable **Notes**, **Prompt Templates**, **Voice**, **Computer Use**, or **Google Workspace**.
 Plugins start off. Notes and templates are stored on your device and kept
 when you disable the plugin.
 
+### Work with a folder
+
+Select **+ → Add folder** in the composer. Search by filename or path,
+select a file, and preview the text before choosing **Attach**. Select the
+folder name beside **+** to browse it again. For a single file, choose
+**+ → Add file**.
+The picker supports PDF, Word (.docx), Excel (.xlsx), and PowerPoint (.pptx)
+documents up to 10 MB. It also supports text, Markdown, CSV, JSON, and common
+source files up to 256 KB. Previews show up to 24,000 characters. Scanned PDFs
+need a text layer.
+
+The selected folder is available for the current app session.
+**+ → Remove folder** clears the folder and any attachment from it.
+Jarvis reads the selected file locally. Sending your message shares the previewed
+text and relative filename with NVIDIA for that turn. Jarvis keeps the attachment
+itself out of conversation history. Replies can quote the file.
+
+### Reuse prompts in chat
+
+Choose **+ → Prompt templates** to insert a saved prompt or save your current
+draft as a reusable template. The first save can enable Prompt Templates.
+
 ### Look up a note in chat
 
-Enable **Notes** and save a note. In the composer, type `@` and choose **Notes**.
+Enable **Notes** and save a note. In the composer, press **+** or type `@`,
+then choose **@Notes**.
 Search by title, select a match, and read the preview. Attach the note if you
 want to include it, then send your question. You can remove the attachment
 before sending. The lookup and preview happen on your device. Sending the
@@ -135,18 +164,56 @@ from source to see the plugin in the catalog. The existing editor and storage
 work for entries plugins. Launcher builds include each bundled manifest, so
 rebuild the Windows installer to distribute the new plugin.
 
-## Enable push-to-talk
+## Talk to Jarvis
 
-Install `faster-whisper>=1.1` in the environment that runs Lite and set
-`JARVIS_LITE_VOICE=true` in `.env`. Restart Lite, press the microphone button
-to record, and press it again to stop. The transcript goes into the composer,
-where you can edit it before sending. Audio is processed on your device. The
-first transcription may download the Whisper base model.
+Enable **Voice** in **Plugins**. In chat, press the microphone to record and
+press it again to stop. Local Whisper puts the transcript in your draft so
+you can edit it before sending. Only the text you send goes to NVIDIA.
+
+On Windows, turn on **Read replies aloud** in the Voice plugin to hear replies
+to dictated messages. Use the stop button beside the microphone to end playback.
+The Windows installer bundles the Whisper base model. When running from source,
+install `lite/requirements-voice.txt` separately. The first recording from source may
+download the model.
+
+## Start a Windows computer task
+
+Enable **Computer Use** in **Plugins**, then return to your chat and select
+**+ → Use computer**. Describe your task, submit it for review, and select
+**Approve and start**. The composer shows progress and offers **Stop task**.
+With a model that supports tools, you can also describe what you want in normal
+chat. Jarvis can suggest Computer Use and will wait for your approval.
+Choose **+ → Add file** or **Add folder** to include a file preview in the task.
+The result appears in the conversation.
+
+For a simple launch, type “Can you open Excel for me?” directly in chat and
+approve the request. The same shortcut works for File Explorer, Notepad, and
+Calculator. Simple launches run locally and work without a model connection.
+
+Jarvis can inspect visible text across open Windows apps and switch between
+their windows. It can also launch File Explorer, Notepad, or Calculator,
+click supported File Explorer navigation and Calculator buttons, and type into
+Notepad drafts it starts. Jarvis checks each result before taking the next step
+and reports partial or blocked work in the conversation. It can create an
+editable workbook with a bar, line, or pie chart and open it in Excel. When the
+task produces a workbook, the composer offers a download. Interactive controls
+depend on the app and Windows version.
+
+Jarvis pauses to show the exact Gmail message, file, or Windows app color
+mode before taking the action. Sending requires a connected Google Workspace
+account. Approved file removals move a regular file from your user folder to
+the displayed Jarvis recovery folder. You can decline any action and stop
+the task. If an approved action has already started, stopping prevents
+additional steps.
+
+Visible window titles and supported text may be sent to NVIDIA during
+the task. Use a model that supports function tools.
 
 ## Chat preferences
 
-Open **Settings** in the sidebar to choose a theme or change how Enter and
-the microphone behave in the composer. These preferences are saved in your
+Open **Workspace settings** at the bottom of the sidebar, then **Preferences**,
+to choose a theme or change how Enter and the microphone behave in the
+composer. These preferences are saved in your
 browser. The NVIDIA section shows the model and where the current key is
 configured. A key saved in Settings takes priority over `NVIDIA_API_KEY`
 supplied as an environment variable or in the project’s `.env`.
@@ -156,10 +223,10 @@ supplied as an environment variable or in the project’s `.env`.
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `NVIDIA_API_KEY` | Empty | Fallback when Settings has no saved key |
-| `JARVIS_LITE_MODEL` | `google/gemma-4-31b-it` | One model served through NVIDIA NIM |
+| `JARVIS_LITE_MODEL` | `google/gemma-4-31b-it` | Model used when **Use app default** is selected |
 | `JARVIS_LITE_HOME` | `~/.jarvis-lite` | Location of `history.sqlite3` |
 | `JARVIS_LITE_PORT` | `8001` | HTTP port on the loopback interface |
-| `JARVIS_LITE_VOICE` | `false` | Enable the optional local transcription route |
+| `JARVIS_LITE_VOICE` | `false` | Initial Voice plugin state when no preference has been saved |
 
 Lite is intended for use under your own OS account. Close the desktop window
 to stop its service. When running Lite from source, keep the server on its

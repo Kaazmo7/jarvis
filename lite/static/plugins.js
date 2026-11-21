@@ -14,13 +14,32 @@ function button(text, action, primary = false) {
   return control;
 }
 
+function pluginIcon(id) {
+  const paths = {
+    notes: "M5 3.5h10l4 4v13H5z M15 3.5V8h4 M8 12h8 M8 16h6",
+    templates: "M5 4h14v16H5z M5 9h14 M9 13h6 M9 16h4",
+    voice: "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5.5 11a6.5 6.5 0 0 0 13 0 M12 18v3 M8.5 21h7",
+    "computer-use": "M3 4h18v13H3z M12 17v3 M8 20h8",
+    "google-workspace": "M3.5 4h7v7h-7z M13.5 4h7v7h-7z M3.5 14h7v7h-7z M13.5 14h7v7h-7z",
+  };
+  const ns = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(ns, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("class", "plugin-icon");
+  icon.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[id] ?? "M4 7h16v13H4z M8 7V4h8v3");
+  icon.append(path);
+  return icon;
+}
+
 const jsonOptions = (method, body) => ({
   method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
 
-export function installPlugins({ request, insertIntoChat, previewNote }) {
+export function installPlugins({ request, insertIntoChat, previewNote, onVoiceChanged, onComputerChanged }) {
   const get = (id) => document.getElementById(id);
   const catalog = get("plugin-catalog");
   const workspace = get("plugin-workspace");
@@ -34,7 +53,15 @@ export function installPlugins({ request, insertIntoChat, previewNote }) {
   const insert = get("plugin-insert");
   const remove = get("plugin-delete");
   const list = get("plugin-entry-list");
-  const connectors = new Map([["google-workspace", installGoogleWorkspace({ request })]]);
+  const voiceWorkspace = get("voice-workspace");
+  const connectors = new Map([
+    ["google-workspace", installGoogleWorkspace({ request })],
+    ["voice", {
+      heading: get("voice-heading"),
+      show: () => { voiceWorkspace.hidden = false; },
+      hide: () => { voiceWorkspace.hidden = true; },
+    }],
+  ]);
   let plugins = [];
   let active = null;
   let entries = [];
@@ -106,11 +133,8 @@ export function installPlugins({ request, insertIntoChat, previewNote }) {
     if (!loaded) return;
     catalog.replaceChildren(...plugins.map((plugin) => {
       const card = element("article", "", "plugin-card");
-      const heading = element("div", "", "plugin-card-heading");
-      const name = element("h2", plugin.name);
-      const state = element("span", plugin.enabled ? "Enabled" : "Off", "plugin-state");
-      state.dataset.enabled = String(plugin.enabled);
-      heading.append(name, state);
+      const details = element("div", "", "plugin-details");
+      details.append(element("h2", plugin.name), element("p", plugin.description));
       const actions = element("div", "", "plugin-card-actions");
       const control = plugin.kind === "entries" ? title : connectors.get(plugin.id)?.heading;
       if (plugin.enabled && control) {
@@ -120,26 +144,33 @@ export function installPlugins({ request, insertIntoChat, previewNote }) {
           } else if (canLeaveDraft()) {
             void perform(() => openPlugin(plugin), control);
           }
-        }, true);
+        });
+        open.dataset.catalogAction = plugin.id + "-open";
         open.setAttribute("aria-label", "Open " + plugin.name);
         open.disabled = busy;
         actions.append(open);
       }
       const toggleLabel = plugin.enabled ? "Disable" : "Enable";
-      const toggle = button(toggleLabel, () => {
+      const toggle = button("", () => {
         if ((!plugin.enabled || active?.id === plugin.id) && !canLeaveDraft()) return;
         void perform(() => setEnabled(plugin), plugin.enabled ? null : control);
-      }, !plugin.enabled);
-      toggle.setAttribute("aria-label", toggleLabel + " " + plugin.name);
+      });
+      toggle.className = "switch plugin-switch";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", String(plugin.enabled));
+      toggle.title = toggleLabel + " " + plugin.name;
+      toggle.setAttribute("aria-label", "Enable " + plugin.name);
+      toggle.dataset.catalogAction = plugin.id + "-toggle";
       toggle.disabled = busy;
       actions.append(toggle);
-      card.append(heading, element("p", plugin.description), actions);
+      card.append(pluginIcon(plugin.id), details, actions);
       return card;
     }));
   }
 
   async function perform(action, focus = null) {
     if (busy) return;
+    const actionId = document.activeElement?.dataset.catalogAction;
     busy = true;
     notice("");
     renderCatalog();
@@ -154,7 +185,11 @@ export function installPlugins({ request, insertIntoChat, previewNote }) {
       busy = false;
       renderCatalog();
       renderWorkspace();
-      if (succeeded && focus && !get("plugins-pane").hidden) focus.focus();
+      if (!get("plugins-pane").hidden) {
+        const previous = actionId && catalog.querySelector(`[data-catalog-action="${CSS.escape(actionId)}"]`);
+        const target = succeeded && focus ? focus : previous;
+        target?.focus();
+      }
     }
   }
 
@@ -180,6 +215,8 @@ export function installPlugins({ request, insertIntoChat, previewNote }) {
       jsonOptions("PUT", { enabled: !plugin.enabled }),
     );
     plugins = plugins.map((item) => item.id === changed.id ? changed : item);
+    if (changed.id === "computer-use") await onComputerChanged();
+    if (changed.id === "voice") await onVoiceChanged(changed.enabled);
     if (changed.enabled) {
       await openPlugin(changed);
     } else if (active?.id === changed.id) {

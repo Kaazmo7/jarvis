@@ -1,0 +1,5 @@
+faster-whisper==1.2.1
+# Faster Whisper's decoder passes metadata_errors, removed in PyAV 19.
+av==17.1.0
+ctranslate2==4.8.0
+onnxruntime==1.27.0

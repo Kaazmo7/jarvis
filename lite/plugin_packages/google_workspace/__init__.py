@@ -536,4 +536,6 @@ def create_router(home: Path, is_enabled: Callable[[], bool], *, config: ClientC
     router.context_sources = {source: approved for source in MENTION_SOURCES}
     router.chat_tools = chat_tools
     previews = install_actions(router, connector)
+    router.computer_mail = previews["mail"]
+    router.computer_confirm = previews["confirm"]
     return router

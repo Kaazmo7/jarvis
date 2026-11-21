@@ -1,13 +1,14 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-20 (Lite 0.4.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-20 (Lite 0.9.3). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
 A barebones, standalone Windows desktop app that lives in this repo but shares
 no code with Full Jarvis. Chat goes to NVIDIA NIM (`google/gemma-4-31b-it`
-by default, `JARVIS_LITE_MODEL` to override); everything else is opt-in
-plugins.
+by default). The composer saves a device-wide model choice in the history
+database. **Use app default** restores the model set by `JARVIS_LITE_MODEL`
+or the built-in default. Everything else is opt-in plugins.
 
 | | Full Jarvis | Jarvis Lite |
 |---|---|---|
@@ -56,6 +57,11 @@ Invariants (tested): attachments and tool results reach only that turn's
 NVIDIA request and are not stored in history; the model never sees a
 confirmation token; no tool writes to Google without user confirmation.
 
+The composer has built-in file and folder pickers. The renderer keeps selected
+file handles for the session and reads only files opened for preview. The
+backend receives the approved text snapshot on send through `file_context`.
+Folder selection grants no backend filesystem access.
+
 ## Google setup (done for the owner)
 
 - Cloud project `jarvis-lite-515301` on dudleym707@gmail.com, External/Testing,
@@ -81,7 +87,12 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.4.0)
+## Status (0.9.3)
+
+Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
+The welcome screen, composer, sidebar, conversation view, plugins and settings use
+the same light and dark palettes. Fonts and the Markdown renderer are bundled in
+`lite/static/` so the interface can load offline. Search chats filters local titles.
 
 Working and verified live: install/launch, collapsible sidebar, plugins tab,
 Notes/Templates, Google connect, `@Notes`/`@Gmail`/`@Calendar` attach,
@@ -90,8 +101,6 @@ automatic Gmail/Calendar lookups, chat-drafted email → Review dialog
 
 Known gaps / next candidates:
 - Add `lite/tests` to CI.
-- Replies render raw markdown (`**bold**`).
 - Calendar = primary calendar only; chat can create but not edit events.
-- Push-to-talk only when running from source.
 - Installer unsigned; Google app in Testing mode.
 - MCP connectors: deferred by the user.

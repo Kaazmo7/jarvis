@@ -1,0 +1,6 @@
+{
+  "id": "computer-use",
+  "name": "Computer Use",
+  "description": "Work across Windows apps for an approved task and review consequential actions before they happen.",
+  "kind": "connector"
+}

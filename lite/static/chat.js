@@ -1,6 +1,12 @@
+import { renderMarkdown } from "./markdown.js";
 import { installMentions } from "./mentions.js";
+import { installFiles } from "./files.js";
+import { installQuickTemplates } from "./quick-templates.js";
+import { installModelPicker } from "./model-picker.js";
 import { installPlugins } from "./plugins.js";
 import { installPushToTalk } from "./push-to-talk.js";
+import { installVoicePlayback } from "./voice-playback.js";
+import { appLaunchRequest, installComputerUse } from "./computer-use.js";
 import { installSidebar } from "./sidebar.js";
 
 const byId = (id) => document.getElementById(id);
@@ -9,7 +15,6 @@ const menu = byId("menu-button");
 const scrim = byId("scrim");
 const newChat = byId("new-chat");
 const recent = byId("history-list");
-const historyEmpty = byId("history-empty");
 const chatTitle = byId("chat-title");
 const welcome = byId("welcome");
 const transcript = byId("transcript");
@@ -23,8 +28,10 @@ const chatPane = byId("chat-pane");
 const views = {
   chat: { pane: byId("chat-pane"), tab: byId("chat-tab") },
   plugins: { pane: byId("plugins-pane"), tab: byId("plugins-tab"), title: "Plugins", heading: byId("plugins-heading") },
-  settings: { pane: byId("settings-pane"), tab: byId("settings-tab"), title: "Settings", heading: byId("settings-heading") },
 };
+const settingsDialog = byId("settings-pane");
+const settingsSections = settingsDialog.querySelectorAll(".settings-nav button");
+let settingsOpener = null;
 const keyForm = byId("nvidia-key-form");
 const keyInput = byId("nvidia-key");
 const saveKey = byId("save-nvidia-key");
@@ -32,6 +39,7 @@ const keyFeedback = byId("key-feedback");
 const theme = byId("theme");
 const enterPreference = byId("enter-to-send");
 const voicePreference = byId("voice-preference");
+const speakPreference = byId("speak-replies");
 const starterButtons = Array.from(document.querySelectorAll("[data-prompt]"));
 const darkMode = matchMedia("(prefers-color-scheme: dark)");
 const coarsePointer = matchMedia("(pointer: coarse)");
@@ -41,6 +49,8 @@ const selectionKey = "jarvis-lite-conversation";
 const preferencesKey = "jarvis-lite-preferences";
 let preferences = loadPreferences();
 let voiceAvailable = null;
+let voicePlaybackAvailable = false;
+let dictatedDraft = false;
 let currentView = "chat";
 let keySaving = false;
 let keyStateVersion = 0;
@@ -60,9 +70,10 @@ function loadPreferences() {
       theme: ["system", "light", "dark"].includes(saved?.theme) ? saved.theme : "system",
       enterToSend: saved?.enterToSend !== false,
       microphone: saved?.microphone !== false,
+      speakReplies: saved?.speakReplies === true,
     };
   } catch {
-    return { theme: "system", enterToSend: true, microphone: true };
+    return { theme: "system", enterToSend: true, microphone: true, speakReplies: false };
   }
 }
 
@@ -70,11 +81,13 @@ function applyPreferences() {
   document.documentElement.dataset.theme = preferences.theme === "system"
     ? (darkMode.matches ? "dark" : "light")
     : preferences.theme;
-  theme.value = preferences.theme;
+  theme.querySelector(`input[value="${preferences.theme}"]`).checked = true;
   enterPreference.checked = preferences.enterToSend;
   voicePreference.checked = voiceAvailable === true && preferences.microphone;
   voicePreference.disabled = voiceAvailable !== true;
   microphone.hidden = voiceAvailable !== true || !preferences.microphone;
+  speakPreference.disabled = !voicePlaybackAvailable;
+  speakPreference.checked = voicePlaybackAvailable && preferences.speakReplies;
   byId("enter-hint").textContent = preferences.enterToSend
     ? "Enter to send · Shift + Enter for a new line"
     : "Use the send button to submit";
@@ -90,9 +103,10 @@ function savePreferences(changes) {
   applyPreferences();
 }
 
-theme.addEventListener("change", () => savePreferences({ theme: theme.value }));
+theme.addEventListener("change", (event) => savePreferences({ theme: event.target.value }));
 enterPreference.addEventListener("change", () => savePreferences({ enterToSend: enterPreference.checked }));
 voicePreference.addEventListener("change", () => savePreferences({ microphone: voicePreference.checked }));
+speakPreference.addEventListener("change", () => savePreferences({ speakReplies: speakPreference.checked }));
 darkMode.addEventListener("change", applyPreferences);
 applyPreferences();
 
@@ -131,14 +145,50 @@ async function request(path, options) {
 }
 
 const sidebarController = installSidebar({ sidebar, button: menu, scrim, workspace: byId("main"), mobile });
+const files = installFiles({
+  onChange: (added) => mentions.folderChanged(added),
+  onFile: (entry) => void files.read(entry).then(mentions.previewFile, (error) => inform(error.message)),
+});
 const mentions = installMentions({
   input,
   request,
+  files,
   loadPlugins: () => pluginsController.available(),
   onChange: updateControls,
   isLocked: () => locked() || loadingHistory,
 });
-const pluginsController = installPlugins({ request, insertIntoChat, previewNote });
+let shownComputerTask = "";
+const computer = installComputerUse({
+  request, input,
+  onChange: () => {
+    const task = computer.pendingText();
+    if (task !== shownComputerTask) {
+      shownComputerTask = task;
+      renderMessages();
+    }
+    updateControls();
+  },
+  onStarted: () => {
+    input.value = "";
+    dictatedDraft = false;
+    mentions.clear();
+    inform("");
+  },
+  onComplete: (id) => {
+    rememberSelection(id);
+    loadingHistory = true;
+    updateControls();
+    void loadHistory().finally(() => {
+      loadingHistory = false;
+      updateControls();
+    });
+  },
+});
+const pluginsController = installPlugins({
+  request, insertIntoChat, previewNote, onVoiceChanged: refreshVoice, onComputerChanged: computer.refresh,
+});
+installQuickTemplates({ request, input, insertIntoChat, inform });
+const modelPicker = installModelPicker({ request });
 
 function renderHeading() {
   chatTitle.textContent = views[currentView].title
@@ -148,12 +198,14 @@ function renderHeading() {
 
 function showView(view, focus = false) {
   if (view !== "chat" && voiceState !== "idle") cancelVoice();
+  if (view !== "chat") voicePlayback.stop();
   if (view !== "chat") mentions.dismiss();
-  if (view !== "settings" && currentView === "settings") {
-    keyInput.value = "";
-    showKeyFeedback("");
-    updateKeyControls();
+  sidebarController.closeDrawer();
+  if (view === "settings") {
+    if (!settingsDialog.open) settingsDialog.showModal();
+    return;
   }
+  if (settingsDialog.open) settingsDialog.close();
   currentView = view;
   for (const [name, panel] of Object.entries(views)) {
     const selected = name === view;
@@ -162,7 +214,6 @@ function showView(view, focus = false) {
     else panel.tab.removeAttribute("aria-current");
   }
   renderHeading();
-  sidebarController.closeDrawer();
   if (view === "plugins") void pluginsController.show();
   if (focus && views[view].heading) views[view].heading.focus();
   if (focus && view === "chat" && !mobile.matches) input.focus();
@@ -174,14 +225,14 @@ function openChat() {
 }
 
 function previewNote(plugin, entry) {
-  if (locked() || loadingHistory) return "Wait for the current chat to finish before attaching a note.";
+  if (locked() || loadingHistory || computer.reviewing()) return "Finish the current task review or chat before attaching a note.";
   openChat();
   mentions.preview(plugin, entry);
   return null;
 }
 
 function insertIntoChat(text) {
-  if (locked() || loadingHistory) return "Wait for the current chat to finish before inserting.";
+  if (locked() || loadingHistory || computer.reviewing()) return "Finish the current task review or chat before inserting.";
   const draft = input.value.trimEnd();
   const joined = draft ? draft + "\n\n" + text : text;
   if (joined.length > input.maxLength) return "The draft is too long. Shorten it before inserting.";
@@ -194,17 +245,22 @@ function insertIntoChat(text) {
 }
 
 function locked() {
-  return Boolean(pendingMessage) || voiceState !== "idle";
+  return Boolean(pendingMessage) || voiceState !== "idle" || computer.active();
 }
 
 function updateControls() {
   const busy = locked();
   newChat.disabled = busy;
+  byId("attach-context").disabled = busy || loadingHistory || computer.reviewing();
+  byId("browse-folder").disabled = busy || loadingHistory || computer.reviewing();
   for (const button of recent.querySelectorAll("button")) button.disabled = busy;
-  send.disabled = busy || loadingHistory || mentions.pending() || !input.value.trim();
+  send.disabled = busy || loadingHistory || mentions.pending() || computer.reviewing() || !input.value.trim();
+  const sendLabel = computer.selected() || (!mentions.context() && appLaunchRequest(input.value)) ? "Review computer task" : "Send";
+  send.setAttribute("aria-label", sendLabel);
+  send.title = sendLabel;
   for (const button of starterButtons) button.disabled = busy || loadingHistory || Boolean(input.value.trim());
-  input.readOnly = Boolean(pendingMessage) || loadingHistory;
-  microphone.disabled = Boolean(pendingMessage) || loadingHistory || voiceState === "transcribing";
+  input.readOnly = Boolean(pendingMessage) || loadingHistory || computer.active() || computer.reviewing();
+  microphone.disabled = Boolean(pendingMessage) || loadingHistory || computer.active() || computer.reviewing() || voiceState === "transcribing";
   let progress = "";
   if (pendingMessage) progress = "Waiting for NVIDIA…";
   else if (loadingHistory) progress = "Loading conversation…";
@@ -217,7 +273,6 @@ function updateControls() {
 
 function renderHistory() {
   renderHeading();
-  historyEmpty.hidden = conversations.length > 0;
   const rows = conversations.map((item) => {
     const row = document.createElement("li");
     const button = document.createElement("button");
@@ -234,31 +289,40 @@ function renderHistory() {
     return row;
   });
   recent.replaceChildren(...rows);
+  sidebarController.filterHistory();
 }
 
 function copyAction(content) {
   const actions = document.createElement("div");
   actions.className = "message-actions";
   const button = document.createElement("button");
-  button.className = "copy-button";
+  button.className = "copy-button icon-button";
   button.type = "button";
   button.setAttribute("aria-label", "Copy reply");
-  const icon = document.createElement("span");
-  icon.className = "copy-icon";
+  button.title = "Copy reply";
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.classList.add("icon");
   icon.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "/assets/icons.svg#copy");
+  icon.append(use);
   const label = document.createElement("span");
-  label.textContent = "Copy";
+  label.setAttribute("role", "status");
   button.append(icon, label);
   button.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(content);
       label.textContent = "Copied";
-      setTimeout(() => { label.textContent = "Copy"; }, 1500);
+      setTimeout(() => { label.textContent = ""; }, 1500);
     } catch {
       inform("Could not copy the reply. You can still select the text.");
     }
   });
-  actions.append(button);
+  const mark = document.createElement("img");
+  mark.src = "/assets/spark.svg";
+  mark.alt = "";
+  mark.className = "response-mark";
+  actions.append(mark, button);
   return actions;
 }
 
@@ -269,18 +333,18 @@ function messageElement({ role, content }) {
   const body = document.createElement("div");
   body.className = "message-body";
   const name = document.createElement("span");
-  name.className = "message-author";
+  name.className = "visually-hidden";
   name.textContent = role === "user" ? "You" : "Jarvis";
-  const text = document.createElement("p");
-  text.className = "message-text";
-  text.textContent = content;
+  const text = document.createElement(role === "assistant" ? "div" : "p");
+  if (role === "assistant") {
+    text.className = "markdown";
+    text.innerHTML = renderMarkdown(content);
+  } else {
+    text.className = "message-text";
+    text.textContent = content;
+  }
   body.append(name, text);
   if (role === "assistant") {
-    const avatar = document.createElement("span");
-    avatar.className = "brand-mark message-avatar";
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.append(document.createElement("span"));
-    item.append(avatar);
     body.append(copyAction(content));
   }
   item.append(body);
@@ -290,9 +354,11 @@ function messageElement({ role, content }) {
 function renderMessages(forceEnd = false) {
   const scroll = transcript.parentElement;
   const nearEnd = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 90;
-  const shown = pendingMessage ? [...messages, { role: "user", content: pendingMessage }] : messages;
+  const pending = pendingMessage || shownComputerTask;
+  const shown = pending ? [...messages, { role: "user", content: pending }] : messages;
   transcript.replaceChildren(...shown.map(messageElement));
   chatPane.dataset.empty = String(!shown.length);
+  input.placeholder = shown.length ? "Reply to Jarvis…" : "How can I help you today?";
   welcome.hidden = shown.length > 0;
   transcript.hidden = shown.length === 0;
   if (shown.length && (nearEnd || forceEnd)) {
@@ -302,6 +368,8 @@ function renderMessages(forceEnd = false) {
 
 async function selectConversation(id, focus = true) {
   if (locked()) return;
+  if (focus) computer.resetReview();
+  voicePlayback.stop();
   const currentRequest = ++navigation;
   loadingHistory = true;
   inform("");
@@ -332,6 +400,9 @@ async function selectConversation(id, focus = true) {
 
 newChat.addEventListener("click", () => {
   if (locked()) return;
+  computer.resetReview();
+  voicePlayback.stop();
+  dictatedDraft = false;
   navigation += 1;
   loadingHistory = false;
   conversationId = null;
@@ -361,6 +432,7 @@ for (const button of starterButtons) {
 }
 
 input.addEventListener("input", () => {
+  if (!input.value.trim()) dictatedDraft = false;
   void mentions.showPicker();
   updateControls();
 });
@@ -375,8 +447,21 @@ input.addEventListener("keydown", (event) => {
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const content = input.value.trim();
-  if (locked() || loadingHistory || mentions.pending() || !content) return;
+  if (locked() || loadingHistory || mentions.pending() || computer.reviewing() || !content) return;
   const attached = mentions.context();
+  const launch = !attached && appLaunchRequest(content);
+  if (launch) {
+    if (!computer.available()) return inform("Enable Computer Use in Plugins on Windows, then try again.");
+    computer.prepare({ task: content, conversation_id: conversationId, launch_app: launch[0] }, launch[1]);
+    return;
+  }
+  if (computer.selected()) {
+    if (content.length > 2500) return inform("Keep computer tasks to 2,500 characters.");
+    if (attached?.context) return inform("Choose a file attachment or remove the plugin attachment before starting.");
+    computer.prepare({ task: content, conversation_id: conversationId, ...(attached ?? {}) });
+    return;
+  }
+  voicePlayback.stop();
   navigation += 1;
   pendingMessage = content;
   input.value = "";
@@ -390,13 +475,26 @@ composer.addEventListener("submit", async (event) => {
       body: JSON.stringify({
         conversation_id: conversationId,
         message: content,
-        ...(attached ? { context: attached } : {}),
+        ...attached,
       }),
     });
+    if (result.computer_proposal) {
+      input.value = content;
+      computer.prepare({ task: content, conversation_id: conversationId,
+        deliverable: result.computer_proposal.deliverable, ...(attached ?? {}) },
+        null, result.computer_proposal.purpose);
+      return;
+    }
     conversationId = result.conversation.id;
     rememberSelection(conversationId);
     conversations = [result.conversation, ...conversations.filter((item) => item.id !== conversationId)];
     messages = result.messages;
+    const reply = messages.at(-1);
+    if (dictatedDraft && voicePlaybackAvailable && preferences.speakReplies && currentView === "chat" &&
+        !settingsDialog.open && reply?.role === "assistant") {
+      void voicePlayback.speak(reply.content);
+    }
+    dictatedDraft = false;
     mentions.clear();
     renderHistory();
     if (result.activity?.length) inform(`Jarvis checked ${result.activity.join(" and ")} for this reply.`);
@@ -415,14 +513,20 @@ composer.addEventListener("submit", async (event) => {
     pendingMessage = "";
     renderMessages();
     updateControls();
-    input.focus();
+    if (!computer.reviewing()) input.focus();
   }
 });
 
+const voicePlayback = installVoicePlayback(byId("stop-speaking"), inform);
 const cancelVoice = installPushToTalk(microphone, {
-  onState: (state) => { voiceState = state; updateControls(); },
+  onState: (state) => {
+    if (state === "opening") voicePlayback.stop();
+    voiceState = state;
+    updateControls();
+  },
   onError: inform,
   onText: (text) => {
+    dictatedDraft = true;
     const space = input.value && !/\s$/.test(input.value) ? " " : "";
     input.value = (input.value + space + text).slice(0, input.maxLength);
     updateControls();
@@ -435,8 +539,50 @@ function hashView() {
   return ["chat", "plugins", "settings"].includes(route) ? route : "chat";
 }
 
-window.addEventListener("hashchange", () => {
-  if (location.hash !== "#main") showView(hashView(), true);
+function selectSettingsSection(id) {
+  for (const control of settingsSections) {
+    const panel = byId(control.getAttribute("aria-controls"));
+    panel.hidden = panel.id !== id;
+    if (panel.hidden) control.removeAttribute("aria-current");
+    else control.setAttribute("aria-current", "page");
+  }
+}
+
+for (const control of settingsSections) {
+  control.addEventListener("click", () => selectSettingsSection(control.getAttribute("aria-controls")));
+}
+for (const link of document.querySelectorAll('a[href="#settings"]')) {
+  link.setAttribute("aria-haspopup", "dialog");
+  link.addEventListener("click", (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    settingsOpener = link;
+    const section = link.dataset.settingsSection === "connections" ? "connections-section" : "preferences-section";
+    selectSettingsSection(section);
+    if (location.hash !== "#settings") history.pushState({ jarvisSettingsFrom: currentView }, "", "#settings");
+    showView("settings");
+  });
+}
+byId("settings-close").addEventListener("click", () => settingsDialog.close());
+settingsDialog.addEventListener("click", (event) => {
+  if (event.target === settingsDialog) settingsDialog.close();
+});
+settingsDialog.addEventListener("close", () => {
+  if (settingsDialog.open) return;
+  keyInput.value = "";
+  showKeyFeedback("");
+  updateKeyControls();
+  if (location.hash === "#settings") {
+    if (history.state?.jarvisSettingsFrom) history.back();
+    else history.replaceState(history.state, "", "#" + currentView);
+  }
+  const opener = settingsOpener ?? views[currentView].tab;
+  (opener.closest("[inert], [hidden]") || !opener.getClientRects().length ? menu : opener).focus();
+  settingsOpener = null;
+});
+
+window.addEventListener("hashchange", (event) => {
+  if (location.hash !== "#main") showView(hashView(), !event.oldURL.endsWith("#settings"));
 });
 for (const [name, { tab }] of Object.entries(views)) {
   tab.addEventListener("click", () => {
@@ -447,8 +593,9 @@ showView(hashView());
 
 function renderKeyStatus({ configured, key_source: source }) {
   const state = configured ? "configured" : "missing";
-  byId("provider-dot").dataset.state = state;
-  byId("provider-status").textContent = configured ? "Key configured" : "Setup required";
+  byId("provider-status").textContent = configured ? "Key configured" : "Connect NVIDIA";
+  byId("provider-control").hidden = configured;
+  byId("model-picker-button").hidden = !configured;
   byId("key-state").dataset.state = state;
   byId("key-state").textContent = configured ? "Configured" : "Required";
   byId("nvidia-key-help").hidden = configured;
@@ -495,27 +642,48 @@ keyForm.addEventListener("submit", async (event) => {
     keyStateVersion += 1;
     renderKeyStatus(result);
     keyInput.value = "";
-    if (currentView === "settings") showKeyFeedback("Key saved. Lite will use it for your next message.");
+    if (settingsDialog.open) showKeyFeedback("Key saved. Lite will use it for your next message.");
   } catch (error) {
-    if (currentView === "settings") showKeyFeedback(error.message, true);
+    if (settingsDialog.open) showKeyFeedback(error.message, true);
   } finally {
     keySaving = false;
     updateKeyControls();
   }
 });
 
+function renderVoiceStatus(status, enabled = status.voice) {
+  voiceAvailable = status.voice;
+  voicePlaybackAvailable = Boolean(status.voice_playback);
+  byId("voice-description").textContent = voiceAvailable
+    ? "Show the microphone in the composer." : "Enable Voice in Plugins to use the microphone.";
+  byId("voice-plugin-status").textContent = voiceAvailable
+    ? "Use the microphone in chat. Whisper transcribes locally and puts the text in your draft."
+    : enabled ? "Faster Whisper is unavailable. Install the Lite voice requirements when running from source."
+      : "Voice is off.";
+  applyPreferences();
+}
+
+async function refreshVoice(enabled) {
+  if (!enabled) {
+    cancelVoice();
+    voicePlayback.stop();
+    renderVoiceStatus({ voice: false });
+    return;
+  }
+  try {
+    renderVoiceStatus(await request("/api/status"), true);
+  } catch (error) {
+    byId("voice-plugin-status").textContent = error.message;
+  }
+}
+
 async function loadStatus() {
   const version = keyStateVersion;
   try {
     const status = await request("/api/status");
     if (version === keyStateVersion) renderKeyStatus(status);
-    byId("model-value").textContent = status.model;
-    let voiceDescription = "Enable JARVIS_LITE_VOICE and install Faster Whisper to use the microphone.";
-    if (status.desktop) voiceDescription = "Push-to-talk is unavailable in this desktop build.";
-    if (status.voice) voiceDescription = "Show the microphone in the composer.";
-    byId("voice-description").textContent = voiceDescription;
-    voiceAvailable = status.voice;
-    applyPreferences();
+    modelPicker.setModel(status.model);
+    renderVoiceStatus(status);
   } catch (error) {
     if (version === keyStateVersion) {
       byId("provider-status").textContent = "Unavailable";

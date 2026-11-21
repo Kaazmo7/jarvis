@@ -9,6 +9,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from lite.history import ConversationChanged, History
+from lite import research
 from lite.server import create_app
 from lite.settings import DEFAULT_MODEL, Settings
 
@@ -57,11 +58,177 @@ class LiteTests(unittest.TestCase):
             app = create_app(config, transport=httpx.MockTransport(transport or self.provider))
         return TestClient(app, base_url="http://localhost:8001", client=("127.0.0.1", 40000))
 
+    def test_model_can_offer_computer_use_without_starting_a_task(self):
+        purpose = "Bring the spreadsheet app to the foreground"
+        def provider(request):
+            body = json.loads(request.content)
+            names = [tool["function"]["name"] for tool in body.get("tools", [])]
+            if "request_computer_use" not in names:
+                return self.provider(request)
+            self.assertEqual(names, ["request_computer_use", "search_web", "open_web_source"])
+            return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{
+                "id": "computer", "type": "function", "function": {
+                    "name": "request_computer_use", "arguments": json.dumps({"purpose": purpose}),
+                },
+            }]}}]})
+
+        prompt = {"message": "Bring up the spreadsheet app I use."}
+        with patch("lite.server.sys") as platform, self.client(transport=provider, api_key=self.expected_key) as client:
+            platform.platform = "win32"
+            self.assertNotIn("computer_proposal", client.post("/api/chat", json=prompt).json())
+            client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
+            before = client.get("/api/conversations").json()
+            response = client.post("/api/chat", json=prompt)
+            self.assertEqual(response.json(), {"computer_proposal": {"purpose": purpose}})
+            self.assertEqual(client.get("/api/conversations").json(), before)
+            self.assertIsNone(client.get("/api/plugins/computer-use/task").json()["task"])
+
+    def test_file_deliverable_offers_computer_use_before_research(self):
+        brief = "Create a Markdown comparison brief using https://docs.python.org/3.12/whatsnew/3.12.html"
+        chart = "Make me a chart in Excel of world population by religion"
+        with (
+            patch.object(research, "search") as search, patch.object(research, "open_source") as opened,
+            patch("lite.server.sys") as platform, self.client(api_key=self.expected_key) as client,
+        ):
+            platform.platform = "win32"
+            client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
+            first = client.post("/api/chat", json={"message": brief}).json()
+            second = client.post("/api/chat", json={"message": chart}).json()
+        self.assertEqual(first, {"computer_proposal": {"purpose": brief, "deliverable": "text_brief"}})
+        self.assertEqual(second, {"computer_proposal": {"purpose": chart, "deliverable": "excel_chart"}})
+        self.assertEqual(self.requests, [])
+        search.assert_not_called()
+        opened.assert_not_called()
+
+    def test_a_reply_cut_off_by_the_length_limit_says_so(self):
+        def provider(request):
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
+
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            response = client.post("/api/chat", json={"message": "Explain Excel charts."})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("length limit", response.json()["detail"])
+
+    def test_chat_falls_back_for_a_model_that_rejects_tools(self):
+        def provider(request):
+            if json.loads(request.content).get("tools"):
+                return httpx.Response(400, json={"message": "This model does not support tools."})
+            return self.provider(request)
+
+        with patch("lite.server.sys") as platform, self.client(transport=provider, api_key=self.expected_key) as client:
+            platform.platform = "win32"
+            client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
+            response = client.post("/api/chat", json={"message": "Explain Excel charts."})
+            self.assertEqual(response.json()["messages"][-1]["content"], "Reply to Explain Excel charts.")
+
+    def test_opened_pages_reach_the_model_verbatim_not_json_escaped(self):
+        code = r"""f"{", ".join(songs)}" and print(f"{'\n'.join(songs)}")"""
+        page = {"source_id": 1, "title": "What’s New", "url": "https://docs.example/new", "text": code, "links": []}
+        rendered = research.tool_text(page)
+        self.assertIn(code, rendered)
+        self.assertNotIn('\\"', rendered.partition("<<<PAGE TEXT")[2])
+        self.assertEqual(research.tool_text({"error": "No results."}), '{"error": "No results."}')
+
+    def test_arithmetic_and_file_only_requests_make_no_web_calls(self):
+        with patch.object(research, "search") as search, patch.object(research, "open_source") as opened:
+            with self.client(api_key=self.expected_key) as client:
+                client.post("/api/chat", json={"message": "What's 2+2?"}).raise_for_status()
+                client.post("/api/chat", json={
+                    "message": "Use only the attached file to compare these figures.",
+                    "file_context": {"title": "sales.csv", "content": "Q1,12\nQ2,18"},
+                }).raise_for_status()
+            self.assertEqual(len(self.requests), 2)
+            self.assertTrue(all("tools" not in request for request in self.requests))
+            search.assert_not_called()
+            opened.assert_not_called()
+
+    def test_auto_research_opens_a_source_checks_the_answer_and_persists_citations(self):
+        url = "https://publisher.example/report"
+        def tool(name, arguments):
+            return {"tool_calls": [{"id": name, "type": "function",
+                                    "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+        steps = iter([
+            tool("search_web", {"query": "publisher annual report"}),
+            tool("open_web_source", {"url": url}),
+            {"content": "The annual count was 8 [1]."},
+            {"content": '{"passed":false,"issues":["The 2020 count was 9."]}'},
+            {"content": "The 2020 count was 9 [1]."},
+            {"content": json.dumps({"passed": True, "issues": [], "claims": [
+                {"claim": "The 2020 count was 9.", "quote": "In 2020, the count was 9.", "supported": True}]})},
+        ])
+        def provider(request):
+            self.requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": next(steps)}]})
+
+        with (
+            patch.object(research, "search", return_value=[{"title": "Report", "url": url}]) as search,
+            patch.object(research, "open_source", return_value={
+                "title": "Report", "url": url, "text": "In 2020, the count was 9.", "links": [],
+            }) as opened,
+            self.client(transport=provider, api_key=self.expected_key,
+                        model="nvidia/nemotron-3.5-lightning-30b-a3b") as client,
+        ):
+            result = client.post("/api/chat", json={"message": "What was the count in the latest published report?"})
+            result.raise_for_status()
+            data = result.json()
+            self.assertEqual(data["messages"][-1]["content"], "The 2020 count was 9 [1].")
+            self.assertEqual(data["messages"][-1]["sources"], [{"source_id": 1, "title": "Report", "url": url}])
+            persisted = client.get("/api/conversations/" + data["conversation"]["id"]).json()
+            self.assertEqual(persisted["messages"], data["messages"])
+            search.assert_called_once_with("publisher annual report", "")
+            opened.assert_called_once_with(url)
+            self.assertEqual(self.requests[0]["max_tokens"], 8192)
+            self.assertNotIn("reasoning_budget", self.requests[0])
+            for review in (self.requests[3], self.requests[5]):
+                self.assertEqual(review["max_tokens"], 8192)
+                self.assertEqual(review["reasoning_budget"], 3072)
+                self.assertNotIn("tools", review)
+
+    def test_public_reader_rejects_private_dns_addresses(self):
+        with patch.object(research.socket, "getaddrinfo", return_value=[
+            (2, 1, 6, "", ("127.0.0.1", 443)),
+        ]), patch.object(research, "HTTPSConnection") as connection:
+            with self.assertRaisesRegex(ValueError, "public address"):
+                research.open_source("https://private.example/")
+            connection.assert_not_called()
+
+    def test_model_catalog_selection_persists_and_routes_chat(self):
+        chosen = "example/alternate-chat"
+
+        def provider(request):
+            if request.method == "GET":
+                self.assertEqual(str(request.url), "https://integrate.api.nvidia.com/v1/models")
+                self.assertNotIn("Authorization", request.headers)
+                return httpx.Response(200, json={"data": [
+                    {"id": chosen, "model_type": "llm"},
+                    {"id": DEFAULT_MODEL},
+                    {"id": "example/embed", "model_type": "embedding"},
+                ]})
+            return self.provider(request)
+
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            self.assertEqual(client.get("/api/models").json(), {"models": [chosen, DEFAULT_MODEL]})
+            self.assertEqual(client.put("/api/settings/model", json={"model": "bad model"}).status_code, 422)
+            self.assertEqual(client.put("/api/settings/model", json={"model": chosen},
+                                        headers={"Origin": "https://other.example"}).status_code, 403)
+            self.assertEqual(client.put("/api/settings/model", json={"model": chosen}).json()["model"], chosen)
+        with self.client(api_key=self.expected_key) as client:
+            self.assertEqual(client.get("/api/status").json()["model"], chosen)
+            self.assertEqual(client.post("/api/chat", json={"message": "Hello"}).status_code, 200)
+            self.assertEqual(self.requests[-1]["model"], chosen)
+            self.assertNotIn("chat_template_kwargs", self.requests[-1])
+            self.assertEqual(client.put("/api/settings/model", json={"model": None}).json()["model"], DEFAULT_MODEL)
+
     def test_chat_uses_nvidia_and_reopens_persistent_history(self):
         with self.client(api_key="test-only-key") as client:
             self.assertIn("Jarvis Lite", client.get("/").text)
-            self.assertEqual(client.get("/assets/chat.js").status_code, 200)
-            self.assertEqual(client.get("/api/status").json(), {
+            for asset in ("chat.js", "markdown.js", "vendor/markdown-it/markdown-it.esm.min.js"):
+                module = client.get("/assets/" + asset)
+                self.assertEqual(module.status_code, 200)
+                self.assertRegex(module.headers["content-type"], r"^(?:application|text)/javascript\b")
+            status = client.get("/api/status").json()
+            self.assertFalse(status.pop("wake_word")["listening"])
+            self.assertEqual(status, {
                 "profile": "lite", "model": DEFAULT_MODEL, "configured": True, "voice": False,
                 "key_source": "environment",
             })
@@ -73,8 +240,8 @@ class LiteTests(unittest.TestCase):
             self.assertEqual(len(second.json()["messages"]), 4)
         self.assertEqual(self.requests[1]["model"], DEFAULT_MODEL)
         self.assertFalse(self.requests[1]["stream"])
-        self.assertNotIn("tools", self.requests[1])
-        self.assertEqual(self.requests[1]["messages"], [
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.requests[1]["messages"][1:], [
             {"role": "user", "content": "First turn"},
             {"role": "assistant", "content": "Reply to First turn"},
             {"role": "user", "content": "Second turn"},
@@ -104,7 +271,7 @@ class LiteTests(unittest.TestCase):
         with self.client() as client:
             self.assertFalse(client.get("/api/status").json()["configured"])
             self.assertEqual(client.post("/api/chat", json={"message": "Hello"}).status_code, 503)
-            self.assertEqual(client.get("/api/conversations").json(), {"conversations": []})
+            self.assertEqual(client.get("/api/conversations").json(), {"conversations": [], "folders": []})
             self.assertEqual(client.get("/auth/login").status_code, 404)
         self.assertEqual(self.requests, [])
 
@@ -115,16 +282,38 @@ class LiteTests(unittest.TestCase):
         with (
             patch("lite.server.find_spec", return_value=object()),
             patch("lite.server.voice.transcribe", return_value="Editable text") as recognize,
-            self.client(voice_enabled=True) as client,
+            self.client() as client,
         ):
+            client.put("/api/plugins/voice", json={"enabled": True}).raise_for_status()
             self.assertTrue(client.get("/api/status").json()["voice"])
             result = client.post("/api/transcribe", content=b"audio", headers=headers)
             self.assertEqual(result.json(), {"text": "Editable text"})
             recognize.assert_called_once_with(b"audio")
-            self.assertEqual(client.get("/api/conversations").json(), {"conversations": []})
+            self.assertEqual(client.get("/api/conversations").json(), {"conversations": [], "folders": []})
             with patch("lite.server.MAX_AUDIO_BYTES", 2):
                 oversized = client.post("/api/transcribe", content=b"audio", headers=headers)
             self.assertEqual(oversized.status_code, 413)
+            client.put("/api/plugins/voice", json={"enabled": False}).raise_for_status()
+            self.assertEqual(client.post("/api/transcribe", content=b"audio", headers=headers).status_code, 404)
+        with patch("lite.server.find_spec", return_value=object()), self.client(voice_enabled=True) as client:
+            self.assertFalse(client.get("/api/status").json()["voice"])
+        self.assertEqual(self.requests, [])
+
+    def test_voice_playback_requires_plugin_and_returns_local_audio(self):
+        with (
+            patch("lite.server.find_spec", return_value=object()),
+            patch("lite.server.voice.speak", return_value=b"RIFF-test") as synthesize,
+            self.client() as client,
+        ):
+            data = {"text": "Read this"}
+            self.assertEqual(client.post("/api/voice/speak", json=data).status_code, 404)
+            client.put("/api/plugins/voice", json={"enabled": True}).raise_for_status()
+            if not client.get("/api/status").json().get("voice_playback"):
+                return
+            output = client.post("/api/voice/speak", json=data)
+            self.assertEqual(output.headers["content-type"], "audio/wav")
+            self.assertEqual(output.content, b"RIFF-test")
+            synthesize.assert_called_once_with("Read this")
         self.assertEqual(self.requests, [])
 
     def test_cross_origin_browser_cannot_read_history_or_send(self):
@@ -197,7 +386,7 @@ class LiteTests(unittest.TestCase):
     def test_plugin_endpoints_are_opt_in_and_persist_local_entries(self):
         with self.client() as client:
             catalog = client.get("/api/plugins").json()["plugins"]
-            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace"})
+            self.assertEqual({plugin["id"] for plugin in catalog}, {"notes", "templates", "google-workspace", "voice", "computer-use", "wake-word"})
             self.assertTrue(all(not plugin["enabled"] for plugin in catalog))
             self.assertEqual(client.get("/api/plugins/notes/entries").status_code, 409)
             self.assertEqual(client.put("/api/plugins/missing", json={"enabled": True}).status_code, 404)

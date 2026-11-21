@@ -62,6 +62,23 @@ class PluginPackageTests(unittest.TestCase):
             self.assertEqual({entry["id"] for entry in recent.json()["entries"]}, {note["id"], other["id"]})
         self.assertEqual(self.requests, [])
 
+    def test_file_attachment_shares_only_the_approved_excerpt_for_one_turn(self):
+        attachment = {"title": "docs/guide.md", "content": "Unique excerpt from the selected file."}
+        with self.client() as client:
+            body = {"message": "Summarize the guide", "file_context": attachment}
+            self.assertEqual(client.post("/api/chat", json={
+                **body, "context": {"source": "notes", "id": "example", "version": "0" * 64},
+            }).status_code, 422)
+            self.assertEqual(self.requests, [])
+            result = client.post("/api/chat", json=body).json()
+            sent = self.requests[0]["messages"][-1]["content"]
+            self.assertEqual(json.loads(sent.split("\n", 1)[1])["attached_file"], attachment)
+            self.assertNotIn(attachment["content"], json.dumps(result["messages"]))
+            client.post("/api/chat", json={
+                "conversation_id": result["conversation"]["id"], "message": "Follow up",
+            }).raise_for_status()
+            self.assertNotIn(attachment["content"], json.dumps(self.requests[1]))
+
     def test_approved_note_is_only_in_one_provider_request(self):
         with self.client() as client:
             client.put("/api/plugins/notes", json={"enabled": True})
@@ -87,7 +104,7 @@ class PluginPackageTests(unittest.TestCase):
             "question": "What should I bring?",
             "local_note": {"title": note["title"], "content": note["content"]},
         })
-        self.assertEqual(self.requests[1]["messages"], [
+        self.assertEqual(self.requests[1]["messages"][1:], [
             {"role": "user", "content": "What should I bring?"},
             {"role": "assistant", "content": "Example reply"},
             {"role": "user", "content": "Anything else?"},
@@ -190,7 +207,7 @@ class ConnectorContextTests(unittest.TestCase):
             self.assertEqual(sent.json()["activity"], ["Gmail (1 email)"])
             self.assertEqual(self.searched, {"query": ""})
             first, second = self.requests
-            self.assertEqual(first["tools"], [schema])
+            self.assertIn(schema, first["tools"])
             self.assertEqual(first["messages"][0]["role"], "system")
             tool_reply = second["messages"][-1]
             self.assertEqual((tool_reply["role"], tool_reply["tool_call_id"]), ("tool", "call1"))
@@ -202,12 +219,12 @@ class ConnectorContextTests(unittest.TestCase):
             client.post("/api/chat", json={"conversation_id": conversation, "message": "Thanks"})
             self.assertNotIn("Dinner at 7.", json.dumps(self.requests[-1]))
 
-    def test_no_tools_are_offered_when_the_connector_is_unavailable(self):
+    def test_connector_tools_are_omitted_when_the_connector_is_unavailable(self):
         with self.client() as client:
             sent = client.post("/api/chat", json={"message": "What's my latest email?"})
             self.assertEqual(sent.json()["activity"], [])
-            self.assertNotIn("tools", self.requests[-1])
-            self.assertNotEqual(self.requests[-1]["messages"][0]["role"], "system")
+            names = [tool["function"]["name"] for tool in self.requests[-1]["tools"]]
+            self.assertEqual(names, ["search_web", "open_web_source"])
 
     def test_tool_rounds_are_capped_and_unknown_tools_rejected(self):
         schema = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}
@@ -237,3 +254,18 @@ class ConnectorContextTests(unittest.TestCase):
             self.assertEqual(sent.json()["activity"], [])
             self.assertNotIn("T" * 43, json.dumps(self.requests))
             self.assertIn("Current local time", self.requests[0]["messages"][0]["content"])
+
+    def test_draft_tools_are_withheld_unless_the_message_asks_about_mail_or_calendar(self):
+        async def draft(arguments):
+            raise AssertionError("An unrequested draft ran.")
+
+        search = {"type": "function", "function": {"name": "search_gmail", "parameters": {}}}
+        schema = {"type": "function", "function": {"name": "draft_email", "parameters": {}}}
+        self.tools = {"search_gmail": (search, draft), "draft_email": (schema, draft)}
+        self.tool_calls = [{"id": "c1", "type": "function", "function": {"name": "draft_email", "arguments": "{}"}}]
+        with self.client() as client:
+            sent = client.post("/api/chat", json={"message": "Summarize the Python 3.12 changes."})
+        self.assertEqual(sent.json()["proposals"], [])
+        offered = [tool["function"]["name"] for tool in self.requests[0]["tools"]]
+        self.assertIn("search_gmail", offered)
+        self.assertNotIn("draft_email", offered)

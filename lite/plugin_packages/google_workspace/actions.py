@@ -174,14 +174,16 @@ def install_actions(router: APIRouter, connector) -> dict:
         except ConnectorError as error:
             raise HTTPException(error.status, str(error)) from None
 
+    async def apply_confirmation(token: str):
+        pending = confirmations.consume(token)
+        result = await connector.data(pending.invoke, expected_connection=pending.connection)
+        return {"action": pending.action, "result": result}
+
     @router.post("/actions/confirm")
     async def confirm(confirmation: Confirmation, request: Request):
         require_same_origin(request)
         try:
-            pending = confirmations.consume(confirmation.token)
-            result = await connector.data(pending.invoke, expected_connection=pending.connection)
+            return await apply_confirmation(confirmation.token)
         except ConnectorError as error:
             raise HTTPException(error.status, str(error)) from None
-        return {"action": pending.action, "result": result}
-
-    return {"mail": mail_preview, "calendar": calendar_preview}
+    return {"mail": mail_preview, "calendar": calendar_preview, "confirm": apply_confirmation}

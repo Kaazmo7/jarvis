@@ -10,6 +10,10 @@ from lite.server import app
 
 
 def run() -> None:
+    # Load OpenBLAS before the shutdown thread blocks on piped stdin.
+    # A first NumPy import during transcription can deadlock on Windows.
+    import numpy  # noqa: F401
+
     with socket.socket() as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

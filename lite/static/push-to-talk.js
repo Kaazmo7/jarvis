@@ -99,7 +99,7 @@ export function installPushToTalk(button, { onState, onText, onError }) {
       recorder = undefined;
       changeState("idle");
       onError(error.name === "NotAllowedError"
-        ? "Microphone access was denied. Allow it in your browser to use push-to-talk."
+        ? "Microphone access was denied. Allow microphone access in your system or browser settings."
         : "Could not open the microphone. Check that a microphone is connected.");
     }
   });

@@ -1,6 +1,6 @@
 {
   "name": "jarvis-lite-desktop",
-  "version": "0.4.0",
+  "version": "0.12.2",
   "private": true,
   "description": "Jarvis Lite for Windows",
   "author": "Jarvis",
@@ -14,19 +14,28 @@
     "productName": "Jarvis Lite",
     "files": [
       "main.js",
-      "package.json"
+      "package.json",
+      "icon.ico"
     ],
     "extraResources": [
       {
         "from": ".build/sidecar/jarvis-lite-backend.exe",
         "to": "jarvis-lite-backend.exe"
+      },
+      {
+        "from": ".build/whisper-base",
+        "to": "whisper-base"
+      },
+      {
+        "from": ".build/wake-models",
+        "to": "wake-models"
       }
     ],
     "directories": {
       "output": "dist"
     },
     "win": {
-      "icon": "../frontend/public/icons/icon-512.png",
+      "icon": "icon.ico",
       "target": "nsis"
     },
     "nsis": {

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>Jarvis Lite</title>
+  <link rel="icon" href="/assets/spark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/sidebar.css">
   <link rel="stylesheet" href="/assets/plugins.css">
@@ -13,29 +14,60 @@
   <a class="skip-link" href="#main">Skip to workspace</a>
   <div class="shell">
     <aside class="sidebar" id="sidebar" aria-label="Jarvis Lite sidebar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><span></span></span>
-        <span>Jarvis <span class="brand-lite">Lite</span></span>
-      </div>
-      <button class="new-chat" id="new-chat" type="button">
-        <span class="plus-icon" aria-hidden="true"></span>New chat
-      </button>
-      <div class="history">
-        <h2 id="history-heading">Recent</h2>
-        <p id="history-empty">Your chats will appear here.</p>
-        <ul id="history-list" aria-labelledby="history-heading"></ul>
+      <div class="sidebar-header">
+        <span class="wordmark">Jarvis Lite</span>
+        <button class="sidebar-toggle" id="sidebar-toggle" type="button" title="Collapse sidebar" aria-label="Collapse sidebar" aria-controls="sidebar" aria-expanded="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        </button>
       </div>
       <nav class="workspace-nav" aria-label="Workspace">
-        <a href="#chat" id="chat-tab" aria-controls="chat-pane" aria-current="page">
-          <span class="chat-icon" aria-hidden="true"></span>Chat
+        <button class="nav-item" id="new-chat" type="button" title="New chat" aria-label="New chat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4.5H6.5a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V11"/><path d="m10 14 1-4 7.5-7.5a1.8 1.8 0 0 1 2.5 2.5L13.5 13Z"/></svg>
+          <span>New chat</span>
+        </button>
+        <button class="nav-item" id="search-chats" type="button" title="Search chats" aria-label="Search chats" aria-controls="history-search" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
+          <span>Search chats</span>
+        </button>
+        <a class="nav-item" href="#chat" id="chat-tab" title="Chat" aria-label="Chat" aria-controls="chat-pane" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 6.8v8.6a2.4 2.4 0 0 1-2.4 2.4H9l-5.5 3v-14a2.4 2.4 0 0 1 2.4-2.4h12.2a2.4 2.4 0 0 1 2.4 2.4Z"/></svg>
+          <span>Chat</span>
         </a>
-        <a href="#plugins" id="plugins-tab" aria-controls="plugins-pane">
-          <span class="plugins-icon" aria-hidden="true"></span>Plugins
-        </a>
-        <a href="#settings" id="settings-tab" aria-controls="settings-pane">
-          <span class="settings-icon" aria-hidden="true"></span>Settings
+        <a class="nav-item" href="#plugins" id="plugins-tab" title="Plugins" aria-label="Plugins" aria-controls="plugins-pane">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/><path d="M17.5 3v7m-3.5-3.5h7"/></svg>
+          <span>Plugins</span>
         </a>
       </nav>
+      <div class="history">
+        <div id="history-search" hidden>
+          <label class="visually-hidden" for="history-query">Search chat titles</label>
+          <input id="history-query" type="search" placeholder="Search by title…" autocomplete="off" aria-controls="history-list">
+        </div>
+        <p id="history-match-status" role="status"></p>
+        <div class="history-scroll">
+          <section id="folders-section" aria-labelledby="folders-heading">
+            <div class="history-section-head">
+              <h2 id="folders-heading">Folders</h2>
+              <button class="history-add" id="new-folder" type="button" title="New folder" aria-label="New folder">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
+              </button>
+            </div>
+            <ul id="folder-list" aria-labelledby="folders-heading" hidden></ul>
+          </section>
+          <h2 id="history-heading">Recents</h2>
+          <p id="history-empty">Your chats will appear here.</p>
+          <ul id="history-list" aria-labelledby="history-heading"></ul>
+        </div>
+        <button class="history-archived" id="archived-toggle" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5.5 9v8.5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9M10 13h4"/></svg>
+          <span>Archived chats</span>
+        </button>
+      </div>
+      <a class="workspace-settings" href="#settings" id="settings-tab" title="Settings" aria-label="Workspace settings" aria-controls="settings-pane">
+        <span class="workspace-avatar" aria-hidden="true">JL</span>
+        <span class="workspace-label">Your workspace<small>Workspace settings</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </a>
     </aside>
     <button class="scrim" id="scrim" type="button" aria-label="Close sidebar" hidden></button>
 
@@ -43,34 +75,20 @@
       <header class="topbar">
         <div class="heading-group">
           <button class="menu-button icon-button" id="menu-button" type="button" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false">
-            <span class="menu-icon" aria-hidden="true"></span>
+            <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#panel-left"/></svg>
           </button>
           <p id="chat-title">New chat</p>
         </div>
-        <a class="provider" href="#settings" aria-label="NVIDIA NIM setup">
-          <span id="provider-dot" class="provider-dot" aria-hidden="true"></span>
-          <span>NVIDIA NIM</span>
-          <span id="provider-status">Checking setup</span>
+        <a class="icon-button" id="top-settings" href="#settings" title="Settings" aria-label="Settings" aria-haspopup="dialog">
+          <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#sliders"/></svg>
         </a>
       </header>
 
       <section class="chat-pane" id="chat-pane" aria-label="Chat" data-empty="true">
         <div class="conversation">
           <div class="welcome" id="welcome">
-            <span class="welcome-mark brand-mark" aria-hidden="true"><span></span></span>
-            <h1>What can I help with?</h1>
-            <div class="starters" aria-label="Starter prompts">
-              <button type="button" class="starter" data-prompt="Explain [topic] in plain language with a short example.">
-                <span class="starter-icon explain-icon" aria-hidden="true"></span>
-                Explain a topic
-                <span class="starter-arrow" aria-hidden="true">↗</span>
-              </button>
-              <button type="button" class="starter" data-prompt="Help me turn [goal] into a practical plan with clear next steps.">
-                <span class="starter-icon plan-icon" aria-hidden="true"></span>
-                Make a plan
-                <span class="starter-arrow" aria-hidden="true">↗</span>
-              </button>
-            </div>
+            <img class="welcome-mark" src="/assets/spark.svg" width="42" height="42" alt="">
+            <h1>What can I help you with?</h1>
           </div>
 
           <div class="transcript chat-width" id="transcript" role="log" aria-label="Messages" aria-relevant="additions" hidden></div>
@@ -80,36 +98,109 @@
           <div class="chat-width">
             <p class="notice" id="notice" role="alert" hidden></p>
             <p class="activity" id="activity" role="status" hidden></p>
+            <div class="wake-indicator" id="wake-indicator" role="status" hidden>
+              <span class="wake-meter" aria-hidden="true"><span class="wake-meter-fill" id="wake-meter-fill"></span></span>
+              <span id="wake-label"></span>
+            </div>
+            <section class="computer-inline" id="computer-workspace" aria-labelledby="computer-heading" hidden>
+              <header class="plugin-workspace-header">
+                <h2 id="computer-heading" tabindex="-1">Computer Use</h2>
+                <button type="button" class="plugin-button" id="computer-stop" hidden>Stop task</button>
+              </header>
+              <div id="computer-review" hidden>
+                <p id="computer-task-preview" class="computer-result"></p>
+                <p class="google-help" id="computer-review-disclosure">NVIDIA may receive recent chat messages, your attachment, and text from open windows. Sending, file removal, and Windows app color mode need separate approval.</p>
+                <p class="google-help" id="computer-launch-description" hidden></p>
+                <div class="plugin-editor-actions">
+                  <button type="button" class="plugin-button" id="computer-cancel">Keep editing</button>
+                  <button type="button" class="plugin-button plugin-primary" id="computer-start">Approve and start</button>
+                </div>
+              </div>
+              <p id="computer-status" role="status"></p>
+              <section class="computer-approval" id="computer-approval" aria-labelledby="computer-approval-title" hidden>
+                <h3 id="computer-approval-title" tabindex="-1"></h3>
+                <dl class="google-fields" id="computer-approval-fields"></dl>
+                <div class="plugin-editor-actions">
+                  <button type="button" class="plugin-button" id="computer-deny">Decline</button>
+                  <button type="button" class="plugin-button plugin-primary" id="computer-allow">Approve action</button>
+                </div>
+              </section>
+              <details id="computer-log" hidden>
+                <summary>Task activity</summary>
+                <ol class="computer-activity" id="computer-activity"></ol>
+              </details>
+              <p class="computer-result" id="computer-result" hidden></p>
+              <ul class="computer-outputs" id="computer-outputs" hidden></ul>
+              <button type="button" class="plugin-button" id="computer-dismiss" hidden>Dismiss</button>
+            </section>
             <form class="composer" id="composer">
               <label class="visually-hidden" for="message">Message Jarvis</label>
-              <textarea id="message" name="message" rows="2" maxlength="12000" placeholder="Ask Jarvis anything" aria-controls="mention-picker"></textarea>
+              <textarea id="message" name="message" rows="2" maxlength="12000" placeholder="How can I help you today?" aria-describedby="enter-hint" aria-controls="mention-picker"></textarea>
               <div class="mention-picker" id="mention-picker" aria-label="Chat mentions" hidden></div>
+              <button class="composer-folder computer-mode" id="computer-mode" type="button" aria-label="Remove Computer Use" hidden>
+                Computer Use <span aria-hidden="true">×</span>
+              </button>
               <div class="mention-attachment" id="mention-attachment" hidden>
                 <span id="mention-attachment-label">Note attached</span><strong id="mention-attachment-title"></strong>
                 <button type="button" id="mention-remove" aria-label="Remove attachment">×</button>
               </div>
               <div class="compose-controls">
                 <div class="compose-secondary">
-                  <button class="mic-button icon-button" id="mic" type="button" title="Start push-to-talk" aria-label="Start push-to-talk" aria-pressed="false" hidden>
-                    <span class="mic-icon" aria-hidden="true"><span></span></span>
+                  <button class="icon-button" id="attach-context" type="button" title="Add to chat" aria-label="Add to chat" popovertarget="composer-add-menu">
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#plus"/></svg>
                   </button>
-                  <span class="enter-hint" id="enter-hint">Enter to send · Shift + Enter for a new line</span>
+                  <button class="composer-folder" id="browse-folder" type="button" aria-haspopup="dialog" hidden>
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg>
+                    <span id="composer-folder-name"></span>
+                  </button>
+                  <div class="composer-add-menu" id="composer-add-menu" aria-label="Add to chat" popover>
+                    <button type="button" id="add-computer-use" hidden>Use computer</button>
+                    <button type="button" id="add-file"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#paperclip"/></svg>Add file</button>
+                    <button type="button" id="add-folder"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder-plus"/></svg><span id="add-folder-label">Add folder</span></button>
+                    <button type="button" id="remove-folder" hidden><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#minus"/></svg>Remove folder</button>
+                    <button type="button" id="prompt-templates-menu" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#pen"/></svg>Prompt templates</button>
+                    <div id="composer-plugin-options" hidden></div>
+                  </div>
+                  <button class="mic-button icon-button" id="mic" type="button" title="Start push-to-talk" aria-label="Start push-to-talk" aria-pressed="false" hidden>
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#mic"/></svg>
+                  </button>
+                  <button class="icon-button" id="stop-speaking" type="button" title="Stop reading aloud" aria-label="Stop reading aloud" hidden>
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#stop"/></svg>
+                  </button>
+                  <span class="visually-hidden" id="enter-hint">Enter to send · Shift + Enter for a new line</span>
                 </div>
-                <button class="send-button" id="send" type="submit" aria-label="Send" title="Send" disabled>
-                  <span class="send-arrow" aria-hidden="true"></span>
-                </button>
+                <div class="compose-primary">
+                  <a class="provider" id="provider-control" href="#settings" data-settings-section="connections" aria-haspopup="dialog">
+                    <span class="provider-dot" data-state="missing" aria-hidden="true"></span>
+                    <span id="provider-status">Checking setup</span>
+                  </a>
+                  <button class="provider" id="model-picker-button" type="button" aria-label="Choose model" aria-haspopup="dialog" aria-controls="model-picker" hidden>
+                    <span class="provider-dot" data-state="configured" aria-hidden="true"></span>
+                    <span id="composer-model">NVIDIA NIM</span>
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#chevron-down"/></svg>
+                  </button>
+                  <button class="send-button" id="send" type="submit" aria-label="Send" title="Send" disabled>
+                    <svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow-up"/></svg>
+                  </button>
+                </div>
               </div>
             </form>
-            <p class="privacy">Messages go to NVIDIA. Chat history stays on this device.</p>
+            <div class="starters" role="group" aria-label="Starter prompts">
+              <button type="button" class="starter" data-prompt="Help me write [a draft] for my audience."><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#pen"/></svg>Write</button>
+              <button type="button" class="starter" data-prompt="Explain [topic] in plain language with a short example."><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#learn"/></svg>Learn</button>
+              <button type="button" class="starter" data-prompt="Walk me through how to build [project] step by step."><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>Code</button>
+              <button type="button" class="starter" data-prompt="Help me turn [goal] into a practical plan with clear next steps."><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#coffee"/></svg>Life stuff</button>
+              <button type="button" class="starter" data-prompt="Give me a few fresh ways to approach [an idea]."><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#explore"/></svg>Explore</button>
+            </div>
           </div>
         </div>
+        <p class="privacy">Messages go to NVIDIA. Chat history stays on this device.</p>
       </section>
 
       <section class="settings-pane" id="plugins-pane" aria-labelledby="plugins-heading" hidden>
         <div class="settings-inner plugins-inner">
           <header class="settings-header">
             <h1 id="plugins-heading" tabindex="-1">Plugins</h1>
-            <p>Enable the tools you want to use in Jarvis Lite.</p>
           </header>
           <p class="plugin-feedback" id="plugin-feedback" role="status" hidden></p>
           <div class="plugin-catalog" id="plugin-catalog" aria-label="Available plugins"></div>
@@ -138,6 +229,19 @@
                   </div>
                 </fieldset>
               </form>
+            </div>
+          </section>
+          <section class="plugin-workspace" id="voice-workspace" aria-labelledby="voice-heading" hidden>
+            <header class="plugin-workspace-header">
+              <h2 id="voice-heading" tabindex="-1">Voice</h2>
+            </header>
+            <p class="google-help" id="voice-plugin-status" role="status">Checking Whisper setup…</p>
+            <div class="setting-row">
+              <div>
+                <label for="speak-replies">Read replies aloud</label>
+                <p>Use a Windows voice after you send a dictated message.</p>
+              </div>
+              <input class="switch" id="speak-replies" type="checkbox" role="switch" disabled>
             </div>
           </section>
           <section class="plugin-workspace" id="google-workspace" aria-labelledby="google-heading" hidden>
@@ -173,64 +277,150 @@
         </div>
       </section>
 
-      <section class="settings-pane" id="settings-pane" aria-labelledby="settings-heading" hidden>
-        <div class="settings-inner">
-          <header class="settings-header">
-            <h1 id="settings-heading" tabindex="-1">Settings</h1>
-          </header>
-
-          <section class="settings-section" aria-labelledby="preferences-heading">
-            <h2 id="preferences-heading">Preferences</h2>
-            <div class="setting-row">
-              <label for="theme">Appearance</label>
-              <select id="theme">
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </div>
-            <div class="setting-row">
-              <div>
-                <label for="enter-to-send">Enter to send</label>
-                <p id="enter-description">On desktop, use Shift + Enter to start a new line.</p>
-              </div>
-              <input class="switch" id="enter-to-send" type="checkbox" role="switch" aria-describedby="enter-description">
-            </div>
-            <div class="setting-row">
-              <div>
-                <label for="voice-preference">Push-to-talk</label>
-                <p id="voice-description">Checking microphone setup.</p>
-              </div>
-              <input class="switch" id="voice-preference" type="checkbox" role="switch" aria-describedby="voice-description" disabled>
-            </div>
-          </section>
-
-          <section class="settings-section" aria-labelledby="nvidia-heading">
-            <h2 id="nvidia-heading">NVIDIA NIM</h2>
-            <div class="setting-row">
-              <span>Model</span><code class="setting-value" id="model-value">Checking…</code>
-            </div>
-            <form class="key-form" id="nvidia-key-form" method="post" autocomplete="off">
+      <dialog class="settings-dialog" id="settings-pane" aria-labelledby="settings-heading">
+        <header class="dialog-header">
+          <h2 id="settings-heading" tabindex="-1">Settings</h2>
+          <button class="dialog-close" type="button" id="settings-close" aria-label="Close settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Settings sections">
+            <button type="button" aria-controls="preferences-section" aria-current="page">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><use href="/assets/icons.svg#sliders"/></svg>
+              Preferences
+            </button>
+            <button type="button" aria-controls="connections-section">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3v4m8-4v4M6 7h12v3a6 6 0 0 1-12 0V7Zm6 9v5"/></svg>
+              Connections
+            </button>
+          </nav>
+          <div class="settings-content">
+            <section class="settings-section" id="preferences-section" aria-labelledby="preferences-heading">
+              <h3 id="preferences-heading">Preferences</h3>
+              <fieldset class="theme-field" id="theme">
+                <legend>Appearance</legend>
+                <div class="theme-options">
+                  <label class="theme-option">
+                    <input type="radio" name="theme" value="light">
+                    <span aria-hidden="true" class="theme-preview theme-light"></span><span>Light</span>
+                  </label>
+                  <label class="theme-option">
+                    <input type="radio" name="theme" value="dark">
+                    <span aria-hidden="true" class="theme-preview theme-dark"></span><span>Dark</span>
+                  </label>
+                  <label class="theme-option">
+                    <input type="radio" name="theme" value="system" checked>
+                    <span aria-hidden="true" class="theme-preview theme-system"></span><span>System</span>
+                  </label>
+                </div>
+              </fieldset>
               <div class="setting-row">
                 <div>
-                  <label for="nvidia-key">NVIDIA API key</label>
-                  <p id="key-description">Checking setup.</p>
-                  <a class="key-help" id="nvidia-key-help" href="https://build.nvidia.com/" target="_blank" rel="noopener noreferrer" hidden>Get an NVIDIA API key</a>
+                  <label for="enter-to-send">Enter to send</label>
+                  <p id="enter-description">On desktop, use Shift + Enter to start a new line.</p>
                 </div>
+                <input class="switch" id="enter-to-send" type="checkbox" role="switch" aria-describedby="enter-description">
+              </div>
+              <div class="setting-row">
+                <div>
+                  <label for="voice-preference">Push-to-talk</label>
+                  <p id="voice-description">Checking microphone setup.</p>
+                </div>
+                <input class="switch" id="voice-preference" type="checkbox" role="switch" aria-describedby="voice-description" disabled>
+              </div>
+            </section>
+
+            <section class="settings-section" id="connections-section" aria-labelledby="connections-heading" hidden>
+              <h3 id="connections-heading">Connections</h3>
+              <div class="connection-provider">
+                <h4>NVIDIA NIM</h4>
                 <span class="key-state" id="key-state">Checking</span>
               </div>
-              <div class="key-controls">
-                <input type="password" id="nvidia-key" maxlength="1024" placeholder="Paste your API key"
-                       autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-description">
-                <button type="submit" id="save-nvidia-key" disabled>Save key</button>
+              <div class="model-setting">
+                <span>Model</span><code id="model-value">Checking…</code>
               </div>
-              <p class="key-feedback" id="key-feedback" role="status" hidden></p>
-            </form>
-          </section>
+              <form class="key-form" id="nvidia-key-form" method="post" autocomplete="off">
+                <div class="setting-row">
+                  <div>
+                    <label for="nvidia-key">NVIDIA API key</label>
+                    <p id="key-description">Checking setup.</p>
+                    <a class="key-help" id="nvidia-key-help" href="https://build.nvidia.com/" target="_blank" rel="noopener noreferrer" hidden>Get an NVIDIA API key</a>
+                  </div>
+                </div>
+                <div class="key-controls">
+                  <input type="password" id="nvidia-key" maxlength="1024" placeholder="Paste your API key"
+                         autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-description">
+                  <button type="submit" id="save-nvidia-key" disabled>Save key</button>
+                </div>
+                <p class="key-feedback" id="key-feedback" role="status" hidden></p>
+              </form>
+            </section>
+          </div>
         </div>
-      </section>
+      </dialog>
     </main>
   </div>
+  <dialog class="mention-dialog model-picker" id="model-picker" aria-labelledby="model-picker-title">
+    <header class="dialog-header">
+      <h2 id="model-picker-title">Choose a model</h2>
+      <button class="dialog-close" id="model-picker-close" type="button" aria-label="Close model picker">×</button>
+    </header>
+    <div class="model-picker-content">
+      <label for="model-search">Search NVIDIA NIM models</label>
+      <input id="model-search" type="search" autocomplete="off" autofocus>
+      <ul id="model-options" aria-label="NVIDIA NIM models"></ul>
+      <p id="model-feedback" role="status" hidden></p>
+      <form id="custom-model-form">
+        <label for="custom-model">Or enter an NVIDIA model ID</label>
+        <div class="model-picker-actions">
+          <input id="custom-model" type="text" maxlength="200" autocomplete="off" spellcheck="false" required>
+          <button class="plugin-button plugin-primary" type="submit">Use model</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+  <input id="files-folder" type="file" webkitdirectory multiple hidden>
+  <input id="files-upload" type="file" hidden>
+  <div class="chat-menu" id="chat-menu" role="menu" aria-label="Chat options" hidden></div>
+  <dialog class="mention-dialog chat-dialog" id="chat-confirm" aria-labelledby="chat-confirm-title" aria-describedby="chat-confirm-body">
+    <h2 id="chat-confirm-title">Delete chat?</h2>
+    <p id="chat-confirm-body"></p>
+    <form class="plugin-editor-actions" method="dialog">
+      <button class="plugin-button" id="chat-confirm-cancel" value="cancel">Cancel</button>
+      <button class="plugin-button chat-danger" id="chat-confirm-action" value="confirm">Delete</button>
+    </form>
+  </dialog>
+  <dialog class="mention-dialog chat-dialog" id="folder-dialog" aria-labelledby="folder-dialog-title">
+    <h2 id="folder-dialog-title">New folder</h2>
+    <form class="google-form" id="folder-form">
+      <label for="folder-name">Folder name</label>
+      <input id="folder-name" type="text" maxlength="60" required autocomplete="off">
+      <div class="plugin-editor-actions">
+        <button class="plugin-button" id="folder-cancel" type="button">Cancel</button>
+        <button class="plugin-button plugin-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="mention-dialog" id="prompt-templates-dialog" aria-labelledby="prompt-templates-title">
+    <h2 id="prompt-templates-title">Prompt templates</h2>
+    <div class="quick-template-use" id="quick-template-use" hidden>
+      <label for="quick-template-select">Saved prompts</label>
+      <select id="quick-template-select"></select>
+      <button class="plugin-button" id="quick-template-insert" type="button">Use template</button>
+    </div>
+    <form class="google-form" id="quick-template-form">
+      <label for="quick-template-name">Template name</label>
+      <input id="quick-template-name" type="text" maxlength="120" required>
+      <label for="quick-template-prompt">Prompt</label>
+      <textarea id="quick-template-prompt" rows="5" maxlength="12000" required></textarea>
+      <div class="plugin-editor-actions">
+        <button class="plugin-button" id="quick-template-close" type="button">Close</button>
+        <button class="plugin-button plugin-primary" id="quick-template-save" type="submit" disabled>Save as template</button>
+      </div>
+    </form>
+    <p class="google-feedback" id="quick-template-status" role="status"></p>
+  </dialog>
   <dialog class="mention-dialog" id="mention-dialog" aria-labelledby="mention-dialog-title">
     <h2 id="mention-dialog-title">Find in Notes</h2>
     <form id="mention-search">
@@ -238,11 +428,12 @@
       <input type="search" id="mention-query" maxlength="120" autocomplete="off">
     </form>
     <p id="mention-status" role="status"></p>
+    <button type="button" class="plugin-button" id="mention-files-setup" hidden>Choose folder</button>
     <ul id="mention-results" aria-label="Matching entries"></ul>
     <section id="mention-preview" aria-labelledby="mention-preview-title" hidden>
       <h3 id="mention-preview-title" tabindex="-1"></h3>
       <pre id="mention-preview-content"></pre>
-      <p>Only this exact item will be sent to NVIDIA, with your next message.</p>
+      <p id="mention-disclosure">Only this exact item will be sent to NVIDIA, with your next message.</p>
     </section>
     <div class="plugin-editor-actions">
       <button type="button" class="plugin-button" id="mention-cancel">Cancel</button>

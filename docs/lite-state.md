@@ -1,13 +1,14 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-20 (Lite 0.4.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.12.2). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
 A barebones, standalone Windows desktop app that lives in this repo but shares
 no code with Full Jarvis. Chat goes to NVIDIA NIM (`google/gemma-4-31b-it`
-by default, `JARVIS_LITE_MODEL` to override); everything else is opt-in
-plugins.
+by default). The composer saves a device-wide model choice in the history
+database. **Use app default** restores the model set by `JARVIS_LITE_MODEL`
+or the built-in default. Everything else is opt-in plugins.
 
 | | Full Jarvis | Jarvis Lite |
 |---|---|---|
@@ -56,6 +57,46 @@ Invariants (tested): attachments and tool results reach only that turn's
 NVIDIA request and are not stored in history; the model never sees a
 confirmation token; no tool writes to Google without user confirmation.
 
+The composer has built-in file and folder pickers. The renderer keeps selected
+file handles for the session and reads only files opened for preview. The
+backend receives the approved text snapshot on send through `file_context`.
+Folder selection grants no backend filesystem access.
+
+## Hey Jarvis plugin (wake word)
+
+`lite/wake.py` runs openWakeWord's three ONNX models (melspectrogram →
+embedding → `hey_jarvis_v0.1`) directly on onnxruntime: a streaming port of
+`openwakeword.utils.AudioFeatures`, checked against openwakeword 0.6.0 on
+synthesized speech (same scores within 0.01). Mic capture uses `sounddevice`
+in the sidecar, only while the `wake-word` plugin is on.
+
+- The sidecar talks to Electron over stdout lines: `JARVIS_LITE_BACKGROUND=0|1`
+  (plugin on → tray icon, close hides to tray, start at sign-in with
+  `--hidden`) and `JARVIS_LITE_WAKE` (show window, dispatch
+  `jarvis-lite-wake` in the page).
+- `lite/static/wake-word.js` records until 1.2 s of quiet, transcribes via
+  `/api/transcribe` (allowed with Voice or Hey Jarvis on) and sends the text.
+  It then calls `POST /api/wake/resume`; detection is paused for up to 30 s
+  after a wake.
+- Models are staged by `desktop-lite/stage-wake.py` from the openWakeWord
+  v0.5.1 release with pinned SHA-256s into `.build/wake-models` (shipped as
+  `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
+  (non-commercial).
+
+## Chat organization (delete, archive, folders)
+
+`history.sqlite3` has a `folders(id, name, created_at)` table and
+`conversations.folder_id` / `conversations.archived_at`; `History.initialize()`
+adds the columns to older databases in place. Routes: `GET /api/conversations`
+(`?archived=true` for the Archived view; also returns `folders`),
+`PATCH /api/conversations/{id}` (`archived`, `folder_id`), `DELETE
+/api/conversations/{id}` (hard delete with messages and sources),
+`POST /api/folders`, `PATCH`/`DELETE /api/folders/{id}` (deleting a folder
+moves its chats back to Recents). Sending into an archived chat unarchives it.
+The sidebar UI lives in `lite/static/chat-list.js` (folder groups, per-chat
+menu, confirm and folder-name dialogs, Archived view); `sidebar.js` search
+filters across folders.
+
 ## Google setup (done for the owner)
 
 - Cloud project `jarvis-lite-515301` on dudleym707@gmail.com, External/Testing,
@@ -81,7 +122,12 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.4.0)
+## Status (0.12.2)
+
+Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
+The welcome screen, composer, sidebar, conversation view, plugins and settings use
+the same light and dark palettes. Fonts and the Markdown renderer are bundled in
+`lite/static/` so the interface can load offline. Search chats filters local titles.
 
 Working and verified live: install/launch, collapsible sidebar, plugins tab,
 Notes/Templates, Google connect, `@Notes`/`@Gmail`/`@Calendar` attach,
@@ -90,8 +136,6 @@ automatic Gmail/Calendar lookups, chat-drafted email → Review dialog
 
 Known gaps / next candidates:
 - Add `lite/tests` to CI.
-- Replies render raw markdown (`**bold**`).
 - Calendar = primary calendar only; chat can create but not edit events.
-- Push-to-talk only when running from source.
 - Installer unsigned; Google app in Testing mode.
 - MCP connectors: deferred by the user.

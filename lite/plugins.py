@@ -94,9 +94,10 @@ def _entry_view(plugin_id: str, row: sqlite3.Row) -> dict:
 
 
 class PluginStore:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, voice_default: bool = False):
         self.path = path
         self.catalog = load_catalog()
+        self.voice_default = voice_default
 
     def connect(self):
         db = sqlite3.connect(self.path)
@@ -142,9 +143,12 @@ class PluginStore:
 
     def list_plugins(self):
         with closing(self.connect()) as db:
-            enabled = {row["id"] for row in db.execute("SELECT id FROM plugin_state WHERE enabled = 1")}
+            enabled = {row["id"]: bool(row["enabled"]) for row in db.execute("SELECT id, enabled FROM plugin_state")}
         definitions = sorted(self.catalog.values(), key=lambda definition: definition.kind != "entries")
-        return [self._descriptor(definition, definition.id in enabled) for definition in definitions]
+        return [
+            self._descriptor(definition, enabled.get(definition.id, definition.id == "voice" and self.voice_default))
+            for definition in definitions
+        ]
 
     def set_enabled(self, plugin_id, enabled):
         definition = self._definition(plugin_id)
@@ -155,10 +159,9 @@ class PluginStore:
             )
         return self._descriptor(definition, enabled)
 
-    @staticmethod
-    def _is_enabled(db: sqlite3.Connection, plugin_id: str) -> bool:
+    def _is_enabled(self, db: sqlite3.Connection, plugin_id: str) -> bool:
         row = db.execute("SELECT enabled FROM plugin_state WHERE id = ?", (plugin_id,)).fetchone()
-        return row is not None and bool(row["enabled"])
+        return bool(row["enabled"]) if row is not None else plugin_id == "voice" and self.voice_default
 
     def is_enabled(self, plugin_id: str) -> bool:
         self._definition(plugin_id)

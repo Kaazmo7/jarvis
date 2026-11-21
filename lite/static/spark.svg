@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <mask id="split" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+    <rect width="64" height="64" fill="white"/>
+    <path d="M12 43C23 34 38 27 52 22" fill="none" stroke="black" stroke-width="4"/>
+  </mask>
+  <path fill="#ad593f" mask="url(#split)" d="M37 4C38 19 44 25 59 30C42 32 34 41 27 60C26 44 19 38 5 33C21 30 29 21 37 4Z"/>
+</svg>

@@ -601,15 +601,11 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 return None
 
             if offer_computer and DELIVERABLE.search(message):
-                try:
-                    first = await provider_turn(request.app.state.nvidia, key, model, messages, [COMPUTER_PROPOSAL_SCHEMA])
-                except HTTPException as error:
-                    if not (isinstance(error.detail, dict) and error.detail.get("code") == "tools_unsupported"):
-                        raise
-                    first = {}
-                proposal = computer_proposal(first.get("tool_calls"))
-                if proposal and await asyncio.to_thread(computer_enabled):
-                    return {"computer_proposal": proposal.model_dump(exclude_none=True)}
+                # The purpose is only the review card's label; the task runs on the message itself.
+                excel = re.search(r"\b(?:excel|charts?|spreadsheets?|workbooks?)\b", message, re.I)
+                purpose = message if len(message) <= 240 else message[:239].rstrip() + "…"
+                return {"computer_proposal": {"purpose": purpose,
+                                              "deliverable": "excel_chart" if excel else "text_brief"}}
             retried_research = False
             for round_number in range(TOOL_ROUNDS + 3):
                 rounds = TOOL_ROUNDS + (2 if web.mode == "required" or web.searches or web.opens else 0)

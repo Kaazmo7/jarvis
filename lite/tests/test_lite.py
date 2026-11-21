@@ -84,31 +84,19 @@ class LiteTests(unittest.TestCase):
             self.assertIsNone(client.get("/api/plugins/computer-use/task").json()["task"])
 
     def test_file_deliverable_offers_computer_use_before_research(self):
-        purpose = "Write a sourced Python 3.11 vs 3.12 brief"
-        offered = []
-        def provider(request):
-            body = json.loads(request.content)
-            names = [tool["function"]["name"] for tool in body.get("tools", [])]
-            offered.append(names)
-            if names != ["request_computer_use"]:
-                return self.provider(request)
-            return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{
-                "id": "computer", "type": "function", "function": {
-                    "name": "request_computer_use",
-                    "arguments": json.dumps({"purpose": purpose, "deliverable": "text_brief"}),
-                },
-            }]}}]})
-
-        prompt = {"message": "Create a Markdown comparison brief using https://docs.python.org/3.12/whatsnew/3.12.html"}
+        brief = "Create a Markdown comparison brief using https://docs.python.org/3.12/whatsnew/3.12.html"
+        chart = "Make me a chart in Excel of world population by religion"
         with (
             patch.object(research, "search") as search, patch.object(research, "open_source") as opened,
-            patch("lite.server.sys") as platform, self.client(transport=provider, api_key=self.expected_key) as client,
+            patch("lite.server.sys") as platform, self.client(api_key=self.expected_key) as client,
         ):
             platform.platform = "win32"
             client.put("/api/plugins/computer-use", json={"enabled": True}).raise_for_status()
-            response = client.post("/api/chat", json=prompt)
-        self.assertEqual(response.json(), {"computer_proposal": {"purpose": purpose, "deliverable": "text_brief"}})
-        self.assertEqual(offered, [["request_computer_use"]])
+            first = client.post("/api/chat", json={"message": brief}).json()
+            second = client.post("/api/chat", json={"message": chart}).json()
+        self.assertEqual(first, {"computer_proposal": {"purpose": brief, "deliverable": "text_brief"}})
+        self.assertEqual(second, {"computer_proposal": {"purpose": chart, "deliverable": "excel_chart"}})
+        self.assertEqual(self.requests, [])
         search.assert_not_called()
         opened.assert_not_called()
 

@@ -17,12 +17,15 @@ export function installWakeWord({ busy, onState, onText, onError }) {
     const started = performance.now();
     let heard = false;
     let quietSince = started;
+    let floor = Infinity;
     return new Promise((resolve) => {
       const timer = setInterval(() => {
         analyser.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
         const now = performance.now();
-        if (level >= SPEECH_LEVEL) {
+        // In a noisy room, speech has to stand out from the quietest level heard so far.
+        floor = Math.min(floor, level);
+        if (level >= Math.max(SPEECH_LEVEL, floor * 2)) {
           heard = true;
           quietSince = now;
         }

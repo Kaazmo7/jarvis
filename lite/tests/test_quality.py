@@ -32,6 +32,14 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(check({"passed": True, "issues": []}, "Fine [1]."),
                          ["The evidence check listed no claims, so nothing was verified against the sources."])
 
+    def test_citation_issues_name_the_problem_and_the_opened_sources(self):
+        self.assertIsNone(quality.citation_issue("Shown [1].", EVIDENCE))
+        self.assertEqual(quality.citation_issue("See [the docs](https://docs.example/new).", EVIDENCE),
+                         "The text has no [n] citations. Cite inline after each sourced claim, not only in a link "
+                         "or footer. Opened sources: [1] What’s New.")
+        self.assertEqual(quality.citation_issue("Shown [1] and [3].", EVIDENCE),
+                         "These citation IDs match no opened source: [3]. Opened sources: [1] What’s New.")
+
     def test_python_examples_that_do_not_parse_are_reported(self):
         brief = ("Example [1]:\n\n  ```python\n  f\"{f\"{1+1}\"}}\"\n  ```\n\n"
                  "```python\nprint('ok')\n```\n\n```python\nx = (  # SyntaxError in 3.11\n```\n")

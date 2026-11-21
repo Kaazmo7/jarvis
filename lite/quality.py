@@ -45,10 +45,15 @@ class Review(BaseModel, extra="forbid"):
 
 def citation_issue(text: str, evidence: dict):
     found = {int(match) for match in _CITATION.findall(text) if len(match) < 6}
-    allowed = {page["source_id"] for page in evidence.get("web", [])}
-    if allowed and (not found or found - allowed):
-        return "Cite the supporting opened sources using their actual IDs, such as [1]."
-    return None
+    pages = evidence.get("web", [])
+    allowed = {page["source_id"] for page in pages}
+    if not allowed or (found and not found - allowed):
+        return None
+    problem = ("The text has no [n] citations. Cite inline after each sourced claim, not only in a link or footer."
+               if not found else f"These citation IDs match no opened source: "
+               f"{', '.join(f'[{number}]' for number in sorted(found - allowed))}.")
+    available = "; ".join(f"[{page['source_id']}] {page.get('title', '')[:80]}" for page in pages)
+    return f"{problem} Opened sources: {available}."
 
 
 def _plain(text: str) -> str:

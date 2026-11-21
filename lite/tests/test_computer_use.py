@@ -244,7 +244,7 @@ class ComputerUseTests(unittest.TestCase):
             ("create_text_brief", {"title": "Comparison", "body": "The total was 8 [1]."}),
             ("finish_task", {"outcome": "completed", "summary": "Brief saved."}),
             '{"passed":false,"issues":["The source says 9."]}',
-            ("create_text_brief", {"title": "Comparison", "body": "The total was 9 [1]."}),
+            ("create_text_brief", {"title": "Comparison", "body": "# Comparison\n\nThe total was 9 [1]."}),
             ("finish_task", {"outcome": "completed", "summary": "Verified brief saved."}),
             '{"passed":true,"issues":[]}',
         ])
@@ -266,6 +266,7 @@ class ComputerUseTests(unittest.TestCase):
             response = client.get("/api/plugins/computer-use/briefs/" + task["brief"])
             response.raise_for_status()
             self.assertIn("The total was 9 [1]", response.text)
+            self.assertEqual(response.text.count("# Comparison"), 1)
             self.assertIn(url, response.text)
             self.assertIn("Checked the result against the task and its evidence.", task["activity"])
             self.assertEqual(task["files"][0]["name"], "Comparison (2).md")

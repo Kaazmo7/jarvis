@@ -317,7 +317,10 @@ def create_router(home, enabled, credentials, provider, reply_text, mail=None, c
             if issue := quality.citation_issue(args.body, {"web": web.evidence()}):
                 return {"error": issue}
             identifier = uuid4()
-            content = f"# {args.title}\n\n{args.body}\n"
+            heading = f"# {args.title}"
+            first, _, rest = args.body.partition("\n")
+            body = rest.strip() if first.strip() == heading else args.body
+            content = f"{heading}\n\n{body}\n"
             if web.pages:
                 links = "\n".join(f"[{source['source_id']}] {source['title']} — {source['url']}"
                                   for source in web.citations())

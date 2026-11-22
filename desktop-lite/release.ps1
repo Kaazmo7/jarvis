@@ -22,8 +22,8 @@ if (git -C $root status --porcelain) { throw "Commit your changes before releasi
 git -C $root fetch --quiet origin
 $commit = (git -C $root rev-parse HEAD).Trim()
 if (-not (git -C $root branch -r --contains $commit)) { throw "Push this commit to GitHub before releasing." }
-gh release view $tag --repo $repository *> $null
-if ($LASTEXITCODE -eq 0) { throw "$tag already exists on $repository. Bump the version in desktop-lite/package.json first." }
+# Listing avoids gh's "release not found" stderr, which Windows PowerShell turns into a terminating error.
+if (@(gh release list --repo $repository --limit 200 --json tagName --jq ".[].tagName") -contains $tag) { throw "$tag already exists on $repository. Bump the version in desktop-lite/package.json first." }
 
 $dist = Join-Path $PSScriptRoot "dist"
 $installer = Join-Path $dist "Jarvis-Lite-Setup-$version.exe"

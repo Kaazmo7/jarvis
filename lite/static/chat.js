@@ -527,7 +527,8 @@ composer.addEventListener("submit", async (event) => {
     const reply = messages.at(-1);
     const readAloud = spokenRequest || (dictatedDraft && voicePlaybackAvailable && preferences.speakReplies);
     if (readAloud && currentView === "chat" && !settingsDialog.open && reply?.role === "assistant") {
-      void voicePlayback.speak(reply.content);
+      // After a hands-free answer, keep listening briefly so a follow-up needs no "Hey Jarvis".
+      void voicePlayback.speak(reply.content, spokenRequest ? wake.followUp : undefined);
     }
     dictatedDraft = false;
     mentions.clear();
@@ -570,7 +571,7 @@ const cancelVoice = installPushToTalk(microphone, {
   },
 });
 
-installWakeWord({
+const wake = installWakeWord({
   indicator: byId("wake-indicator"),
   meter: byId("wake-meter-fill"),
   label: byId("wake-label"),
@@ -589,6 +590,13 @@ installWakeWord({
     wakeRequest = true;
     composer.requestSubmit();
   },
+});
+
+// Esc cuts off a spoken answer and any hands-free listening.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !(voicePlayback.speaking() || wake.listening())) return;
+  voicePlayback.stop();
+  wake.cancel();
 });
 
 function hashView() {

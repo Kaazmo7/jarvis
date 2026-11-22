@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.14.1). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.15.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -77,7 +77,18 @@ in the sidecar, only while the `wake-word` plugin is on.
 - `lite/static/wake-word.js` records until 1.2 s of quiet, transcribes via
   `/api/transcribe` (allowed with Voice or Hey Jarvis on) and sends the text.
   It then calls `POST /api/wake/resume`; detection is paused for up to 30 s
-  after a wake.
+  after a wake. A request counts as speech only after 300 ms above the
+  adaptive threshold.
+- Spoken replies (0.13.1) and follow-ups (0.15.0): a wake-word request's
+  answer is read aloud. When it plays to the end (`speak(text, onEnd)`),
+  `wake.followUp()` listens again for 5 s without the wake word. If nothing
+  is said, or the transcript matches `DONE` ("thanks", "never mind", "that's
+  all", the Whisper noise artifact "you"), it ends silently. Interrupt:
+  "Hey Jarvis" while speaking (the listener is live during playback), or Esc,
+  which stops playback and cancels any capture. A stopped reply never opens a
+  follow-up. Checked live with a fake mic built from `/api/voice/speak` clips:
+  wake → answer → follow-up answered → silence ended it; Esc cut off a long
+  answer.
 - Models are staged by `desktop-lite/stage-wake.py` from the openWakeWord
   v0.5.1 release with pinned SHA-256s into `.build/wake-models` (shipped as
   `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
@@ -156,7 +167,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.14.1)
+## Status (0.15.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

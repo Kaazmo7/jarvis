@@ -36,7 +36,8 @@ export function installVoicePlayback(stopButton, onError) {
     stopButton.hidden = true;
   }
 
-  async function speak(text) {
+  // onEnd runs only when the reply plays to the end, not when it is stopped.
+  async function speak(text, onEnd) {
     stop();
     const call = new AbortController();
     controller = call;
@@ -53,7 +54,11 @@ export function installVoicePlayback(stopButton, onError) {
       if (controller !== call) return;
       source = URL.createObjectURL(wav);
       audio = new Audio(source);
-      audio.addEventListener("ended", () => { if (controller === call) stop(); }, { once: true });
+      audio.addEventListener("ended", () => {
+        if (controller !== call) return;
+        stop();
+        onEnd?.();
+      }, { once: true });
       audio.addEventListener("error", () => {
         if (controller === call) {
           stop();
@@ -70,5 +75,5 @@ export function installVoicePlayback(stopButton, onError) {
 
   stopButton.addEventListener("click", stop);
   window.addEventListener("pagehide", stop);
-  return { speak, stop };
+  return { speak, stop, speaking: () => Boolean(controller) };
 }

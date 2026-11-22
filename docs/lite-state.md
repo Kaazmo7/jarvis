@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.13.1). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.14.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -119,11 +119,26 @@ powershell -ExecutionPolicy Bypass -File .\desktop-lite\release.ps1 -WhatsNew "O
 
 It refuses to run with uncommitted or unpushed changes or an existing tag,
 builds with the Google client ID from `.build/app-client-id.txt`, and
-publishes `Jarvis Lite Setup <version>.exe` as GitHub Release `lite-v<version>`
-with install notes. It passes `--latest=false` so full Jarvis's `v*` release
-stays the repository's Latest, and `lite-v*` tags don't match `release.yml`'s
-`v*` trigger. The repo is private: testers need collaborator access, and
-Google sign-in needs them added as OAuth test users. First-run onboarding is
+publishes `Jarvis-Lite-Setup-<version>.exe`, its `.blockmap` and `latest.yml`
+as Release `v<version>` (marked Latest) on the **public** repo
+`Kaazmo7/jarvis-lite-releases`. That repo holds only release assets and a
+README; source stays in this private repo. The public repo exists because
+electron-updater can't read a private repo's releases without a token built
+into the installer.
+
+Auto-update (0.14.0+): `desktop-lite/main.js` `configureAutoUpdates()` uses
+electron-updater's GitHub provider from `build.publish` in `package.json`.
+It checks at launch and every 12 h, asks before downloading and before
+restarting, stops the sidecar before `quitAndInstall(true, true)`, and
+"Later" after a download sets `autoInstallOnAppQuit`. The `artifactName`
+uses dashes so the asset name GitHub stores matches `latest.yml`; spaces
+would become dots and break the download. Releases 0.13.1 and older are
+`lite-v*` releases on the private repo and have no updater.
+
+Google sign-in still needs each tester added as an OAuth test user. The
+installer carries the desktop OAuth client ID and secret, which are now
+publicly downloadable; Google treats installed-app secrets as non-confidential.
+First-run onboarding is
 the setup card in the empty chat (`#setup-card`), backed by
 `docs/jarvis-lite.md#getting-started`.
 
@@ -141,7 +156,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.13.1)
+## Status (0.14.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

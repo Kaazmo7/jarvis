@@ -1,6 +1,6 @@
 {
   "name": "jarvis-lite-desktop",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "description": "Jarvis Lite for Windows",
   "author": "Jarvis",
@@ -42,7 +42,17 @@
       "perMachine": false,
       "oneClick": true,
       "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Jarvis-Lite-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Kaazmo7",
+      "repo": "jarvis-lite-releases",
+      "releaseType": "release"
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

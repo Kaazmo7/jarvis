@@ -3,6 +3,7 @@ const { execFile, spawn } = require("node:child_process");
 const path = require("node:path");
 const readline = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
+const { autoUpdater } = require("electron-updater");
 
 let backend;
 let mainWindow;
@@ -175,6 +176,74 @@ async function createWindow(origin) {
   if (!stopping && !(launchedHidden && background)) window.show();
 }
 
+function askUser(options) {
+  // At sign-in the window is hidden in the tray; a parentless dialog still appears.
+  const parent = mainWindow?.isVisible() ? mainWindow : undefined;
+  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+}
+
+function configureAutoUpdates() {
+  // Packaged builds check the public releases repository in package.json's "publish".
+  // Downloading and restarting both wait for the user.
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+  const declined = new Set();
+  let busy = false;
+
+  autoUpdater.on("update-available", async (info) => {
+    if (busy || declined.has(info.version)) return;
+    busy = true;
+    const { response } = await askUser({
+      type: "info",
+      buttons: ["Download update", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Jarvis Lite update available",
+      message: `Jarvis Lite ${info.version} is available. You have ${app.getVersion()}.`,
+      detail: "Download it now? You can keep using Jarvis Lite while it downloads.",
+    });
+    if (response === 0) {
+      autoUpdater.downloadUpdate().catch(updateFailed);
+    } else {
+      declined.add(info.version);
+      busy = false;
+    }
+  });
+  autoUpdater.on("update-downloaded", async (info) => {
+    const { response } = await askUser({
+      type: "info",
+      buttons: ["Restart and update", "Later"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Jarvis Lite update ready",
+      message: `Jarvis Lite ${info.version} has been downloaded.`,
+      detail: "Restart now to install it. Your chats and settings are kept. Choose Later to install it the next time you quit.",
+    });
+    if (response === 0) void installUpdate();
+    else autoUpdater.autoInstallOnAppQuit = true;
+  });
+  function updateFailed(error) {
+    // No network or a missing release must never stop Jarvis Lite from working.
+    busy = false;
+    console.error("Jarvis Lite update:", error?.message ?? error);
+  }
+  autoUpdater.on("error", updateFailed);
+  const check = () => { if (!busy) autoUpdater.checkForUpdates().catch(updateFailed); };
+  check();
+  // Jarvis Lite can stay in the tray for days, so check again twice a day.
+  setInterval(check, 12 * 60 * 60 * 1000).unref();
+}
+
+async function installUpdate() {
+  if (stopping) return;
+  stopping = true;
+  // The sidecar holds files the installer replaces, so stop it first.
+  await stopBackend();
+  mayQuit = true;
+  autoUpdater.quitAndInstall(true, true);
+}
+
 function waitForExit(child, milliseconds) {
   if (backend !== child) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -227,6 +296,7 @@ if (!app.requestSingleInstanceLock()) {
     try {
       const origin = await startBackend();
       if (!stopping) await createWindow(origin);
+      if (!stopping) configureAutoUpdates();
     } catch (error) {
       if (stopping) return;
       dialog.showErrorBox("Could not open Jarvis Lite", error.message);

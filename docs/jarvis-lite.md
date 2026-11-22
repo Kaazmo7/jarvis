@@ -8,10 +8,9 @@ selected conversation to NVIDIA.
 
 For Windows 10 or 11 (64-bit). Setup takes about five minutes.
 
-1. **Download** `Jarvis.Lite.Setup.<version>.exe` from the latest
-   [Jarvis Lite release](https://github.com/Kaazmo7/jarvis/releases) (look for
-   a release named "Jarvis Lite"). The repository is private, so the owner has
-   to add your GitHub account as a collaborator first.
+1. **Download** `Jarvis-Lite-Setup-<version>.exe` from the
+   [latest Jarvis Lite release](https://github.com/Kaazmo7/jarvis-lite-releases/releases/latest).
+   No GitHub account is needed.
 2. **Run the installer.** It isn't code-signed, so Windows may show
    "Windows protected your PC". Choose **More info**, then **Run anyway**. The
    app installs for your account only and opens when it finishes.
@@ -39,8 +38,12 @@ Chats, notes and settings stay on your PC in `%USERPROFILE%\.jarvis-lite`.
 Each message and the recent messages of that chat go to NVIDIA. Speech is
 transcribed on your PC; the wake word is detected on your PC.
 
-To update, download the newer installer from the same releases page and run
-it. Your chats and settings are kept.
+Jarvis Lite updates itself from 0.14.0 on. When it starts, and twice a day
+while it runs in the tray, it checks for a newer release. It asks before it
+downloads anything and again before it restarts. If you choose **Later** after
+the download, the update installs the next time you quit. Your chats and
+settings are kept. Versions before 0.14.0 can't update themselves: install
+0.14.0 once by hand.
 
 ## Windows desktop application
 

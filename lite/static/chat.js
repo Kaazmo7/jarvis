@@ -52,6 +52,8 @@ let preferences = loadPreferences();
 let voiceAvailable = null;
 let voicePlaybackAvailable = false;
 let dictatedDraft = false;
+// Set for the one message sent hands-free after "Hey Jarvis"; its reply is read aloud.
+let wakeRequest = false;
 let currentView = "chat";
 let keySaving = false;
 let keyStateVersion = 0;
@@ -476,6 +478,8 @@ input.addEventListener("keydown", (event) => {
 
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const spokenRequest = wakeRequest;
+  wakeRequest = false;
   const content = input.value.trim();
   if (locked() || loadingHistory || mentions.pending() || computer.reviewing() || !content) return;
   const attached = mentions.context();
@@ -509,6 +513,7 @@ composer.addEventListener("submit", async (event) => {
       }),
     });
     if (result.computer_proposal) {
+      if (spokenRequest) void voicePlayback.speak("I need your approval on screen before I start that task.");
       input.value = content;
       computer.prepare({ task: content, conversation_id: conversationId,
         deliverable: result.computer_proposal.deliverable, ...(attached ?? {}) },
@@ -520,8 +525,8 @@ composer.addEventListener("submit", async (event) => {
     conversations = [result.conversation, ...conversations.filter((item) => item.id !== conversationId)];
     messages = result.messages;
     const reply = messages.at(-1);
-    if (dictatedDraft && voicePlaybackAvailable && preferences.speakReplies && currentView === "chat" &&
-        !settingsDialog.open && reply?.role === "assistant") {
+    const readAloud = spokenRequest || (dictatedDraft && voicePlaybackAvailable && preferences.speakReplies);
+    if (readAloud && currentView === "chat" && !settingsDialog.open && reply?.role === "assistant") {
       void voicePlayback.speak(reply.content);
     }
     dictatedDraft = false;
@@ -539,6 +544,7 @@ composer.addEventListener("submit", async (event) => {
     input.value = content;
     if (error.code === "note_stale" || error.code === "context_stale") mentions.clear();
     inform(error.message);
+    if (spokenRequest) void voicePlayback.speak(error.message);
   } finally {
     pendingMessage = "";
     renderMessages();
@@ -579,7 +585,9 @@ installWakeWord({
     if (hashView() !== "chat") location.hash = "chat";
     input.value = text.slice(0, input.maxLength);
     updateControls();
-    if (!send.disabled) composer.requestSubmit();
+    if (send.disabled) return;
+    wakeRequest = true;
+    composer.requestSubmit();
   },
 });
 

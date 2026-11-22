@@ -22,7 +22,8 @@ For Windows 10 or 11 (64-bit). Setup takes about five minutes.
    The key is kept in Windows Credential Manager on your PC.
 4. **Turn on plugins** under **Plugins** in the sidebar. All are optional:
    - **Hey Jarvis**: say "Hey Jarvis", then your request. Jarvis chimes,
-     records until you stop talking, transcribes on your PC and sends. While
+     records until you stop talking, transcribes on your PC, sends, and reads
+     the answer aloud. Say "Hey Jarvis" again to interrupt. While
      it is on, Jarvis stays in the tray when you close the window and starts
      when you sign in to Windows. The bar above the message box shows that it
      hears you.

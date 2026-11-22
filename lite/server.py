@@ -348,6 +348,10 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         # Hey Jarvis transcribes the request it hears, so it needs Whisper even with Voice off.
         return (plugins.is_enabled("voice") or plugins.is_enabled("wake-word")) and find_spec("faster_whisper") is not None
 
+    def speech_available() -> bool:
+        # Hey Jarvis answers aloud, so Windows speech works with it even when Voice is off.
+        return sys.platform == "win32" and (voice_available() or plugins.is_enabled("wake-word"))
+
     @app.get("/")
     @app.get("/lite")
     def index():
@@ -366,7 +370,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         }
         if getattr(sys, "frozen", False):
             result["desktop"] = True
-        if result["voice"] and sys.platform == "win32":
+        if speech_available():
             result["voice_playback"] = True
         result["wake_word"] = {"available": listener.available(), "listening": listener.listening,
                                "error": listener.error}
@@ -774,7 +778,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
 
     @app.post("/api/voice/speak")
     async def speak(request: Request, speech: SpeechRequest):
-        if sys.platform != "win32" or not await asyncio.to_thread(voice_available):
+        if not await asyncio.to_thread(speech_available):
             raise HTTPException(404, "Local speech playback is unavailable.")
         if request.app.state.speech_lock.locked():
             raise HTTPException(409, "Jarvis is already preparing speech.")

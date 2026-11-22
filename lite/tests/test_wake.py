@@ -137,3 +137,11 @@ class WakeRouteTests(unittest.TestCase):
                     "Origin": "http://localhost:8001", "Content-Type": "audio/webm"})
             self.assertEqual(reply.json(), {"text": "what time is it"})
             transcribe.assert_called_once_with(b"audio")
+            # It also answers aloud with the Windows voice, without the Voice plugin.
+            with patch.object(wake.sys, "platform", "win32"), patch("lite.server.sys") as platform,                     patch("lite.server.voice.speak", return_value=b"RIFFwave") as speak:
+                platform.platform = "win32"
+                self.assertTrue(client.get("/api/status").json()["voice_playback"])
+                spoken = client.post("/api/voice/speak", json={"text": "It is noon."},
+                                     headers={"Origin": "http://localhost:8001"})
+            self.assertEqual(spoken.content, b"RIFFwave")
+            speak.assert_called_once_with("It is noon.")

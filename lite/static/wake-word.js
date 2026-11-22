@@ -4,7 +4,11 @@ const MIME_TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opu
 const SPEECH_LEVEL = 0.02;   // RMS of float samples that counts as speaking
 const END_SILENCE_MS = 1200; // stop after this much quiet once speech started
 const NO_SPEECH_MS = 6000;   // give up if no request follows the wake word
+const FOLLOW_UP_MS = 5000;   // how long to wait for a follow-up after a spoken answer
+const SPEECH_FRAMES = 3;     // 300 ms of speech, so a door slam is not a request
 const MAX_MS = 15000;
+// Saying one of these to a follow-up ends the conversation instead of sending it.
+const DONE = /^(?:no[,.]?\s*)?(?:thanks?(?: you)?|thank you|that'?s (?:all|it)|never ?mind|stop|nothing|no|you)(?:,? jarvis)?[.!]*$/i;
 const NEAR_SCORE = 0.2;      // wake-word match that counts as "almost heard it"
 const POLL_MS = 250;
 const IDLE_POLL_MS = 2000;   // while the plugin is off
@@ -16,6 +20,7 @@ function meterWidth(level) {
 
 export function installWakeWord({ indicator, meter, label, busy, onState, onText, onError }) {
   let active = false;
+  let cancelled = false;
   let audio;
 
   function show(state, text, level) {
@@ -69,10 +74,11 @@ export function installWakeWord({ indicator, meter, label, busy, onState, onText
     void fetch("/api/wake/resume", { method: "POST" }).catch(() => {});
   }
 
-  function untilRequestEnds(analyser) {
+  function untilRequestEnds(analyser, followUp) {
     const samples = new Float32Array(analyser.fftSize);
     const started = performance.now();
-    let heard = false;
+    const text = followUp ? "Listening for a follow-up… (Esc to stop)" : "Listening for your request…";
+    let speechFrames = 0;
     let quietSince = started;
     let floor = Infinity;
     return new Promise((resolve) => {
@@ -80,34 +86,38 @@ export function installWakeWord({ indicator, meter, label, busy, onState, onText
         analyser.getFloatTimeDomainData(samples);
         const level = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
         const now = performance.now();
-        show("request", "Listening for your request…", level);
+        show("request", text, level);
         // In a noisy room, speech has to stand out from the quietest level heard so far.
         floor = Math.min(floor, level);
         if (level >= Math.max(SPEECH_LEVEL, floor * 2)) {
-          heard = true;
+          speechFrames += 1;
           quietSince = now;
         }
-        if ((heard && now - quietSince >= END_SILENCE_MS) || (!heard && now - started >= NO_SPEECH_MS)
-            || now - started >= MAX_MS) {
+        const heard = speechFrames >= SPEECH_FRAMES;
+        if (cancelled || (heard && now - quietSince >= END_SILENCE_MS)
+            || (!heard && now - started >= (followUp ? FOLLOW_UP_MS : NO_SPEECH_MS)) || now - started >= MAX_MS) {
           clearInterval(timer);
-          resolve(heard);
+          resolve(heard && !cancelled);
         }
       }, 100);
     });
   }
 
-  async function capture() {
+  // followUp: listen right after a spoken answer, without the wake word.
+  async function capture(followUp = false) {
     if (active || busy()) {
-      resumeListening();
+      if (!followUp) resumeListening();
       return;
     }
     active = true;
+    cancelled = false;
     let stream;
     let context;
     onError("");
     onState("recording");
     chime(true);
-    show("request", "Heard “Hey Jarvis”. Listening for your request…", 0);
+    show("request", followUp ? "Listening for a follow-up… (Esc to stop)"
+      : "Heard “Hey Jarvis”. Listening for your request…", 0);
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       context = new AudioContext();
@@ -122,12 +132,13 @@ export function installWakeWord({ indicator, meter, label, busy, onState, onText
       });
       const stopped = new Promise((resolve) => recorder.addEventListener("stop", resolve, { once: true }));
       recorder.start();
-      const heard = await untilRequestEnds(analyser);
+      const heard = await untilRequestEnds(analyser, followUp);
       recorder.stop();
       await stopped;
       chime(false);
       if (!heard) {
-        onError("Jarvis heard the wake word but no request after it.");
+        // Silence after an answer just ends the conversation.
+        if (!followUp && !cancelled) onError("Jarvis heard the wake word but no request after it.");
         return;
       }
       onState("transcribing");
@@ -136,6 +147,7 @@ export function installWakeWord({ indicator, meter, label, busy, onState, onText
       const reply = await fetch("/api/transcribe", { method: "POST", body: audioBlob });
       const data = await reply.json().catch(() => ({}));
       if (!reply.ok) throw new Error(data.detail || "Could not transcribe that request.");
+      if (cancelled || (followUp && (!data.text || DONE.test(data.text.trim())))) return;
       if (data.text) onText(data.text);
       else onError("No speech was detected after the wake word.");
     } catch (error) {
@@ -153,4 +165,10 @@ export function installWakeWord({ indicator, meter, label, busy, onState, onText
 
   window.addEventListener("jarvis-lite-wake", () => void capture());
   void poll();
+  return {
+    followUp: () => void capture(true),
+    listening: () => active,
+    // Esc: stop listening and send nothing.
+    cancel: () => { if (active) cancelled = true; },
+  };
 }

@@ -4,7 +4,9 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-DEFAULT_MODEL = "google/gemma-4-31b-it"
+# Chosen by benchmark on 2026-11-22: all 43 graded tasks passed, fastest worst-case of the
+# perfect scorers. Gemma 4 31B, the previous default, stopped answering on NVIDIA's free tier.
+DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 ROOT = Path(__file__).resolve().parents[1]
 
 

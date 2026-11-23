@@ -1,12 +1,12 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.15.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.16.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
 A barebones, standalone Windows desktop app that lives in this repo but shares
-no code with Full Jarvis. Chat goes to NVIDIA NIM (`google/gemma-4-31b-it`
-by default). The composer saves a device-wide model choice in the history
+no code with Full Jarvis. Chat goes to NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b`
+by default since 0.16.0; see "Default model benchmark" below). The composer saves a device-wide model choice in the history
 database. **Use app default** restores the model set by `JARVIS_LITE_MODEL`
 or the built-in default. Everything else is opt-in plugins.
 
@@ -153,6 +153,28 @@ First-run onboarding is
 the setup card in the empty chat (`#setup-card`), backed by
 `docs/jarvis-lite.md#getting-started`.
 
+## Default model benchmark
+
+`lite/model_benchmark.py` sends graded tasks through `provider_turn`, so models
+get exactly what the app sends. The easy set has 11 tasks × 2 runs: facts,
+reasoning, format rules, chat memory, code run against tests, and Gmail tool use
+and non-use. The `--hard` set has 7 tasks × 3 runs: multi-step math, strict JSON,
+admitting it doesn't know, Roman-numeral code, and a prompt injection inside a
+tool result.
+
+Results on 2026-11-22:
+- Gemma 4 31B (the old default) and GLM 5.3 Flash timed out. Both Gemma 3
+  models return 404.
+- Nemotron 3 Ultra and Nemotron 3.5 Super VL each scored 43/43. Ultra's
+  slowest tenth was 7.5 s, Super's 14.7 s, so Ultra became the default.
+- Lightning scored 42 and Nano Omni 41.
+- Bolt is the fastest (0.2–0.6 s) but fails multi-step math.
+- Step 5, Muse Glimmer, Kimi, MiniMax and Mistral Large lost points to timeouts
+  or 429s under 4-way concurrency.
+
+Rerun when NVIDIA's catalog changes. Users with no saved choice follow
+`DEFAULT_MODEL`.
+
 ## Testing
 
 ```powershell
@@ -167,7 +189,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.15.0)
+## Status (0.16.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

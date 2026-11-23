@@ -34,9 +34,9 @@ STATIC = Path(__file__).with_name("static")
 # NVIDIA's public inventory includes non-chat endpoints. Use known chat IDs
 # and entries with explicit chat metadata, with manual entry for other IDs.
 CHAT_MODELS = frozenset({
-    "google/gemma-3-4b-it", "google/gemma-3-12b-it", DEFAULT_MODEL,
+    "google/gemma-3-4b-it", "google/gemma-3-12b-it", "google/gemma-4-31b-it",
     "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro",
-    "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-bolt-e4b",
+    DEFAULT_MODEL, "nvidia/nemotron-3.5-bolt-e4b",
     "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "stepfun-ai/step-5-preview", "z-ai/glm-5.3-flash",
 })
@@ -149,7 +149,7 @@ async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, mes
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
-    if model == DEFAULT_MODEL:
+    if model == "google/gemma-4-31b-it":
         body["chat_template_kwargs"] = {"enable_thinking": False}
     if verification:
         if model == "nvidia/nemotron-3.5-lightning-30b-a3b":

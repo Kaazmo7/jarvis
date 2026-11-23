@@ -109,7 +109,7 @@ export function installModelPicker({ request }) {
     event.preventDefault();
     const model = custom.value.trim();
     if (/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(model)) void choose(model);
-    else inform("Enter a model ID such as google/gemma-4-31b-it.");
+    else inform("Enter a model ID such as nvidia/nemotron-3-ultra-550b-a55b.");
   });
   return { setModel };
 }

@@ -147,6 +147,12 @@
 .key-controls button:hover:not(:disabled) { opacity: .86; }
 .key-controls button:disabled { background: var(--soft); color: var(--subtle); }
 .key-feedback { color: var(--good); }
+.custom-models { display: grid; gap: .35rem; margin: .2rem 0 .6rem; padding: 0; list-style: none; }
+.custom-models:empty { display: none; }
+.custom-models li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: .5rem; }
+.custom-models code { min-width: 0; overflow-wrap: anywhere; font-size: .82rem; }
+.custom-models button { flex: none; padding: .3rem .6rem; border: 1px solid var(--strong-line); border-radius: .4rem; background: transparent; color: var(--ink); font-size: .76rem; }
+.custom-models button:hover:not(:disabled) { background: var(--soft); }
 .key-feedback[data-error="true"] { color: var(--warning); }
 .plugin-feedback {
   margin: 0 0 .9rem;

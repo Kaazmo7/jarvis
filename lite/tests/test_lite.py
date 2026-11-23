@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from lite.history import ConversationChanged, History
 from lite import research
-from lite.server import create_app
+from lite.server import MAX_CUSTOM_MODELS, create_app
 from lite.settings import DEFAULT_MODEL, Settings
 
 SETTINGS_ENDPOINT = "/api/settings/nvidia-key"
@@ -218,6 +218,31 @@ class LiteTests(unittest.TestCase):
             self.assertEqual(self.requests[-1]["model"], chosen)
             self.assertNotIn("chat_template_kwargs", self.requests[-1])
             self.assertEqual(client.put("/api/settings/model", json={"model": None}).json()["model"], DEFAULT_MODEL)
+
+    def test_saved_models_join_the_catalog_and_persist(self):
+        def provider(request):
+            return httpx.Response(200, json={"data": [{"id": DEFAULT_MODEL}, {"id": "google/gemma-3-4b-it"}]})
+
+        mine = "example/brand-new-model"
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            # Dead models NVIDIA still lists stay out of the picker.
+            self.assertEqual(client.get("/api/models").json(), {"models": [DEFAULT_MODEL]})
+            self.assertEqual(client.post("/api/settings/custom-models", json={"model": "not a model"}).status_code, 422)
+            self.assertEqual(client.post("/api/settings/custom-models", json={"model": mine},
+                                         headers={"Origin": "https://other.example"}).status_code, 403)
+            self.assertEqual(client.post("/api/settings/custom-models", json={"model": mine}).json(), {"models": [mine]})
+            self.assertEqual(client.post("/api/settings/custom-models", json={"model": mine}).json(), {"models": [mine]})
+            self.assertEqual(client.get("/api/models").json(), {"models": [mine, DEFAULT_MODEL]})
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            self.assertEqual(client.get("/api/settings/custom-models").json(), {"models": [mine]})
+            for number in range(MAX_CUSTOM_MODELS - 1):
+                self.assertEqual(client.post("/api/settings/custom-models", json={"model": f"example/m{number}"}).status_code, 200)
+            full = client.post("/api/settings/custom-models", json={"model": "example/one-too-many"})
+            self.assertEqual(full.status_code, 400)
+            self.assertIn("up to 20", full.json()["detail"])
+            remaining = client.delete("/api/settings/custom-models", params={"model": mine}).json()["models"]
+            self.assertNotIn(mine, remaining)
+            self.assertEqual(len(remaining), MAX_CUSTOM_MODELS - 1)
 
     def test_chat_uses_nvidia_and_reopens_persistent_history(self):
         with self.client(api_key="test-only-key") as client:

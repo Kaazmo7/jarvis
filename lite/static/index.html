@@ -366,6 +366,21 @@
               <div class="model-setting">
                 <span>Model</span><code id="model-value">Checking…</code>
               </div>
+              <form class="key-form" id="custom-models-form" autocomplete="off">
+                <div class="setting-row">
+                  <div>
+                    <label for="custom-models-input">Your models</label>
+                    <p id="custom-models-description">Add any NVIDIA model ID, such as a model NVIDIA just released. Saved models appear in the model picker.</p>
+                  </div>
+                </div>
+                <ul class="custom-models" id="custom-models-list" aria-label="Your saved models"></ul>
+                <div class="key-controls">
+                  <input type="text" id="custom-models-input" maxlength="200" placeholder="nvidia/model-name"
+                         autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="custom-models-description">
+                  <button type="submit" id="custom-models-add">Add model</button>
+                </div>
+                <p class="key-feedback" id="custom-models-feedback" role="status" hidden></p>
+              </form>
               <form class="key-form" id="nvidia-key-form" method="post" autocomplete="off">
                 <div class="setting-row">
                   <div>

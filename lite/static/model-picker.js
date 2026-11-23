@@ -111,5 +111,62 @@ export function installModelPicker({ request }) {
     if (/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(model)) void choose(model);
     else inform("Enter a model ID such as nvidia/nemotron-3-ultra-550b-a55b.");
   });
+  // Settings > Connections: model IDs saved for the picker.
+  const savedList = byId("custom-models-list");
+  const savedForm = byId("custom-models-form");
+  const savedInput = byId("custom-models-input");
+  const savedFeedback = byId("custom-models-feedback");
+
+  function savedInform(message, error = false) {
+    savedFeedback.textContent = message;
+    savedFeedback.dataset.error = String(error);
+    savedFeedback.hidden = !message;
+  }
+
+  function renderSaved(saved) {
+    savedList.replaceChildren(...saved.map((model) => {
+      const item = document.createElement("li");
+      const name = document.createElement("code");
+      name.textContent = model;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${model}`);
+      remove.addEventListener("click", () => void updateSaved(
+        `/api/settings/custom-models?model=${encodeURIComponent(model)}`, { method: "DELETE" }, `Removed ${model}.`));
+      item.append(name, remove);
+      return item;
+    }));
+  }
+
+  async function updateSaved(url, options, done) {
+    const controls = [savedInput, byId("custom-models-add"), ...savedList.querySelectorAll("button")];
+    for (const control of controls) control.disabled = true;
+    try {
+      renderSaved((await request(url, options)).models);
+      savedInform(done);
+      return true;
+    } catch (error) {
+      savedInform(error.message, true);
+      return false;
+    } finally {
+      for (const control of controls) control.disabled = false;
+    }
+  }
+
+  savedForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const model = savedInput.value.trim();
+    if (!/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(model)) {
+      savedInform("Enter a model ID such as nvidia/nemotron-3-ultra-550b-a55b.", true);
+      return;
+    }
+    const added = await updateSaved("/api/settings/custom-models", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }),
+    }, `Added ${model}. Choose it from the model picker.`);
+    if (added) savedInput.value = "";
+  });
+  request("/api/settings/custom-models").then((result) => renderSaved(result.models)).catch(() => {});
+
   return { setModel };
 }

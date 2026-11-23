@@ -280,7 +280,7 @@ supplied as an environment variable or in the project’s `.env`.
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `NVIDIA_API_KEY` | Empty | Fallback when Settings has no saved key |
-| `JARVIS_LITE_MODEL` | `google/gemma-4-31b-it` | Model used when **Use app default** is selected |
+| `JARVIS_LITE_MODEL` | `nvidia/nemotron-3-ultra-550b-a55b` | Model used when **Use app default** is selected |
 | `JARVIS_LITE_HOME` | `~/.jarvis-lite` | Location of `history.sqlite3` |
 | `JARVIS_LITE_PORT` | `8001` | HTTP port on the loopback interface |
 | `JARVIS_LITE_VOICE` | `false` | Initial Voice plugin state when no preference has been saved |

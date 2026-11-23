@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StringConstraints, ValidationError
@@ -33,13 +33,16 @@ NVIDIA_API = "https://integrate.api.nvidia.com/v1"
 STATIC = Path(__file__).with_name("static")
 # NVIDIA's public inventory includes non-chat endpoints. Use known chat IDs
 # and entries with explicit chat metadata, with manual entry for other IDs.
+# Gemma 3 (404), Gemma 4 31B and GLM 5.3 Flash (time out) were dropped on 2026-11-23
+# after lite/model_benchmark.py; users can still save any ID in Settings.
 CHAT_MODELS = frozenset({
-    "google/gemma-3-4b-it", "google/gemma-3-12b-it", "google/gemma-4-31b-it",
     "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro",
     DEFAULT_MODEL, "nvidia/nemotron-3.5-bolt-e4b",
     "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "stepfun-ai/step-5-preview", "z-ai/glm-5.3-flash",
+    "stepfun-ai/step-5-preview", "minimaxai/minimax-m3.1-flash", "meta/muse-glimmer-30b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "poolside/laguna-xs-2.1",
 })
+MAX_CUSTOM_MODELS = 20
 MODEL_ID = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
 CONTEXT_MESSAGES = 16
 TOOL_ROUNDS = 3
@@ -123,6 +126,10 @@ class PluginToggle(BaseModel):
 
 class ModelSelection(BaseModel):
     model: Annotated[str, StringConstraints(strip_whitespace=True, pattern=MODEL_ID)] | None
+
+
+class CustomModel(BaseModel):
+    model: Annotated[str, StringConstraints(strip_whitespace=True, pattern=MODEL_ID)]
 
 
 class PluginEntry(BaseModel):
@@ -394,7 +401,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 raise TypeError
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise HTTPException(502, "Could not load the NVIDIA catalog. You can still enter a model ID.") from None
-        choices = set()
+        # Saved IDs are listed even when NVIDIA's catalog does not mention them.
+        choices = set(history.custom_models())
         for entry in entries:
             model = entry.get("id") if isinstance(entry, dict) else None
             if isinstance(model, str) and re.fullmatch(MODEL_ID, model):
@@ -406,6 +414,21 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
     def set_model(update: ModelSelection):
         history.select_model(update.model)
         return {"model": update.model or config.model}
+
+    @app.get("/api/settings/custom-models")
+    def custom_models():
+        return {"models": history.custom_models()}
+
+    @app.post("/api/settings/custom-models")
+    def add_custom_model(addition: CustomModel):
+        if not history.add_custom_model(addition.model, MAX_CUSTOM_MODELS):
+            raise HTTPException(400, f"You can save up to {MAX_CUSTOM_MODELS} models. Remove one first.")
+        return {"models": history.custom_models()}
+
+    @app.delete("/api/settings/custom-models")
+    def remove_custom_model(model: Annotated[str, Query(pattern=MODEL_ID)]):
+        history.remove_custom_model(model)
+        return {"models": history.custom_models()}
 
     async def persist_nvidia_key(key: str) -> None:
         async with app.state.key_lock:

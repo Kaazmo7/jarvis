@@ -61,6 +61,10 @@ class History:
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     model TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS custom_models (
+                    model TEXT PRIMARY KEY,
+                    added_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS folders (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -89,6 +93,24 @@ class History:
                     "INSERT INTO chat_settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET model = excluded.model",
                     (model,),
                 )
+
+    def custom_models(self) -> list[str]:
+        with closing(self.connect()) as db:
+            return [row["model"] for row in db.execute("SELECT model FROM custom_models ORDER BY added_at, model")]
+
+    def add_custom_model(self, model: str, limit: int) -> bool:
+        """Saves a model ID for the picker; False when the list is already full."""
+        with closing(self.connect()) as db, db:
+            if db.execute("SELECT 1 FROM custom_models WHERE model = ?", (model,)).fetchone():
+                return True
+            if db.execute("SELECT COUNT(*) FROM custom_models").fetchone()[0] >= limit:
+                return False
+            db.execute("INSERT INTO custom_models VALUES (?, ?)", (model, _now()))
+            return True
+
+    def remove_custom_model(self, model: str) -> None:
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM custom_models WHERE model = ?", (model,))
 
     def list_conversations(self, archived: bool = False) -> list[dict]:
         with closing(self.connect()) as db:

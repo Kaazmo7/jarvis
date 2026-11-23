@@ -34,7 +34,11 @@ For Windows 10 or 11 (64-bit). Setup takes about five minutes.
    - **Google Workspace**: Gmail and Calendar. The Google sign-in is in
      testing mode, so the owner has to add your Google account as a test user
      before you can connect.
-5. **Try it.** Ask a question, attach a file with **+**, or say "Hey Jarvis".
+5. **Optional: pick a model.** Jarvis uses Nemotron 3 Ultra unless you
+   choose another model from the model name under the message box. To use a
+   model that isn't in that list, such as one NVIDIA just released, add its ID
+   in **Settings → Connections → Your models**.
+6. **Try it.** Ask a question, attach a file with **+**, or say "Hey Jarvis".
 
 Chats, notes and settings stay on your PC in `%USERPROFILE%\.jarvis-lite`.
 Each message and the recent messages of that chat go to NVIDIA. Speech is

@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.16.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.17.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -175,6 +175,17 @@ Results on 2026-11-22:
 Rerun when NVIDIA's catalog changes. Users with no saved choice follow
 `DEFAULT_MODEL`.
 
+Picker list (0.17.0): `/api/models` shows NVIDIA catalog entries that are in
+`CHAT_MODELS` or typed `llm`/`vlm`/`chat`, plus the user's saved IDs, which
+appear even when the catalog doesn't list them. The dead Gemma 3/4 and GLM 5.3
+Flash IDs were dropped from `CHAT_MODELS`. The four models that answered in the
+benchmark but are untyped in the catalog were added (MiniMax M3.1 Flash, Muse
+Glimmer, Nemotron 3 Nano Omni, Laguna XS 2.1). Saved IDs come from **Settings →
+Connections → Your models**, are stored in the `custom_models` table, and are
+capped at `MAX_CUSTOM_MODELS` (20). Routes:
+`GET|POST /api/settings/custom-models` and
+`DELETE /api/settings/custom-models?model=`.
+
 ## Testing
 
 ```powershell
@@ -189,7 +200,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.16.0)
+## Status (0.17.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

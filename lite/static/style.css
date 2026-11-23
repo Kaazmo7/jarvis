@@ -316,3 +316,12 @@ a { color: inherit; text-decoration: none; }
 .message-sources { margin-top: .65rem; color: var(--muted); font-size: .8rem; }
 .message-sources ol { margin: .35rem 0 0; padding-left: 1.5rem; }
 .message-sources a { color: var(--ink); overflow-wrap: anywhere; }
+
+/* Streaming reply: a playful waiting line until text arrives. */
+.thinking { display: flex; align-items: center; gap: .5rem; margin: 0; color: var(--muted); font-size: .9rem; }
+.thinking[hidden] { display: none; }
+.thinking-spinner { display: inline-block; color: var(--accent); font-size: 1.05rem; line-height: 1; animation: thinking-spin 2.4s linear infinite, thinking-pulse 1.2s ease-in-out infinite; }
+.live-reply .markdown + .thinking { margin-top: .6rem; }
+@keyframes thinking-spin { to { transform: rotate(360deg); } }
+@keyframes thinking-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .thinking-spinner { animation: none; } }

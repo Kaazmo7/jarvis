@@ -219,6 +219,42 @@ class LiteTests(unittest.TestCase):
             self.assertNotIn("chat_template_kwargs", self.requests[-1])
             self.assertEqual(client.put("/api/settings/model", json={"model": None}).json()["model"], DEFAULT_MODEL)
 
+    def streaming_provider(self, pieces, status=200):
+        def provider(request):
+            body = json.loads(request.content)
+            self.requests.append(body)
+            if status != 200:
+                return httpx.Response(status, json={"detail": "provider detail is private"})
+            self.assertTrue(body["stream"])
+            chunks = [{"choices": [{"delta": {"content": piece}}]} for piece in pieces]
+            chunks.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+            text = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+            return httpx.Response(200, text=text, headers={"Content-Type": "text/event-stream"})
+        return provider
+
+    def stream_events(self, client, message):
+        with client.stream("POST", "/api/chat/stream", json={"message": message}) as response:
+            self.assertEqual(response.headers["content-type"], "application/x-ndjson")
+            return [json.loads(line) for line in response.iter_lines() if line]
+
+    def test_chat_stream_sends_text_as_it_arrives_then_saves_the_turn(self):
+        pieces = ["<|channel>thought", "hidden plan<channel|>", "Hello", " there", "!"]
+        with self.client(transport=self.streaming_provider(pieces), api_key=self.expected_key) as client:
+            events = self.stream_events(client, "Hi")
+            deltas = [event["text"] for event in events if event["type"] == "delta"]
+            self.assertEqual(deltas, ["Hello", " there", "!"])
+            done = events[-1]
+            self.assertEqual(done["type"], "done")
+            self.assertEqual([m["content"] for m in done["messages"]], ["Hi", "Hello there!"])
+            saved = client.get(f"/api/conversations/{done['conversation']['id']}").json()["messages"]
+            self.assertEqual(saved[-1]["content"], "Hello there!")
+
+    def test_chat_stream_reports_provider_errors_as_an_event(self):
+        with self.client(transport=self.streaming_provider([], status=429), api_key=self.expected_key) as client:
+            events = self.stream_events(client, "Hi")
+        self.assertEqual(events, [{"type": "error", "status": 429,
+                                   "detail": "NVIDIA is rate limiting requests. Wait a moment and try again."}])
+
     def test_saved_models_join_the_catalog_and_persist(self):
         def provider(request):
             return httpx.Response(200, json={"data": [{"id": DEFAULT_MODEL}, {"id": "google/gemma-3-4b-it"}]})

@@ -16,7 +16,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StringConstraints, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -43,6 +43,12 @@ CHAT_MODELS = frozenset({
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "poolside/laguna-xs-2.1",
 })
 MAX_CUSTOM_MODELS = 20
+# What the streaming page shows while a tool runs.
+TOOL_STATUS = {
+    "search_web": "Searching the web", "open_web_source": "Reading a source",
+    "search_gmail": "Checking Gmail", "search_calendar": "Checking your calendar",
+    "draft_email": "Drafting the email", "draft_calendar_event": "Drafting the event",
+}
 MODEL_ID = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
 CONTEXT_MESSAGES = 16
 TOOL_ROUNDS = 3
@@ -149,15 +155,99 @@ COMPUTER_PROPOSAL_SCHEMA = {
 }
 
 
-async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None,
-                        *, verification=False) -> dict:
-    headers = {"Authorization": f"Bearer {api_key}"}
-    body = {"model": model, "messages": messages, "stream": False, "max_tokens": 8192}
+def raise_for_provider(status: int, text: str, tools=None) -> None:
+    if status in (401, 403):
+        raise HTTPException(502, "NVIDIA rejected the key or denied access to this model. Check your API key.")
+    if status == 402:
+        raise HTTPException(502, "NVIDIA reported insufficient API credits.")
+    if status == 404:
+        raise HTTPException(502, "This model is unavailable. Choose another model in the composer and retry.")
+    if status == 429:
+        raise HTTPException(429, "NVIDIA is rate limiting requests. Wait a moment and try again.")
+    if tools and status in (400, 422):
+        detail = text[:2000].lower().replace("_", " ")
+        if ("tool" in detail or "function calling" in detail) and any(
+            phrase in detail for phrase in ("not supported", "does not support", "unsupported", "not enabled")
+        ):
+            raise HTTPException(502, {"code": "tools_unsupported", "message": "This model does not support tools."})
+    if status != 200:
+        raise HTTPException(502, "NVIDIA could not complete the request. Try again.")
+
+
+def request_body(model: str, messages: list[dict], tools, stream: bool) -> dict:
+    body = {"model": model, "messages": messages, "stream": stream, "max_tokens": 8192}
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
     if model == "google/gemma-4-31b-it":
         body["chat_template_kwargs"] = {"enable_thinking": False}
+    return body
+
+
+THOUGHT_START, THOUGHT_END = "<|channel>thought", "<channel|>"
+
+
+def visible_text(text: str) -> str:
+    # Hide a leading thought channel (as reply_text does) while it is still streaming in.
+    if text.startswith(THOUGHT_START):
+        return text.partition(THOUGHT_END)[2]
+    return "" if THOUGHT_START.startswith(text) else text
+
+
+async def provider_stream(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None,
+                          *, on_text=None) -> dict:
+    """Like provider_turn, but streams: on_text gets each new piece of visible reply text."""
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
+    content, calls, finish, shown = "", {}, None, ""
+    try:
+        # A streamed reply keeps arriving, so it gets longer than a single response.
+        async with asyncio.timeout(180):
+            async with client.stream("POST", "chat/completions", headers=headers,
+                                     json=request_body(model, messages, tools, True)) as response:
+                if "text/event-stream" not in response.headers.get("content-type", ""):
+                    raw = (await response.aread()).decode("utf-8", "replace")
+                    raise_for_provider(response.status_code, raw, tools)
+                    # Queued (202) or unstreamed replies: ask again the usual way.
+                    return await provider_turn(client, api_key, model, messages, tools)
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:") or (data := line[5:].strip()) == "[DONE]":
+                        continue
+                    try:
+                        choice = (json.loads(data).get("choices") or [{}])[0]
+                    except (ValueError, AttributeError, IndexError):
+                        continue
+                    delta = choice.get("delta") or {}
+                    if isinstance(delta.get("content"), str):
+                        content += delta["content"]
+                        if on_text and len(text := visible_text(content).lstrip()) > len(shown):
+                            on_text(text[len(shown):])
+                            shown = text
+                    for part in delta.get("tool_calls") or []:
+                        call = calls.setdefault(part.get("index", len(calls)), {
+                            "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        call["id"] = part.get("id") or call["id"]
+                        function = part.get("function") or {}
+                        call["function"]["name"] += function.get("name") or ""
+                        call["function"]["arguments"] += function.get("arguments") or ""
+                    finish = choice.get("finish_reason") or finish
+    except (TimeoutError, httpx.TimeoutException) as error:
+        raise HTTPException(504, "NVIDIA took too long to respond. Try sending again.") from error
+    except httpx.RequestError as error:
+        raise HTTPException(502, "Could not reach NVIDIA. Check your connection and try again.") from error
+    message = {"role": "assistant", "content": content or None}
+    if calls:
+        message["tool_calls"] = [calls[index] for index in sorted(calls)]
+    if not content and not calls:
+        raise HTTPException(502, "NVIDIA returned no reply. Try sending again.")
+    if finish == "length" and not calls and not content.strip():
+        raise HTTPException(502, "NVIDIA's reply hit its length limit before any text. Try a shorter request.")
+    return message
+
+
+async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, messages: list[dict], tools=None,
+                        *, verification=False) -> dict:
+    headers = {"Authorization": f"Bearer {api_key}"}
+    body = request_body(model, messages, tools, False)
     if verification:
         if model == "nvidia/nemotron-3.5-lightning-30b-a3b":
             # Leave space for the verdict after the model's reasoning tokens.
@@ -177,22 +267,7 @@ async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, mes
     except httpx.RequestError as error:
         raise HTTPException(502, "Could not reach NVIDIA. Check your connection and try again.") from error
 
-    if response.status_code in (401, 403):
-        raise HTTPException(502, "NVIDIA rejected the key or denied access to this model. Check your API key.")
-    if response.status_code == 402:
-        raise HTTPException(502, "NVIDIA reported insufficient API credits.")
-    if response.status_code == 404:
-        raise HTTPException(502, "This model is unavailable. Choose another model in the composer and retry.")
-    if response.status_code == 429:
-        raise HTTPException(429, "NVIDIA is rate limiting requests. Wait a moment and try again.")
-    if tools and response.status_code in (400, 422):
-        detail = response.text[:2000].lower().replace("_", " ")
-        if ("tool" in detail or "function calling" in detail) and any(
-            phrase in detail for phrase in ("not supported", "does not support", "unsupported", "not enabled")
-        ):
-            raise HTTPException(502, {"code": "tools_unsupported", "message": "This model does not support tools."})
-    if response.status_code != 200:
-        raise HTTPException(502, "NVIDIA could not complete the request. Try again.")
+    raise_for_provider(response.status_code, response.text, tools)
 
     try:
         choice = response.json()["choices"][0]
@@ -258,6 +333,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         await asyncio.to_thread(plugins.initialize)
         listener.start()
         app.state.turn_lock = asyncio.Lock()
+        app.state.chat_tasks = set()
         app.state.voice_lock = asyncio.Lock()
         app.state.speech_lock = asyncio.Lock()
         app.state.key_lock = asyncio.Lock()
@@ -562,6 +638,37 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
 
     @app.post("/api/chat")
     async def chat(turn: Turn, request: Request):
+        return await converse(turn, request)
+
+    @app.post("/api/chat/stream")
+    async def chat_stream(turn: Turn, request: Request):
+        # Newline-delimited JSON: status/delta/reset events, then one done or error event.
+        events: asyncio.Queue = asyncio.Queue()
+
+        async def run():
+            try:
+                result = await converse(turn, request, events.put_nowait)
+                events.put_nowait({"type": "done", **result})
+            except HTTPException as error:
+                events.put_nowait({"type": "error", "status": error.status_code, "detail": error.detail})
+            except Exception:
+                logger.exception("A streamed chat turn failed.")
+                events.put_nowait({"type": "error", "status": 500, "detail": "Jarvis Lite could not complete the request."})
+            finally:
+                events.put_nowait(None)
+
+        # The turn finishes and is saved even if the page goes away mid-reply.
+        task = asyncio.create_task(run())
+        app.state.chat_tasks.add(task)
+        task.add_done_callback(app.state.chat_tasks.discard)
+
+        async def lines():
+            while (event := await events.get()) is not None:
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+    async def converse(turn: Turn, request: Request, emit=None):
         message = turn.message.strip()
         if not message:
             raise HTTPException(422, "Type a message before sending.")
@@ -681,6 +788,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                         raise ValueError
                 except (TypeError, ValueError):
                     return json.dumps({"error": "Tool arguments must be a JSON object."})
+                if emit:
+                    emit({"type": "status", "text": TOOL_STATUS.get(name, "Working on it")})
                 if name in research.TOOLS:
                     return research.tool_text(await web.run(name, arguments))
                 try:
@@ -715,23 +824,45 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 purpose = message if len(message) <= 240 else message[:239].rstrip() + "…"
                 return {"computer_proposal": {"purpose": purpose,
                                               "deliverable": "excel_chart" if excel else "text_brief"}}
+            streamed = False
+
+            def shown(text):
+                nonlocal streamed
+                streamed = True
+                emit({"type": "delta", "text": text})
+
+            async def ask(conversation, offered=None):
+                if not emit:
+                    return await provider_turn(request.app.state.nvidia, key, model, conversation, offered)
+                return await provider_stream(request.app.state.nvidia, key, model, conversation, offered, on_text=shown)
+
+            def discard_shown():
+                # Text streamed before a tool call or a revision is not the final answer.
+                nonlocal streamed
+                if streamed:
+                    emit({"type": "reset"})
+                    streamed = False
+
             retried_research = False
             for round_number in range(TOOL_ROUNDS + 3):
                 rounds = TOOL_ROUNDS + (2 if web.mode == "required" or web.searches or web.opens else 0)
                 # The last round withholds tools so the model has to answer.
                 offered = schemas if round_number < rounds else None
                 try:
-                    answer = await provider_turn(request.app.state.nvidia, key, model, messages, offered)
+                    answer = await ask(messages, offered)
                 except HTTPException as error:
                     unsupported = isinstance(error.detail, dict) and error.detail.get("code") == "tools_unsupported"
                     if round_number != 0 or not unsupported:
                         raise
-                    answer = await provider_turn(request.app.state.nvidia, key, model, messages[1:])
+                    answer = await ask(messages[1:])
                     break
                 calls = answer.get("tool_calls") if offered else None
+                if calls:
+                    discard_shown()
                 if not calls or not isinstance(calls, list):
                     if web.mode == "required" and not web.pages and not retried_research and round_number < rounds:
                         retried_research = True
+                        discard_shown()
                         messages.append({"role": "user", "content": "Use the web tools to open a source for the original request."})
                         continue
                     break
@@ -746,10 +877,15 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                     call_id = call.get("id") if isinstance(call, dict) else None
                     messages.append({"role": "tool", "tool_call_id": call_id or "", "content": await run_tool(call)})
             if web.mode == "required" and not web.pages:
+                if emit:
+                    discard_shown()
                 reply = "I couldn't open a source for this request. Share a public link to check, or try again."
             else:
                 reply = reply_text(answer)
                 if web.pages:
+                    if emit:
+                        discard_shown()
+                        emit({"type": "status", "text": "Checking the answer against its sources"})
                     evidence = {"web": web.evidence()}
                     if turn.file_context is not None:
                         evidence["attachment"] = turn.file_context.model_dump()

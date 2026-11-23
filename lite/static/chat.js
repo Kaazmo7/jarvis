@@ -10,6 +10,7 @@ import { installVoicePlayback } from "./voice-playback.js";
 import { appLaunchRequest, installComputerUse } from "./computer-use.js";
 import { installSidebar } from "./sidebar.js";
 import { installChatList } from "./chat-list.js";
+import { createLiveReply, streamChat } from "./live-reply.js";
 
 const byId = (id) => document.getElementById(id);
 const sidebar = byId("sidebar");
@@ -63,6 +64,7 @@ let conversationId = null;
 let openedConversation = null;
 let messages = [];
 let pendingMessage = "";
+let liveReply = null;
 let loadingHistory = false;
 let navigation = 0;
 let voiceState = "idle";
@@ -285,8 +287,8 @@ function updateControls() {
   input.readOnly = Boolean(pendingMessage) || loadingHistory || computer.active() || computer.reviewing();
   microphone.disabled = Boolean(pendingMessage) || loadingHistory || computer.active() || computer.reviewing() || voiceState === "transcribing";
   let progress = "";
-  if (pendingMessage) progress = "Waiting for NVIDIA…";
-  else if (loadingHistory) progress = "Loading conversation…";
+  // A pending reply shows its own progress in the transcript.
+  if (loadingHistory) progress = "Loading conversation…";
   else if (voiceState === "opening") progress = "Waiting for microphone access…";
   else if (voiceState === "recording") progress = "Recording. Press the microphone again to stop.";
   else if (voiceState === "transcribing") progress = "Transcribing on this device…";
@@ -385,12 +387,22 @@ function renderMessages(forceEnd = false) {
   const nearEnd = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 90;
   const pending = pendingMessage || shownComputerTask;
   const shown = pending ? [...messages, { role: "user", content: pending }] : messages;
-  transcript.replaceChildren(...shown.map(messageElement));
+  const elements = shown.map(messageElement);
+  if (pendingMessage && liveReply) elements.push(liveReply.element);
+  transcript.replaceChildren(...elements);
   chatPane.dataset.empty = String(!shown.length);
   input.placeholder = shown.length ? "Reply to Jarvis…" : "How can I help you today?";
   welcome.hidden = shown.length > 0;
   transcript.hidden = shown.length === 0;
   if (shown.length && (nearEnd || forceEnd)) {
+    requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; });
+  }
+}
+
+// Keep a streaming reply in view unless the reader has scrolled up.
+function followReply() {
+  const scroll = transcript.parentElement;
+  if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 160) {
     requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; });
   }
 }
@@ -498,19 +510,33 @@ composer.addEventListener("submit", async (event) => {
   voicePlayback.stop();
   navigation += 1;
   pendingMessage = content;
+  liveReply = createLiveReply();
   input.value = "";
   inform("");
-  renderMessages();
+  renderMessages(true);
   updateControls();
+  const readAloud = (spokenRequest || (dictatedDraft && voicePlaybackAvailable && preferences.speakReplies))
+    && currentView === "chat" && !settingsDialog.open;
+  // After a hands-free answer, keep listening briefly so a follow-up needs no "Hey Jarvis".
+  const afterSpeech = spokenRequest ? wake.followUp : undefined;
+  let speech = null;
   try {
-    const result = await request("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        conversation_id: conversationId,
-        message: content,
-        ...attached,
-      }),
+    const result = await streamChat({ conversation_id: conversationId, message: content, ...attached }, (event) => {
+      if (event.type === "delta") {
+        liveReply.add(event.text);
+        followReply();
+        // Start reading aloud after the first sentence instead of waiting for the whole reply.
+        if (readAloud) {
+          speech ??= voicePlayback.speakStream(afterSpeech);
+          speech.add(event.text);
+        }
+      } else if (event.type === "reset") {
+        liveReply.reset();
+        if (speech) voicePlayback.stop();
+        speech = null;
+      } else if (event.type === "status") {
+        liveReply.status(event.text);
+      }
     });
     if (result.computer_proposal) {
       if (spokenRequest) void voicePlayback.speak("I need your approval on screen before I start that task.");
@@ -525,11 +551,8 @@ composer.addEventListener("submit", async (event) => {
     conversations = [result.conversation, ...conversations.filter((item) => item.id !== conversationId)];
     messages = result.messages;
     const reply = messages.at(-1);
-    const readAloud = spokenRequest || (dictatedDraft && voicePlaybackAvailable && preferences.speakReplies);
-    if (readAloud && currentView === "chat" && !settingsDialog.open && reply?.role === "assistant") {
-      // After a hands-free answer, keep listening briefly so a follow-up needs no "Hey Jarvis".
-      void voicePlayback.speak(reply.content, spokenRequest ? wake.followUp : undefined);
-    }
+    if (speech) speech.finish();
+    else if (readAloud && reply?.role === "assistant") void voicePlayback.speak(reply.content, afterSpeech);
     dictatedDraft = false;
     mentions.clear();
     renderHistory();
@@ -548,6 +571,8 @@ composer.addEventListener("submit", async (event) => {
     if (spokenRequest) void voicePlayback.speak(error.message);
   } finally {
     pendingMessage = "";
+    liveReply.dispose();
+    liveReply = null;
     renderMessages();
     updateControls();
     if (!computer.reviewing()) input.focus();

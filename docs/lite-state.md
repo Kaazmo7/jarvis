@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.17.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.18.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -93,6 +93,37 @@ in the sidecar, only while the `wake-word` plugin is on.
   v0.5.1 release with pinned SHA-256s into `.build/wake-models` (shipped as
   `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
   (non-commercial).
+
+## Streaming replies (0.18.0)
+
+- The page posts to `/api/chat/stream`, which returns newline-delimited JSON:
+  `status` (tool steps, such as "Checking Gmail", from `TOOL_STATUS`),
+  `delta` (new visible text), `reset` (throw away text already shown), then
+  one `done` (the same body `/api/chat` returns) or `error` (`status` +
+  `detail`). `/api/chat` is unchanged. Both run `converse()`. The streaming
+  turn runs as a task, so it is still saved if the page closes mid-reply.
+- `provider_stream()` sends `stream: true` and builds the same message dict
+  `provider_turn()` returns, including merged tool-call deltas. It hides a
+  leading Gemma thought channel (`visible_text`). A reply that isn't
+  event-stream (such as 202) falls back to `provider_turn`. Timeout is 180 s.
+- `reset` is sent when a round turns into tool calls, before the research
+  retry, and before the source check. The source check's revision is not
+  streamed, so the spinner shows "Checking the answer against its sources"
+  and `done` brings the final text.
+- `live-reply.js` draws the pending reply. A spinner cycles through playful
+  words (`WORDS`) with a seconds counter, a tool step replaces the word with
+  its status, and streamed Markdown repaints once per animation frame.
+  Hidden windows pause animation frames, so a hidden pane shows the text when
+  it becomes visible.
+- Spoken replies: `voicePlayback.speakStream()` speaks after the first
+  sentence, then in chunks of at least 160 characters. `speechCut` never
+  splits inside a code fence. Each chunk is synthesized while the previous
+  one plays. A `reset` stops speech, and `done` then reads the final reply
+  whole.
+- Checked live from source: first text at 3.8 s, 26 repaints, then replaced
+  by the saved reply. A wake request started speaking 2.2 s before the reply
+  finished. From source, the first transcription can take about a minute
+  while Whisper loads cold.
 
 ## Chat organization (delete, archive, folders)
 
@@ -200,7 +231,7 @@ module SyntaxError blanking the UI (it happened once). **CI does not run
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.17.0)
+## Status (0.18.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

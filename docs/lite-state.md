@@ -220,13 +220,14 @@ capped at `MAX_CUSTOM_MODELS` (20). Routes:
 ## Testing
 
 ```powershell
-backend\.venv\Scripts\python.exe -m pytest lite/tests -q   # 32 tests, ~6s
+backend\.venv\Scripts\python.exe -m pytest lite/tests -q   # 75 tests, ~20s
 ```
 
 `test_static_scripts.py` runs `node --check` on every `lite/static/*.js`; the
 Python tests never load the browser code, so this is the only guard against a
-module SyntaxError blanking the UI (it happened once). **CI does not run
-`lite/tests`** (it runs backend pytest only); run them locally.
+module SyntaxError blanking the UI (it happened once). CI runs `lite/tests`
+on every push and PR in the `lite` job of `.github/workflows/ci.yml`, on
+`windows-latest` with only `lite/requirements.txt`, numpy and pytest.
 
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.

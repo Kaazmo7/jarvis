@@ -48,6 +48,8 @@ async function startBackend() {
   const resourceDir = app.isPackaged ? process.resourcesPath : path.join(__dirname, ".build", "sidecar");
   const child = spawn(path.join(resourceDir, "jarvis-lite-backend.exe"), {
     windowsHide: true,
+    // Shown in Settings > Copy diagnostics.
+    env: { ...process.env, JARVIS_LITE_APP_VERSION: app.getVersion() },
     stdio: ["pipe", "pipe", "pipe"],
   });
   backend = child;

@@ -617,6 +617,20 @@ const wake = installWakeWord({
   },
 });
 
+byId("copy-diagnostics").addEventListener("click", async () => {
+  const feedback = byId("diagnostics-feedback");
+  try {
+    const { report } = await request("/api/diagnostics");
+    await navigator.clipboard.writeText(report);
+    feedback.textContent = "Copied. Paste it into a message.";
+    feedback.dataset.error = "false";
+  } catch (error) {
+    feedback.textContent = error.message || "Could not copy the report.";
+    feedback.dataset.error = "true";
+  }
+  feedback.hidden = false;
+});
+
 // Esc cuts off a spoken answer and any hands-free listening.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !(voicePlayback.speaking() || wake.listening())) return;

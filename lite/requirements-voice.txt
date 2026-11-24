@@ -4,3 +4,5 @@ av==17.1.0
 ctranslate2==4.8.0
 onnxruntime==1.27.0
 sounddevice==0.5.6
+# Natural local voice for read-aloud replies (Windows speech is the fallback).
+kokoro-onnx==0.5.0

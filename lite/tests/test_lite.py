@@ -255,6 +255,23 @@ class LiteTests(unittest.TestCase):
         self.assertEqual(events, [{"type": "error", "status": 429,
                                    "detail": "NVIDIA is rate limiting requests. Wait a moment and try again."}])
 
+    def test_diagnostics_report_lists_facts_and_recent_problems_but_no_key(self):
+        from lite import diagnostics
+        diagnostics.RECENT.clear()
+        self.provider_status = 504
+        with self.client(api_key=self.expected_key) as client:
+            self.assertEqual(client.post("/api/chat", json={"message": "Hi"}).status_code, 502)
+            diagnostics.record("lite.test", f"failed reading {Path.home() / 'secret.txt'}")
+            report = client.get("/api/diagnostics").json()["report"]
+        self.assertIn("App version: running from source", report)
+        self.assertIn("NVIDIA key: saved", report)
+        self.assertIn(f"Model: {DEFAULT_MODEL} (default)", report)
+        self.assertIn("POST /api/chat 502: NVIDIA could not complete the request. Try again.", report)
+        self.assertIn("failed reading ~", report)
+        self.assertNotIn(str(Path.home()), report)
+        self.assertNotIn(self.expected_key, report)
+        self.assertNotIn("Hi", report.split("Recent problems")[1])
+
     def test_saved_models_join_the_catalog_and_persist(self):
         def provider(request):
             return httpx.Response(200, json={"data": [{"id": DEFAULT_MODEL}, {"id": "google/gemma-3-4b-it"}]})

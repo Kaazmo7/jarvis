@@ -2,6 +2,8 @@
 import asyncio
 import json
 import logging
+import os
+import platform
 import re
 import subprocess
 import sys
@@ -16,13 +18,14 @@ from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StringConstraints, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import voice, wake
-from . import attachments, quality, research
+from . import attachments, diagnostics, quality, research
 from .attachments import FileContext
 from .credentials import NvidiaKeyVault
 from .history import ConversationChanged, ConversationMissing, FolderMissing, History
@@ -332,6 +335,9 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         await asyncio.to_thread(history.initialize)
         await asyncio.to_thread(plugins.initialize)
         listener.start()
+        if await asyncio.to_thread(speech_available):
+            # Load the voice in the background so the first spoken reply starts promptly.
+            app.state.voice_warmup = asyncio.get_running_loop().run_in_executor(None, voice.warm_speech)
         app.state.turn_lock = asyncio.Lock()
         app.state.chat_tasks = set()
         app.state.voice_lock = asyncio.Lock()
@@ -356,6 +362,18 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 await asyncio.to_thread(listener.stop)
 
     app = FastAPI(title="Jarvis Lite", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    diagnostics.install()
+
+    def remember(request: Request, error: HTTPException) -> None:
+        # Rate limits and server-side failures are what a tester would report; 4xx input errors are not.
+        if error.status_code >= 429:
+            detail = error.detail.get("message") if isinstance(error.detail, dict) else error.detail
+            diagnostics.record(f"{request.method} {request.url.path} {error.status_code}", detail)
+
+    @app.exception_handler(HTTPException)
+    async def remember_problem(request: Request, error: HTTPException):
+        remember(request, error)
+        return await http_exception_handler(request, error)
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -458,6 +476,24 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         result["wake_word"] = {"available": listener.available(), "listening": listener.listening,
                                "error": listener.error}
         return result
+
+    @app.get("/api/diagnostics")
+    def diagnostic_report():
+        wake_state = ("listening" if listener.listening else "not listening") + (
+            f" ({listener.error})" if listener.error else "")
+        enabled = [plugin["name"] for plugin in plugins.list_plugins() if plugin["enabled"]]
+        facts = {
+            "App version": os.environ.get("JARVIS_LITE_APP_VERSION", "running from source"),
+            "Windows": platform.platform(),
+            "Model": history.selected_model() or f"{config.model} (default)",
+            "Saved models": str(len(history.custom_models())),
+            "NVIDIA key": "saved" if key_status()["configured"] else "missing",
+            "Plugins on": ", ".join(enabled) or "none",
+            "Hey Jarvis": wake_state if listener.available() else "not available",
+            "Speech": ("transcription " + ("on" if transcription_available() else "off")
+                       + ", read aloud " + ("on" if speech_available() else "off")),
+        }
+        return {"report": diagnostics.report(facts)}
 
     @app.get("/api/wake/level")
     def wake_level():
@@ -650,6 +686,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 result = await converse(turn, request, events.put_nowait)
                 events.put_nowait({"type": "done", **result})
             except HTTPException as error:
+                remember(request, error)
                 events.put_nowait({"type": "error", "status": error.status_code, "detail": error.detail})
             except Exception:
                 logger.exception("A streamed chat turn failed.")

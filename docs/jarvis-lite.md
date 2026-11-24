@@ -63,8 +63,8 @@ powershell -ExecutionPolicy Bypass -File .\desktop-lite\build-installer.ps1
 The installer is in `desktop-lite/dist/`. You can also open
 `desktop-lite/dist/win-unpacked/Jarvis Lite.exe` while it is beside the
 other files in that folder. The desktop build includes chat, history,
-settings, and the bundled plugins, including local Whisper and Windows voice
-playback.
+settings, and the bundled plugins, including local Whisper and the Kokoro
+voice for read-aloud replies. The Windows voice is used if Kokoro can't load.
 
 ## Run Lite from source
 

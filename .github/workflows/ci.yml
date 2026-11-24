@@ -41,6 +41,25 @@ jobs:
       - name: Run pytest
         run: pytest -q
 
+  # Jarvis Lite (lite/) is Windows-only, so its tests run on Windows. They need
+  # only Lite's own requirements plus numpy (wake-word tests) and pytest; voice
+  # models and the desktop build are not involved. Node is preinstalled for the
+  # static-script syntax check.
+  lite:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: lite/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r lite/requirements.txt numpy pytest
+      - name: Run pytest
+        run: python -m pytest lite/tests -q
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -27,6 +27,9 @@ if ($LASTEXITCODE -ne 0) { throw "Could not stage the Whisper model." }
 & $pythonExe (Join-Path $PSScriptRoot "stage-wake.py") (Join-Path $build "wake-models")
 if ($LASTEXITCODE -ne 0) { throw "Could not stage the wake-word models." }
 
+& $pythonExe (Join-Path $PSScriptRoot "stage-kokoro.py") (Join-Path $build "kokoro")
+if ($LASTEXITCODE -ne 0) { throw "Could not stage the Kokoro voice." }
+
 $static = Join-Path $root "lite/static"
 $pluginPackages = Join-Path $root "lite/plugin_packages"
 $pluginData = @(Get-ChildItem -LiteralPath $pluginPackages -Directory | ForEach-Object {
@@ -59,6 +62,8 @@ if ($GoogleClientId) {
     --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl `
     --hidden-import uvicorn.lifespan.on `
     --collect-all sounddevice --collect-all faster_whisper --collect-all ctranslate2 --collect-all onnxruntime --collect-all av `
+    --collect-all kokoro_onnx --collect-all espeakng_loader --collect-all phonemizer `
+    --collect-all language_tags --collect-all csvw --collect-all segments `
     --copy-metadata huggingface-hub --exclude-module torch --exclude-module transformers `
     (Join-Path $PSScriptRoot "run-backend.py")
 if ($LASTEXITCODE -ne 0) { throw "Could not freeze the Lite backend." }

@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.18.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.19.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -93,6 +93,38 @@ in the sidecar, only while the `wake-word` plugin is on.
   v0.5.1 release with pinned SHA-256s into `.build/wake-models` (shipped as
   `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
   (non-commercial).
+
+## Voice for read-aloud replies (0.19.0)
+
+- `lite/voice.py` `speak()` uses Kokoro (`kokoro-onnx`, voice `bm_george`, the
+  same as full Jarvis) when `kokoro/` sits next to the sidecar exe, or
+  `desktop-lite/.build/kokoro` from source. If Kokoro is missing or raises, it
+  logs a warning (which shows in Copy diagnostics) and falls back to Windows
+  System.Speech. Output is 16-bit mono WAV at 24 kHz.
+- The model is the full-size `kokoro-v1.0.onnx` (325 MB) plus `voices-v1.0.bin`
+  (28 MB), staged by `desktop-lite/stage-kokoro.py` with pinned SHA-256s. The
+  script reuses full Jarvis's `backend/voice_models` copies when present.
+  int8 was rejected: on this 12-thread laptop it ran at 0.4× real time, versus
+  1.6× for full size. The installer grows about 350 MB; blockmap updates
+  download it only once.
+- Warmed in a background thread at startup when speech is available (about
+  5 s). After that, a short first sentence takes about 1.4 s. Synthesis is
+  serialized by `speech_lock` plus a Kokoro lock (espeak-ng isn't thread-safe).
+- PyInstaller needs `--collect-all` for `kokoro_onnx`, `espeakng_loader`,
+  `phonemizer`, `language_tags`, `csvw` and `segments` (JSON data files; see
+  `docs/desktop.md`).
+- Licenses: Kokoro-82M is Apache 2.0 and kokoro-onnx is MIT. espeak-ng (via
+  espeakng-loader) is GPL-3.0, noted in `kokoro/LICENSE.txt`.
+
+## Copy diagnostics (0.19.0)
+
+Settings → Preferences → **Copy diagnostics** calls `GET /api/diagnostics`.
+The report includes app version (`JARVIS_LITE_APP_VERSION`, set by Electron),
+Windows version, model, saved-model count, whether a key is saved, plugins on,
+and Hey Jarvis and speech state. It also includes the last 30 problems from
+`lite/diagnostics.py`: WARNING+ from `lite.*` loggers and API errors with status
+429 or higher, including streamed chat errors. It never includes keys or chat
+text, and home paths become `~`.
 
 ## Streaming replies (0.18.0)
 
@@ -220,18 +252,19 @@ capped at `MAX_CUSTOM_MODELS` (20). Routes:
 ## Testing
 
 ```powershell
-backend\.venv\Scripts\python.exe -m pytest lite/tests -q   # 32 tests, ~6s
+backend\.venv\Scripts\python.exe -m pytest lite/tests -q   # 75 tests, ~20s
 ```
 
 `test_static_scripts.py` runs `node --check` on every `lite/static/*.js`; the
 Python tests never load the browser code, so this is the only guard against a
-module SyntaxError blanking the UI (it happened once). **CI does not run
-`lite/tests`** (it runs backend pytest only); run them locally.
+module SyntaxError blanking the UI (it happened once). CI runs `lite/tests`
+on every push and PR in the `lite` job of `.github/workflows/ci.yml`, on
+`windows-latest` with only `lite/requirements.txt`, numpy and pytest.
 
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.18.0)
+## Status (0.19.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

@@ -56,7 +56,8 @@ if ($GoogleClientId) {
     Set-Content -LiteralPath $googleRegistration -Encoding ascii -Value $registration
     $pluginData += @('--add-data', "$googleRegistration;lite/plugin_packages/google_workspace")
 }
-& $pythonExe -m PyInstaller --clean --noconfirm --onefile --name jarvis-lite-backend `
+# --onedir: a one-file build unpacks itself to %TEMP% on every launch, which took about 21 s.
+& $pythonExe -m PyInstaller --clean --noconfirm --onedir --name jarvis-lite-backend `
     --paths $root --distpath (Join-Path $build "sidecar") --workpath (Join-Path $build "work") `
     --specpath $build --add-data "$static;lite/static" @pluginData --collect-all keyring `
     --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl `

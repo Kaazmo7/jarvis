@@ -16,7 +16,8 @@ const launchedHidden = process.argv.includes("--hidden");
 
 function waitForPort(child, lines) {
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => finish(new Error("The local service timed out.")), 20_000);
+    // The one-file sidecar unpacks itself on every launch (about 21 s with the Kokoro voice on a laptop).
+    const timeout = setTimeout(() => finish(new Error("The local service timed out.")), 90_000);
 
     function finish(error, port) {
       clearTimeout(timeout);

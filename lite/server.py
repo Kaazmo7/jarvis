@@ -335,6 +335,9 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         await asyncio.to_thread(history.initialize)
         await asyncio.to_thread(plugins.initialize)
         listener.start()
+        if await asyncio.to_thread(speech_available):
+            # Load the voice in the background so the first spoken reply starts promptly.
+            app.state.voice_warmup = asyncio.get_running_loop().run_in_executor(None, voice.warm_speech)
         app.state.turn_lock = asyncio.Lock()
         app.state.chat_tasks = set()
         app.state.voice_lock = asyncio.Lock()

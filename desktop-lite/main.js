@@ -16,7 +16,7 @@ const launchedHidden = process.argv.includes("--hidden");
 
 function waitForPort(child, lines) {
   return new Promise((resolve, reject) => {
-    // The one-file sidecar unpacks itself on every launch (about 21 s with the Kokoro voice on a laptop).
+    // Generous for a slow or busy PC; the folder build normally answers in seconds.
     const timeout = setTimeout(() => finish(new Error("The local service timed out.")), 90_000);
 
     function finish(error, port) {
@@ -46,7 +46,9 @@ function waitForPort(child, lines) {
 }
 
 async function startBackend() {
-  const resourceDir = app.isPackaged ? process.resourcesPath : path.join(__dirname, ".build", "sidecar");
+  // The sidecar is a PyInstaller folder build: the exe sits beside its _internal folder.
+  const resourceDir = app.isPackaged ? process.resourcesPath
+    : path.join(__dirname, ".build", "sidecar", "jarvis-lite-backend");
   const child = spawn(path.join(resourceDir, "jarvis-lite-backend.exe"), {
     windowsHide: true,
     // Shown in Settings > Copy diagnostics.

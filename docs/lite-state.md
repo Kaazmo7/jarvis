@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.19.0). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.19.1). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -115,6 +115,16 @@ in the sidecar, only while the `wake-word` plugin is on.
   `docs/desktop.md`).
 - Licenses: Kokoro-82M is Apache 2.0 and kokoro-onnx is MIT. espeak-ng (via
   espeakng-loader) is GPL-3.0, noted in `kokoro/LICENSE.txt`.
+
+## Sidecar packaging (0.19.1)
+
+The Python sidecar is a PyInstaller **folder** build (`--onedir`).
+`jarvis-lite-backend.exe` and its `_internal/` folder are copied into
+`resources/` side by side, so `Path(sys.executable).with_name(...)` still finds
+`whisper-base`, `wake-models` and `kokoro`. The one-file build it replaced
+unpacked itself to `%TEMP%\_MEI*` on every launch. With Kokoro's libraries that
+took about 21 s, longer than Electron's old 20 s wait, so 0.19.0 raised the wait
+to 90 s.
 
 ## Copy diagnostics (0.19.0)
 
@@ -264,7 +274,7 @@ on every push and PR in the `lite` job of `.github/workflows/ci.yml`, on
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.19.0)
+## Status (0.19.1)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

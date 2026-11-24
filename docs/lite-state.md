@@ -215,8 +215,11 @@ Bump `desktop-lite/package.json` (and the two root entries in
 powershell -ExecutionPolicy Bypass -File .\desktop-lite\release.ps1 -WhatsNew "One line on what changed."
 ```
 
-It refuses to run with uncommitted or unpushed changes or an existing tag,
-builds with the Google client ID from `.build/app-client-id.txt`, and
+It refuses to run with uncommitted or unpushed changes or an existing tag.
+It then runs `desktop-lite/check-models.py`, which sends one tiny request to
+`DEFAULT_MODEL` and `FALLBACK_MODEL` with this PC's saved key, and stops if
+either fails (`-SkipModelCheck` overrides). It builds with the Google client
+ID from `.build/app-client-id.txt`, and
 publishes `Jarvis-Lite-Setup-<version>.exe`, its `.blockmap` and `latest.yml`
 as Release `v<version>` (marked Latest) on the **public** repo
 `Kaazmo7/jarvis-lite-releases`. That repo holds only release assets and a

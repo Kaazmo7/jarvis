@@ -2,7 +2,9 @@ param(
     # One or two sentences for the top of the release notes.
     [string]$WhatsNew = "",
     # Publish the installer already in dist/ instead of rebuilding it.
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # Publish even if the default or backup model doesn't answer right now.
+    [switch]$SkipModelCheck
 )
 
 # Builds Jarvis Lite and publishes the installer as a GitHub Release tagged
@@ -24,6 +26,16 @@ $commit = (git -C $root rev-parse HEAD).Trim()
 if (-not (git -C $root branch -r --contains $commit)) { throw "Push this commit to GitHub before releasing." }
 # Listing avoids gh's "release not found" stderr, which Windows PowerShell turns into a terminating error.
 if (@(gh release list --repo $repository --limit 200 --json tagName --jq ".[].tagName") -contains $tag) { throw "$tag already exists on $repository. Bump the version in desktop-lite/package.json first." }
+
+# A dead default would break every tester's first message, so check before building.
+if (-not $SkipModelCheck) {
+    $checker = Join-Path $PSScriptRoot ".build/venv/Scripts/python.exe"
+    if (-not (Test-Path -LiteralPath $checker)) { $checker = Join-Path $root "backend/.venv/Scripts/python.exe" }
+    & $checker (Join-Path $PSScriptRoot "check-models.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "The default or backup model didn't answer. Change DEFAULT_MODEL/FALLBACK_MODEL, or rerun with -SkipModelCheck."
+    }
+}
 
 $dist = Join-Path $PSScriptRoot "dist"
 $installer = Join-Path $dist "Jarvis-Lite-Setup-$version.exe"

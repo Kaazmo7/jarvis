@@ -1,11 +1,73 @@
+import hashlib
 import io
+import tempfile
 import unittest
 import wave
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import httpx
 import numpy as np
 
 from lite import voice
+
+
+class KokoroPackTests(unittest.TestCase):
+    FILES = {"kokoro-v1.0.onnx": b"model-bytes", "voices-v1.0.bin": b"voice-bytes"}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / "voice"
+        sums = {name: hashlib.sha256(data).hexdigest() for name, data in self.FILES.items()}
+        sizes = {name: len(data) for name, data in self.FILES.items()}
+        for target, values in ((voice.KOKORO_SHA256, sums), (voice.KOKORO_SIZES, sizes)):
+            patcher = patch.dict(target, values, clear=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # Never read full Jarvis's real voice files in these tests.
+        patcher = patch.object(voice.sys, "frozen", True, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_download(self, fetch):
+        pack = voice.KokoroPack(self.folder, fetch=fetch)
+        self.assertEqual(pack.state, "missing")
+        with patch.object(voice, "warm_speech"), patch.object(voice.threading, "Thread") as thread:
+            pack.ensure()
+            thread.call_args.kwargs["target"]()
+        return pack
+
+    def test_downloads_verify_and_become_ready(self):
+        fetched = []
+
+        def fetch(url):
+            fetched.append(url.rsplit("/", 1)[1])
+            data = self.FILES[url.rsplit("/", 1)[1]]
+            yield data[:4]
+            yield data[4:]
+
+        pack = self.run_download(fetch)
+        self.assertEqual(pack.status(), {"state": "ready", "done": 22, "total": 22, "error": ""})
+        self.assertEqual(fetched, list(self.FILES))
+        self.assertEqual((self.folder / "voices-v1.0.bin").read_bytes(), b"voice-bytes")
+        self.assertTrue(voice.KokoroPack(self.folder).ready())
+
+    def test_a_corrupt_download_is_discarded(self):
+        pack = self.run_download(lambda url: iter([b"x" * 11]))
+        self.assertEqual(pack.state, "failed")
+        self.assertIn("did not match its expected checksum", pack.error)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_network_failure_asks_to_check_the_connection(self):
+        def fetch(url):
+            raise httpx.ConnectError("offline")
+            yield b""
+
+        with self.assertLogs("lite.voice", "WARNING"):
+            pack = self.run_download(fetch)
+        self.assertEqual(pack.state, "failed")
+        self.assertEqual(pack.error, "Check your internet connection, then try again.")
 
 
 class VoiceTests(unittest.TestCase):

@@ -39,7 +39,7 @@ const jsonOptions = (method, body) => ({
   body: JSON.stringify(body),
 });
 
-export function installPlugins({ request, insertIntoChat, previewNote, onVoiceChanged, onComputerChanged }) {
+export function installPlugins({ request, insertIntoChat, previewNote, onVoiceChanged, onComputerChanged, onSpeechChanged }) {
   const get = (id) => document.getElementById(id);
   const catalog = get("plugin-catalog");
   const workspace = get("plugin-workspace");
@@ -217,6 +217,7 @@ export function installPlugins({ request, insertIntoChat, previewNote, onVoiceCh
     plugins = plugins.map((item) => item.id === changed.id ? changed : item);
     if (changed.id === "computer-use") await onComputerChanged();
     if (changed.id === "voice") await onVoiceChanged(changed.enabled);
+    if (changed.id === "wake-word") onSpeechChanged?.();
     if (changed.enabled) {
       await openPlugin(changed);
     } else if (active?.id === changed.id) {

@@ -344,6 +344,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
     plugins = PluginStore(config.home / "plugins.sqlite3", voice_default=config.voice_enabled)
     vault = NvidiaKeyVault(config.home)
     listener = wake.Listener(lambda: plugins.is_enabled("wake-word"))
+    voice_pack = voice.KokoroPack(config.home / "voice")
+    voice.use_pack(voice_pack)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -351,8 +353,11 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         await asyncio.to_thread(plugins.initialize)
         listener.start()
         if await asyncio.to_thread(speech_available):
-            # Load the voice in the background so the first spoken reply starts promptly.
-            app.state.voice_warmup = asyncio.get_running_loop().run_in_executor(None, voice.warm_speech)
+            if voice_pack.state == "ready":
+                # Load the voice in the background so the first spoken reply starts promptly.
+                app.state.voice_warmup = asyncio.get_running_loop().run_in_executor(None, voice.warm_speech)
+            else:
+                fetch_voice()
         app.state.turn_lock = asyncio.Lock()
         app.state.chat_tasks = set()
         app.state.voice_lock = asyncio.Lock()
@@ -507,6 +512,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             "Hey Jarvis": wake_state if listener.available() else "not available",
             "Speech": ("transcription " + ("on" if transcription_available() else "off")
                        + ", read aloud " + ("on" if speech_available() else "off")),
+            "Natural voice": voice_pack.state + (f" ({voice_pack.error})" if voice_pack.error else ""),
         }
         return {"report": diagnostics.report(facts)}
 
@@ -591,7 +597,24 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
 
     @app.put("/api/plugins/{plugin_id}")
     def toggle_plugin(plugin_id: str, update: PluginToggle):
-        return {"plugin": plugins.set_enabled(plugin_id, update.enabled)}
+        plugin = plugins.set_enabled(plugin_id, update.enabled)
+        if update.enabled and plugin_id in ("voice", "wake-word") and speech_available():
+            fetch_voice()
+        return {"plugin": plugin}
+
+    def fetch_voice() -> None:
+        # Only the packaged app downloads on its own; from source (and in tests) use the Settings button.
+        if getattr(sys, "frozen", False):
+            voice_pack.ensure()
+
+    @app.get("/api/voice/pack")
+    def voice_pack_status():
+        return voice_pack.status()
+
+    @app.post("/api/voice/pack")
+    def download_voice_pack():
+        voice_pack.ensure()
+        return voice_pack.status()
 
     @app.post("/api/plugins/notes/search")
     def search_notes(search: NoteSearch):

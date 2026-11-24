@@ -26,10 +26,6 @@ if ($LASTEXITCODE -ne 0) { throw "Could not stage the Whisper model." }
 
 & $pythonExe (Join-Path $PSScriptRoot "stage-wake.py") (Join-Path $build "wake-models")
 if ($LASTEXITCODE -ne 0) { throw "Could not stage the wake-word models." }
-
-& $pythonExe (Join-Path $PSScriptRoot "stage-kokoro.py") (Join-Path $build "kokoro")
-if ($LASTEXITCODE -ne 0) { throw "Could not stage the Kokoro voice." }
-
 $static = Join-Path $root "lite/static"
 $pluginPackages = Join-Path $root "lite/plugin_packages"
 $pluginData = @(Get-ChildItem -LiteralPath $pluginPackages -Directory | ForEach-Object {

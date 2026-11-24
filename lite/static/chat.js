@@ -11,6 +11,7 @@ import { appLaunchRequest, installComputerUse } from "./computer-use.js";
 import { installSidebar } from "./sidebar.js";
 import { installChatList } from "./chat-list.js";
 import { createLiveReply, streamChat } from "./live-reply.js";
+import { installNaturalVoice } from "./natural-voice.js";
 
 const byId = (id) => document.getElementById(id);
 const sidebar = byId("sidebar");
@@ -210,6 +211,7 @@ const computer = installComputerUse({
 });
 const pluginsController = installPlugins({
   request, insertIntoChat, previewNote, onVoiceChanged: refreshVoice, onComputerChanged: computer.refresh,
+  onSpeechChanged: () => void naturalVoice.refresh(),
 });
 installQuickTemplates({ request, input, insertIntoChat, inform });
 const modelPicker = installModelPicker({ request });
@@ -798,7 +800,11 @@ function renderVoiceStatus(status, enabled = status.voice) {
   applyPreferences();
 }
 
+const naturalVoice = installNaturalVoice({ request });
+
 async function refreshVoice(enabled) {
+  // Turning on Voice or Hey Jarvis may start the natural-voice download.
+  void naturalVoice.refresh();
   if (!enabled) {
     cancelVoice();
     voicePlayback.stop();

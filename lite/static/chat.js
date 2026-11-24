@@ -557,6 +557,10 @@ composer.addEventListener("submit", async (event) => {
     mentions.clear();
     renderHistory();
     if (result.activity?.length) inform(`Jarvis checked ${result.activity.join(" and ")} for this reply.`);
+    if (result.fallback) {
+      inform(`${result.fallback.from} didn't answer, so ${result.fallback.to} answered instead. `
+        + "If this keeps happening, choose another model below.");
+    }
     const proposal = result.proposals?.at(-1);
     if (proposal) {
       const done = { send_mail: "Email sent.", create_event: "Event created.", edit_event: "Event updated." };

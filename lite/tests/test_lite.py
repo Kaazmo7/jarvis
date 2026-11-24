@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -254,6 +255,53 @@ class LiteTests(unittest.TestCase):
             events = self.stream_events(client, "Hi")
         self.assertEqual(events, [{"type": "error", "status": 429,
                                    "detail": "NVIDIA is rate limiting requests. Wait a moment and try again."}])
+
+    def test_a_failing_model_falls_back_to_the_backup_model(self):
+        from lite.server import FALLBACK_MODEL
+
+        def provider(request):
+            body = json.loads(request.content)
+            self.requests.append(body)
+            if self.provider_status != 200:
+                return httpx.Response(self.provider_status, json={"detail": "denied"})
+            if body["model"] != FALLBACK_MODEL:
+                return httpx.Response(404, json={"detail": "Function not found"})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Backup reply"}}]})
+
+        with self.client(transport=provider, api_key=self.expected_key) as client:
+            result = client.post("/api/chat", json={"message": "Hi"}).json()
+            self.assertEqual(result["messages"][-1]["content"], "Backup reply")
+            self.assertEqual(result["fallback"], {"from": DEFAULT_MODEL, "to": FALLBACK_MODEL})
+            self.assertEqual([request["model"] for request in self.requests], [DEFAULT_MODEL, FALLBACK_MODEL])
+            # Auth and credit problems are not the model's fault, so they don't switch models.
+            self.requests.clear()
+            self.provider_status = 401
+            self.assertEqual(client.post("/api/chat", json={"message": "Hi"}).status_code, 502)
+            self.assertEqual(len(self.requests), 1)
+
+    def test_a_model_that_never_starts_streaming_falls_back(self):
+        from lite import server
+        from lite.server import FALLBACK_MODEL
+
+        class Silent(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                await asyncio.sleep(5)
+                yield b""
+
+        def provider(request):
+            body = json.loads(request.content)
+            self.requests.append(body["model"])
+            if body["model"] != FALLBACK_MODEL:
+                return httpx.Response(200, stream=Silent(), headers={"Content-Type": "text/event-stream"})
+            return self.streaming_provider(["Backup", " reply"])(request)
+
+        with patch.object(server, "FIRST_BYTE_SECONDS", 0.2), \
+                self.client(transport=provider, api_key=self.expected_key) as client:
+            events = self.stream_events(client, "Hi")
+        self.assertEqual(self.requests[0], DEFAULT_MODEL)
+        self.assertIn({"type": "status", "text": "That model didn't answer, asking a backup model"}, events)
+        self.assertEqual(events[-1]["fallback"], {"from": DEFAULT_MODEL, "to": FALLBACK_MODEL})
+        self.assertEqual(events[-1]["messages"][-1]["content"], "Backup reply")
 
     def test_diagnostics_report_lists_facts_and_recent_problems_but_no_key(self):
         from lite import diagnostics

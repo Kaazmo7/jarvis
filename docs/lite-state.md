@@ -116,6 +116,20 @@ in the sidecar, only while the `wake-word` plugin is on.
 - Licenses: Kokoro-82M is Apache 2.0 and kokoro-onnx is MIT. espeak-ng (via
   espeakng-loader) is GPL-3.0, noted in `kokoro/LICENSE.txt`.
 
+## Backup model (0.20.0)
+
+- `ModelUnavailable` (a subclass of `HTTPException`) marks failures that are
+  the model's fault: NVIDIA 404, 5xx, timeouts, and a streamed reply that
+  doesn't start within `FIRST_BYTE_SECONDS` (60 s). Once text flows, the reply
+  gets 180 s.
+- `converse()`'s `ask()` catches it once per turn, if no text has been shown
+  yet. It switches the rest of the turn to `FALLBACK_MODEL` (Nemotron 3.5 Super
+  VL, which tied the default in the benchmark), streams a status line, records
+  the switch in diagnostics, and adds `fallback: {from, to}` to the result. The
+  page then says which model answered.
+- Auth (401/403), credits (402), rate limits (429) and bad requests never
+  switch models.
+
 ## Sidecar packaging (0.19.1)
 
 The Python sidecar is a PyInstaller **folder** build (`--onedir`).

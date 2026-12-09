@@ -60,7 +60,7 @@ On a local turn, a host-changing tool call is stored in an in-memory approval re
 
 - **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on push to `main` and on pull requests. Three jobs: backend pytest on Python 3.12 (569 tests), Jarvis Lite pytest on Windows (79 tests), and frontend vitest (74 tests) plus `npm run build`.
 - **Evals** are separate from pytest and call the configured model. [backend/evals/tool_selection.jsonl](backend/evals/tool_selection.jsonl) has 21 cases. [backend/evals/task_planning.jsonl](backend/evals/task_planning.jsonl) has 6 cases, scored with tools stubbed so the run cannot send mail or write files. Runners: `backend/evals/run_evals.py` and `backend/evals/run_task_planning_evals.py`.
-- **Releases.** `desktop/package.json` is at 1.0.8, and GitHub Release [v1.0.8](https://github.com/Kaazmo7/jarvis/releases/tag/v1.0.8) publishes Windows, macOS, and Linux installers. Jarvis Lite is versioned on its own in `desktop-lite/package.json` (0.19.1). How a tag becomes installers: [docs/releasing.md](docs/releasing.md).
+- **Releases.** `desktop/package.json` is at 1.0.8, and GitHub Release [v1.0.8](https://github.com/Kaazmo7/jarvis/releases/tag/v1.0.8) publishes Windows, macOS, and Linux installers. Jarvis Lite 0.19.1 is published as a release in [jarvis-lite-releases](https://github.com/Kaazmo7/jarvis-lite-releases/releases/latest). How a tag becomes installers: [docs/releasing.md](docs/releasing.md).
 - **More depth** lives in [docs/](docs/): [agent](docs/agent.md), [tools](docs/tools.md), [voice](docs/voice.md), [memory](docs/memory.md), [device protocol](docs/device-protocol.md), [security](docs/security.md), [testing](docs/testing.md), [desktop](docs/desktop.md). [CLAUDE.md](CLAUDE.md) is the working map of the repo.
 
 ## Quickstart
@@ -96,7 +96,7 @@ App: `http://localhost:3000`. The dev server expects the API on port 8000. Leave
 
 Contributor workflow, tests, and release steps: [CONTRIBUTING.md](CONTRIBUTING.md), [docs/contributing.md](docs/contributing.md), [docs/testing.md](docs/testing.md), [docs/releasing.md](docs/releasing.md).
 
-Jarvis Lite has its own install path: [docs/jarvis-lite.md](docs/jarvis-lite.md).
+Jarvis Lite installs from the [Jarvis Lite releases](https://github.com/Kaazmo7/jarvis-lite-releases/releases/latest) page. Setup notes: [docs/jarvis-lite.md](docs/jarvis-lite.md).
 
 ## Repo layout
 

@@ -1,6 +1,6 @@
 # Jarvis Lite — current state (dev handoff)
 
-Last updated 2026-11-21 (Lite 0.19.1). User-facing guide: `docs/jarvis-lite.md`.
+Last updated 2026-11-21 (Lite 0.20.0). User-facing guide: `docs/jarvis-lite.md`.
 
 ## What it is
 
@@ -94,19 +94,29 @@ in the sidecar, only while the `wake-word` plugin is on.
   `resources/wake-models`). `hey_jarvis_v0.1.onnx` is CC BY-NC-SA 4.0
   (non-commercial).
 
-## Voice for read-aloud replies (0.19.0)
+## Voice for read-aloud replies (0.19.0, downloaded on demand since 0.20.0)
 
 - `lite/voice.py` `speak()` uses Kokoro (`kokoro-onnx`, voice `bm_george`, the
-  same as full Jarvis) when `kokoro/` sits next to the sidecar exe, or
-  `desktop-lite/.build/kokoro` from source. If Kokoro is missing or raises, it
-  logs a warning (which shows in Copy diagnostics) and falls back to Windows
+  same as full Jarvis) once its files are ready. If Kokoro is missing or raises,
+  it logs a warning (which shows in Copy diagnostics) and falls back to Windows
   System.Speech. Output is 16-bit mono WAV at 24 kHz.
-- The model is the full-size `kokoro-v1.0.onnx` (325 MB) plus `voices-v1.0.bin`
-  (28 MB), staged by `desktop-lite/stage-kokoro.py` with pinned SHA-256s. The
-  script reuses full Jarvis's `backend/voice_models` copies when present.
-  int8 was rejected: on this 12-thread laptop it ran at 0.4× real time, versus
-  1.6× for full size. The installer grows about 350 MB; blockmap updates
-  download it only once.
+- The voice is not in the installer. `KokoroPack` downloads the full-size
+  `kokoro-v1.0.onnx` (325 MB) and `voices-v1.0.bin` (28 MB) from the kokoro-onnx
+  GitHub release into `<home>/voice` (`%USERPROFILE%\.jarvis-lite\voice`). It
+  checks each against `KOKORO_SHA256` (pinned on first download, since GitHub
+  publishes none) and writes through `.part` files. Readiness is a size check.
+  The download starts on its own only in the packaged app: at startup when
+  Voice or Hey Jarvis is on, or when either is turned on. From source and in
+  tests, the Settings button starts it, and full Jarvis's
+  `backend/voice_models` copies are reused (still checksum-checked). Until
+  it's ready, replies use the Windows voice; nothing waits on it.
+- Settings → Preferences → **Natural voice** (`natural-voice.js`, `GET/POST
+  /api/voice/pack`) shows Not downloaded / Downloading n% / Ready / failed with
+  Try again. Diagnostics include its state.
+- int8 was rejected: on this 12-thread laptop it ran at 0.4× real time, versus
+  1.6× for full size. Moving the voice out of the installer brought it from
+  674 MB back down to about 320 MB. 0.19.x installs had the voice bundled and
+  download it again once after updating.
 - Warmed in a background thread at startup when speech is available (about
   5 s). After that, a short first sentence takes about 1.4 s. Synthesis is
   serialized by `speech_lock` plus a Kokoro lock (espeak-ng isn't thread-safe).
@@ -114,14 +124,28 @@ in the sidecar, only while the `wake-word` plugin is on.
   `phonemizer`, `language_tags`, `csvw` and `segments` (JSON data files; see
   `docs/desktop.md`).
 - Licenses: Kokoro-82M is Apache 2.0 and kokoro-onnx is MIT. espeak-ng (via
-  espeakng-loader) is GPL-3.0, noted in `kokoro/LICENSE.txt`.
+  espeakng-loader) is GPL-3.0.
+
+## Backup model (0.20.0)
+
+- `ModelUnavailable` (a subclass of `HTTPException`) marks failures that are
+  the model's fault: NVIDIA 404, 5xx, timeouts, and a streamed reply that
+  doesn't start within `FIRST_BYTE_SECONDS` (60 s). Once text flows, the reply
+  gets 180 s.
+- `converse()`'s `ask()` catches it once per turn, if no text has been shown
+  yet. It switches the rest of the turn to `FALLBACK_MODEL` (Nemotron 3.5 Super
+  VL, which tied the default in the benchmark), streams a status line, records
+  the switch in diagnostics, and adds `fallback: {from, to}` to the result. The
+  page then says which model answered.
+- Auth (401/403), credits (402), rate limits (429) and bad requests never
+  switch models.
 
 ## Sidecar packaging (0.19.1)
 
 The Python sidecar is a PyInstaller **folder** build (`--onedir`).
 `jarvis-lite-backend.exe` and its `_internal/` folder are copied into
 `resources/` side by side, so `Path(sys.executable).with_name(...)` still finds
-`whisper-base`, `wake-models` and `kokoro`. The one-file build it replaced
+`whisper-base` and `wake-models`. The one-file build it replaced
 unpacked itself to `%TEMP%\_MEI*` on every launch. With Kokoro's libraries that
 took about 21 s, longer than Electron's old 20 s wait, so 0.19.0 raised the wait
 to 90 s.
@@ -201,8 +225,11 @@ Bump `desktop-lite/package.json` (and the two root entries in
 powershell -ExecutionPolicy Bypass -File .\desktop-lite\release.ps1 -WhatsNew "One line on what changed."
 ```
 
-It refuses to run with uncommitted or unpushed changes or an existing tag,
-builds with the Google client ID from `.build/app-client-id.txt`, and
+It refuses to run with uncommitted or unpushed changes or an existing tag.
+It then runs `desktop-lite/check-models.py`, which sends one tiny request to
+`DEFAULT_MODEL` and `FALLBACK_MODEL` with this PC's saved key, and stops if
+either fails (`-SkipModelCheck` overrides). It builds with the Google client
+ID from `.build/app-client-id.txt`, and
 publishes `Jarvis-Lite-Setup-<version>.exe`, its `.blockmap` and `latest.yml`
 as Release `v<version>` (marked Latest) on the **public** repo
 `Kaazmo7/jarvis-lite-releases`. That repo holds only release assets and a
@@ -274,7 +301,7 @@ on every push and PR in the `lite` job of `.github/workflows/ci.yml`, on
 Live checks were done by installing the build and driving
 `http://127.0.0.1:<sidecar port>/` in Chrome. Hard-reload after reinstalling.
 
-## Status (0.19.1)
+## Status (0.20.0)
 
 Lite's chat workspace follows the [Open Claude design](https://github.com/Damienchakma/Open-claude).
 The welcome screen, composer, sidebar, conversation view, plugins and settings use

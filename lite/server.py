@@ -46,6 +46,9 @@ CHAT_MODELS = frozenset({
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "poolside/laguna-xs-2.1",
 })
 MAX_CUSTOM_MODELS = 20
+# Tied with the default in lite/model_benchmark.py (43/43); answers when the chosen model fails.
+FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+FIRST_BYTE_SECONDS = 60
 # What the streaming page shows while a tool runs.
 TOOL_STATUS = {
     "search_web": "Searching the web", "open_web_source": "Reading a source",
@@ -158,13 +161,17 @@ COMPUTER_PROPOSAL_SCHEMA = {
 }
 
 
+class ModelUnavailable(HTTPException):
+    """The model itself failed (gone, down or silent), so another model may still answer."""
+
+
 def raise_for_provider(status: int, text: str, tools=None) -> None:
     if status in (401, 403):
         raise HTTPException(502, "NVIDIA rejected the key or denied access to this model. Check your API key.")
     if status == 402:
         raise HTTPException(502, "NVIDIA reported insufficient API credits.")
     if status == 404:
-        raise HTTPException(502, "This model is unavailable. Choose another model in the composer and retry.")
+        raise ModelUnavailable(502, "This model is unavailable. Choose another model in the composer and retry.")
     if status == 429:
         raise HTTPException(429, "NVIDIA is rate limiting requests. Wait a moment and try again.")
     if tools and status in (400, 422):
@@ -173,6 +180,8 @@ def raise_for_provider(status: int, text: str, tools=None) -> None:
             phrase in detail for phrase in ("not supported", "does not support", "unsupported", "not enabled")
         ):
             raise HTTPException(502, {"code": "tools_unsupported", "message": "This model does not support tools."})
+    if status >= 500:
+        raise ModelUnavailable(502, "NVIDIA could not complete the request. Try again.")
     if status != 200:
         raise HTTPException(502, "NVIDIA could not complete the request. Try again.")
 
@@ -203,18 +212,24 @@ async def provider_stream(client: httpx.AsyncClient, api_key: str, model: str, m
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
     content, calls, finish, shown = "", {}, None, ""
     try:
-        # A streamed reply keeps arriving, so it gets longer than a single response.
-        async with asyncio.timeout(180):
+        # A model that hasn't started answering in 60 s is treated as down, so the
+        # backup model gets a chance; once text flows, the whole reply gets 180 s.
+        async with asyncio.timeout(FIRST_BYTE_SECONDS) as deadline:
             async with client.stream("POST", "chat/completions", headers=headers,
                                      json=request_body(model, messages, tools, True)) as response:
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     raw = (await response.aread()).decode("utf-8", "replace")
                     raise_for_provider(response.status_code, raw, tools)
-                    # Queued (202) or unstreamed replies: ask again the usual way.
+                    # Queued (202) or unstreamed replies: ask again the usual way, with its own timeout.
+                    deadline.reschedule(None)
                     return await provider_turn(client, api_key, model, messages, tools)
+                started = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:") or (data := line[5:].strip()) == "[DONE]":
                         continue
+                    if not started:
+                        started = True
+                        deadline.reschedule(asyncio.get_running_loop().time() + 180)
                     try:
                         choice = (json.loads(data).get("choices") or [{}])[0]
                     except (ValueError, AttributeError, IndexError):
@@ -234,7 +249,7 @@ async def provider_stream(client: httpx.AsyncClient, api_key: str, model: str, m
                         call["function"]["arguments"] += function.get("arguments") or ""
                     finish = choice.get("finish_reason") or finish
     except (TimeoutError, httpx.TimeoutException) as error:
-        raise HTTPException(504, "NVIDIA took too long to respond. Try sending again.") from error
+        raise ModelUnavailable(504, "NVIDIA took too long to respond. Try sending again.") from error
     except httpx.RequestError as error:
         raise HTTPException(502, "Could not reach NVIDIA. Check your connection and try again.") from error
     message = {"role": "assistant", "content": content or None}
@@ -264,7 +279,7 @@ async def provider_turn(client: httpx.AsyncClient, api_key: str, model: str, mes
                     await asyncio.sleep(1)
                     response = await client.get(f"status/{request_id}", headers=headers)
     except (TimeoutError, httpx.TimeoutException) as error:
-        raise HTTPException(504, "NVIDIA took too long to respond. Try sending again.") from error
+        raise ModelUnavailable(504, "NVIDIA took too long to respond. Try sending again.") from error
     except (KeyError, ValueError) as error:
         raise HTTPException(502, "NVIDIA returned an incomplete response. Try again.") from error
     except httpx.RequestError as error:
@@ -329,6 +344,8 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
     plugins = PluginStore(config.home / "plugins.sqlite3", voice_default=config.voice_enabled)
     vault = NvidiaKeyVault(config.home)
     listener = wake.Listener(lambda: plugins.is_enabled("wake-word"))
+    voice_pack = voice.KokoroPack(config.home / "voice")
+    voice.use_pack(voice_pack)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -336,8 +353,11 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
         await asyncio.to_thread(plugins.initialize)
         listener.start()
         if await asyncio.to_thread(speech_available):
-            # Load the voice in the background so the first spoken reply starts promptly.
-            app.state.voice_warmup = asyncio.get_running_loop().run_in_executor(None, voice.warm_speech)
+            if voice_pack.state == "ready":
+                # Load the voice in the background so the first spoken reply starts promptly.
+                app.state.voice_warmup = asyncio.get_running_loop().run_in_executor(None, voice.warm_speech)
+            else:
+                fetch_voice()
         app.state.turn_lock = asyncio.Lock()
         app.state.chat_tasks = set()
         app.state.voice_lock = asyncio.Lock()
@@ -492,6 +512,7 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             "Hey Jarvis": wake_state if listener.available() else "not available",
             "Speech": ("transcription " + ("on" if transcription_available() else "off")
                        + ", read aloud " + ("on" if speech_available() else "off")),
+            "Natural voice": voice_pack.state + (f" ({voice_pack.error})" if voice_pack.error else ""),
         }
         return {"report": diagnostics.report(facts)}
 
@@ -576,7 +597,24 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
 
     @app.put("/api/plugins/{plugin_id}")
     def toggle_plugin(plugin_id: str, update: PluginToggle):
-        return {"plugin": plugins.set_enabled(plugin_id, update.enabled)}
+        plugin = plugins.set_enabled(plugin_id, update.enabled)
+        if update.enabled and plugin_id in ("voice", "wake-word") and speech_available():
+            fetch_voice()
+        return {"plugin": plugin}
+
+    def fetch_voice() -> None:
+        # Only the packaged app downloads on its own; from source (and in tests) use the Settings button.
+        if getattr(sys, "frozen", False):
+            voice_pack.ensure()
+
+    @app.get("/api/voice/pack")
+    def voice_pack_status():
+        return voice_pack.status()
+
+    @app.post("/api/voice/pack")
+    def download_voice_pack():
+        voice_pack.ensure()
+        return voice_pack.status()
 
     @app.post("/api/plugins/notes/search")
     def search_notes(search: NoteSearch):
@@ -868,10 +906,27 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
                 streamed = True
                 emit({"type": "delta", "text": text})
 
-            async def ask(conversation, offered=None):
+            fallback = None
+
+            async def model_reply(conversation, offered):
                 if not emit:
                     return await provider_turn(request.app.state.nvidia, key, model, conversation, offered)
                 return await provider_stream(request.app.state.nvidia, key, model, conversation, offered, on_text=shown)
+
+            async def ask(conversation, offered=None):
+                # If the chosen model is gone, down or silent, the backup model answers the rest of this turn.
+                nonlocal model, fallback
+                try:
+                    return await model_reply(conversation, offered)
+                except ModelUnavailable as error:
+                    if model == FALLBACK_MODEL or streamed:
+                        raise
+                    fallback = {"from": model, "to": FALLBACK_MODEL}
+                    diagnostics.record("model fallback", f"{model} failed ({error.detail}); used {FALLBACK_MODEL}.")
+                    model = FALLBACK_MODEL
+                    if emit:
+                        emit({"type": "status", "text": "That model didn't answer, asking a backup model"})
+                    return await model_reply(conversation, offered)
 
             def discard_shown():
                 # Text streamed before a tool call or a revision is not the final answer.
@@ -944,7 +999,10 @@ def create_app(config: Settings, transport: httpx.AsyncBaseTransport | None = No
             except ConversationChanged:
                 raise HTTPException(409, "This chat changed in another window. Reopen it and send again.") from None
             conversation, transcript = await asyncio.to_thread(history.read, conversation["id"])
-        return {"conversation": conversation, "messages": transcript, "activity": activity, "proposals": proposals}
+        result = {"conversation": conversation, "messages": transcript, "activity": activity, "proposals": proposals}
+        if fallback:
+            result["fallback"] = fallback
+        return result
 
     @app.post("/api/transcribe")
     async def transcribe(request: Request):

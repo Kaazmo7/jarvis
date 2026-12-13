@@ -50,7 +50,7 @@ sse-starlette>=1.6.5
 
 # Phase 15 — Calendar (self-hosted CalDAV via Radicale)
 radicale>=3.3.0
-caldav>=1.3.0
+caldav>=3.2.1
 icalendar>=6.0.0
 
 # Phase 21 — Better voice (Kokoro TTS)

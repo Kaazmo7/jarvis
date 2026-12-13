@@ -60,7 +60,7 @@ kokoro-onnx>=0.5.0
 pypdf>=4.0.0
 
 # Phase 24 — Browser automation (Playwright)
-playwright>=1.40.0
+playwright>=1.62.0
 
 # Phase 33 — System monitoring
 psutil>=6.0.0

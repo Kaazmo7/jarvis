@@ -78,3 +78,21 @@ jobs:
         run: npm test
       - name: Build static export (includes type check)
         run: npm run build
+
+  # The Electron shell's own tests (main.js lifecycle with Electron mocked).
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Run node tests
+        run: node --test main.test.js
